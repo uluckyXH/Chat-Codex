@@ -268,3 +268,28 @@ for (const group of [false,true]) {
     assert.equal(codex.responses.length,1);
   });
 }
+
+test("Feishu group approval cards recheck roles, group enablement and deny session approval",async(t)=>{
+  const f = await fixture(t,{group:true});
+  await f.emit("approval");
+  await f.bridge.waitForIdle();
+  const sent = f.factory.client.replyPayloads.find((p)=>p.data.msg_type==="interactive");
+  assert.ok(sent);
+  assert.doesNotMatch(sent.data.content,/approve-session|本会话通过|\/P /);
+  const card = JSON.parse(sent.data.content);
+  const approve = card.elements.find((el:{tag:string})=>el.tag==="action").actions[0].value;
+  assert.match(approve.approvalKey,/^g/);
+  const click=(decision:string)=>f.factory.dispatcher.emitCardAction(sampleFeishuCardActionEvent({
+    app_id:"cli_test",context:{open_chat_id:"oc_room"},operator:{open_id:"ou_member"},action:{value:{...approve,decision}},
+  }));
+  await click("approve");
+  assert.equal(f.codex.resolvedApprovals.length,0);
+  f.service.mutate(f.routeKey,{kind:"local"},{action:"admin_add",target:"ou_member"});
+  f.channel.setGroupEnabled(false);
+  await click("approve");
+  f.channel.setGroupEnabled(true);
+  await click("approve-session");
+  assert.equal(f.codex.resolvedApprovals.length,0);
+  await Promise.all([click("approve"),click("approve")]);
+  assert.deepEqual(f.codex.resolvedApprovals,[{approvalKey:approve.approvalKey,decision:"approve"}]);
+});

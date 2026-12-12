@@ -29,7 +29,7 @@ export interface FeishuApprovalCardCallback {
   };
 }
 
-export function buildFeishuApprovalCard(request: ChannelApprovalRequest): Record<string, unknown> {
+export function buildFeishuApprovalCard(request: ChannelApprovalRequest, group = false): Record<string, unknown> {
   const actions = request.availableDecisions.map((decision) => approvalButton(request, decision));
   if (actions.length === 0) {
     throw new Error("飞书审批卡片没有可用处理方式");
@@ -56,7 +56,7 @@ export function buildFeishuApprovalCard(request: ChannelApprovalRequest): Record
         tag: "note",
         elements: [{
           tag: "plain_text",
-          content: approvalTextCommandHint(request),
+          content: group ? `请由有权限的群成员操作。文字审批请 @机器人 并附编号 ${request.approvalKey}。` : approvalTextCommandHint(request),
         }],
       },
     ],
@@ -163,7 +163,7 @@ function approvalCardBody(request: ChannelApprovalRequest): string {
     return lines.filter((line): line is string => Boolean(line)).join("\n");
   }
   const lines = [
-    requiredApprovalLine("类型", request.kind),
+    requiredApprovalLine("类型", approvalKindForCard(request)),
     optionalApprovalLine("执行环境", request.environmentId),
     optionalApprovalLine("原因", request.reason),
     optionalApprovalLine("将执行的命令", request.command),

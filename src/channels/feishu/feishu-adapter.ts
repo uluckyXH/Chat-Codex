@@ -142,6 +142,7 @@ export class FeishuAdapter implements ChannelAdapter {
       accountId: this.credentials.accountId ?? DEFAULT_FEISHU_ACCOUNT_ID,
       expectedAppId: this.credentials.appId,
       dedupTtlMs: this.dedupTtlMs,
+      groupEnabled: () => this.groupEnabled,
       now: this.now,
       sendInteractiveCard: (target, content) => this.sendFeishuMessage(target, "interactive", content),
     });
@@ -632,6 +633,7 @@ export class FeishuAdapter implements ChannelAdapter {
     return {
       channelId: this.id,
       messageId: response.data?.message_id ?? fallbackMessageId,
+      ...(response.data?.message_id ? {serverMessageId:response.data.message_id} : {}),
       deliveredAt,
       raw: response,
     };

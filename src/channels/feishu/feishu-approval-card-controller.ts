@@ -18,6 +18,7 @@ export interface FeishuApprovalCardControllerOptions {
   accountId: string;
   expectedAppId?: string;
   dedupTtlMs: number;
+  groupEnabled?(): boolean;
   now: () => number;
   sendInteractiveCard(target: ChannelTarget, content: string): Promise<SendResult>;
 }
@@ -48,7 +49,7 @@ export class FeishuApprovalCardController {
   private readonly seenActions = new Map<string, number>();
   private handler?: ChannelApprovalActionHandler;
 
-  constructor(options: FeishuApprovalCardControllerOptions) {
+  constructor(private readonly options: FeishuApprovalCardControllerOptions) {
     this.channelId = options.channelId;
     this.accountId = options.accountId;
     this.expectedAppId = options.expectedAppId;
@@ -67,11 +68,18 @@ export class FeishuApprovalCardController {
   }
 
   async send(target: ChannelTarget, approval: ChannelApprovalRequest): Promise<SendResult> {
-    if (target.conversation.kind !== "direct") {
-      throw new Error("飞书审批卡片目前仅支持私聊");
+    const group = target.conversation.kind === "group";
+    if (target.conversation.kind !== "direct" && !(group && this.options.groupEnabled?.())) {
+      throw new Error("未开启群聊时，审批卡片仅支持私聊");
     }
-    const result = await this.sendInteractiveCard(target, JSON.stringify(buildFeishuApprovalCard(approval)));
+    if (target.routeKey !== approval.routeKey) throw new Error("审批与聊天不匹配");
+    if (group) approval = {...approval, availableDecisions:approval.availableDecisions.filter((d) => d !== "approve-session")};
+    const content = JSON.stringify(buildFeishuApprovalCard(approval, group));
+    if (Buffer.byteLength(JSON.stringify({content, receive_id:target.conversation.id})) > 23_800) throw new Error("审批内容过长，请使用文字");
+    const result = await this.sendInteractiveCard(target, content);
+    if (!result.serverMessageId) throw new Error("审批卡片缺少消息回执");
     this.cards.set(result.messageId, { target, request: approval });
+    if (this.cards.size > 512) this.cards.delete(this.cards.keys().next().value!);
     return result;
   }
 
@@ -86,7 +94,8 @@ export class FeishuApprovalCardController {
         response: approvalCardToast("info", "该审批已处理或不可用。"),
       };
     }
-    if (card.target.conversation.kind !== "direct" || card.target.conversation.id !== action.chatId) {
+    const group = card.target.conversation.kind === "group";
+    if ((group && !this.options.groupEnabled?.()) || card.target.conversation.id !== action.chatId) {
       return {
         type: "skipped",
         reason: "approval_card_chat_mismatch",
@@ -100,7 +109,7 @@ export class FeishuApprovalCardController {
         response: approvalCardToast("warning", "该审批动作无效。"),
       };
     }
-    if (card.target.recipient.id !== action.operatorId) {
+    if ((!group && card.target.recipient.id !== action.operatorId) || !event.operator?.open_id) {
       return {
         type: "skipped",
         reason: "approval_card_sender_mismatch",
@@ -132,6 +141,7 @@ export class FeishuApprovalCardController {
         ...(action.operatorName ? { displayName: action.operatorName } : {}),
       },
       conversation: card.target.conversation,
+      ...(group ? {groupPolicy:"feishu" as const} : {}),
       timestamp: new Date(this.now()).toISOString(),
       raw: event,
     };
@@ -142,6 +152,7 @@ export class FeishuApprovalCardController {
         message,
       } satisfies ChannelApprovalAction);
       if (result.status === "resolved") this.cards.delete(action.messageId);
+      else this.seenActions.delete(actionKey);
       return {
         type: "handled",
         message,

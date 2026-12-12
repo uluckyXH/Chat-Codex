@@ -683,8 +683,21 @@ export class Bridge {
   }
 
   private async handleChannelApprovalAction(action: ChannelApprovalAction): Promise<ChannelApprovalActionResult> {
+    const message = action.message;
+    const pending = this.approvals.get(action.approvalKey);
+    if (this.stopping || !this.routeTrustGate.isTrusted(message) || !pending
+      || pending.routeKey !== message.routeKey || pending.sessionId !== this.state.getBinding(message.routeKey)?.sessionId) {
+      return {status:"rejected",text:"审批已失效或不属于当前会话。"};
+    }
     if (this.isManagedGroupTarget(replyTargetFromMessage(action.message))) {
-      return { status: "rejected", text: "群聊请 @Bot 使用 /OK <编号> 或 /NO <编号>。" };
+      if (this.groupAccess.error() || !this.channels.getCapabilities(message.channelId).group
+        || !isFeishuGroupMessage(message) || this.groupAccess.isSenderBlocked(message)
+        || !this.isFeishuGroupMemberRegistered(message) || action.decision === "approve-session") {
+        return {status:"rejected",text:"当前成员不能处理这项群审批。"};
+      }
+      const text = await this.groupController.approve(message, [action.approvalKey], action.decision, this.approvals, this.codex);
+      return pending.status === "resolved" && pending.resolvedBy === message.sender.id && pending.decision === action.decision
+        ? {status:"resolved",text,decision:action.decision} : {status:"rejected",text};
     }
     this.logger.info("channel approval action received", {
       channel: action.message.channelId,

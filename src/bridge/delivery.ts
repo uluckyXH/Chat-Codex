@@ -154,17 +154,19 @@ export class BridgeDelivery {
     const body = group ? this.approvals.formatForGroup(pending) : this.approvals.formatForChannel(pending);
     const text = `${interactionHeader("approval")}\n\n${body}`;
     const approvalRequest = channelApprovalRequestFromPending(pending);
+    if (group) approvalRequest.availableDecisions = approvalRequest.availableDecisions.filter((d) => d !== "approve-session");
     let failures = 0;
     while (this.isApprovalStillPending(routeKey, pending.approvalKey)) {
       const cardCapable = Boolean(
-        !group && approvalRequest.availableDecisions.length > 0
+        approvalRequest.availableDecisions.length > 0
         && this.channels.get?.(target.channelId)?.sendApprovalRequest,
       );
       try {
         if (cardCapable) {
           const cardResult = await this.channels.sendApprovalRequest?.(target, approvalRequest);
           if (cardResult) {
-            this.transcript?.outbound(target, text, cardResult);
+            try { this.transcript?.outbound(target, text, cardResult); }
+            catch { this.logger.warn("channel approval transcript unavailable"); }
             return;
           }
         }
