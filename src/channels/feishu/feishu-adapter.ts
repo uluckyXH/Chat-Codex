@@ -39,6 +39,8 @@ import {
 import { FeishuApprovalCardController } from "./feishu-approval-card-controller.js";
 import { buildQuestionCard, FeishuQuestionCards, questionResult } from "./feishu-question-card.js";
 import { diagnostic } from "../../logging/runtime-events.js";
+import { textPages } from "../text-pages.js";
+import { ChannelDeliveryUnknownError } from "../../protocol/channel.js";
 import { hydrateFeishuQuote } from "./feishu-quotes.js";
 import { FEISHU_GROUP_RECEIVE_PUBLICLY_ENABLED } from "./feishu-feature-flags.js";
 import {
@@ -278,6 +280,12 @@ export class FeishuAdapter implements ChannelAdapter {
     };
   }
 
+  textPages(target: ChannelTarget, text: string, ref?: string) {
+    return textPages(text, (s) => Buffer.byteLength(JSON.stringify({
+      receive_id: target.conversation.id, content: buildFeishuPostContent(s), msg_type: "post", uuid: "x".repeat(64),
+    })) <= 24_000, 24_000, ref);
+  }
+
   async sendText(target: ChannelTarget, text: string, options?: SendOptions): Promise<SendResult> {
     return this.sendFeishuMessage(target, "post", buildFeishuPostContent(text), options);
   }
@@ -380,6 +388,7 @@ export class FeishuAdapter implements ChannelAdapter {
           return this.recordSendResult(response, uuid);
         }
       } catch (error) {
+        if (uncertainSend(error)) throw new ChannelDeliveryUnknownError(error);
         this.recordSendError(error, "reply-failed");
       }
     }
@@ -392,6 +401,9 @@ export class FeishuAdapter implements ChannelAdapter {
         content,
         uuid,
       },
+    }).catch((error) => {
+      if (uncertainSend(error)) throw new ChannelDeliveryUnknownError(error);
+      throw error;
     });
     if (response.code !== undefined && response.code !== 0) {
       const errorText = formatFeishuApiError(response, "飞书消息发送失败");
@@ -765,6 +777,12 @@ class DefaultFeishuTransportFactory implements FeishuTransportFactory {
       wsConfig: { pingTimeout: 10 },
     }) as unknown as FeishuWsClient;
   }
+}
+
+function uncertainSend(error: unknown): boolean {
+  return error instanceof Error && /timeout|timed out|ECONNRESET|ETIMEDOUT|socket hang up|ECONNABORTED/i.test(
+    `${(error as NodeJS.ErrnoException).code ?? ""} ${error.message}`,
+  );
 }
 
 function resolveSdkDomain(domain: string | undefined): Domain | string {

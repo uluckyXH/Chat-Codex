@@ -254,7 +254,7 @@ export class BridgeBackgroundTurns {
     const state: BackgroundTurnState = {
       routeKey,
       message,
-      target: targetWithTurnRunId(target, event.turnId),
+      target: targetWithTurnRunId({ ...target, context: { ...target.context, sessionId:event.sessionId } }, event.turnId),
       finalText: "",
       finalPlanText: "",
     };
@@ -268,9 +268,9 @@ export class BridgeBackgroundTurns {
     await this.commentaryDelivery.flushRoute(state.routeKey);
     const composedFinalText = composeFinalAnswer(state.finalPlanText, state.finalText);
     if (sendFinal && composedFinalText) {
-      await this.delivery.sendText(state.target, composedFinalText);
+      await this.delivery.sendFinal(state.target, composedFinalText);
     } else if (sendFinal && state.lastCommentary?.text && !state.lastCommentary.delivered) {
-      await this.delivery.sendText(state.target, state.lastCommentary.text);
+      await this.delivery.sendFinal(state.target, state.lastCommentary.text);
     }
     await this.delivery.sendTyping(state.target, false);
     this.progressDelivery.clearRoute(state.routeKey);

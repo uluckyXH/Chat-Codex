@@ -12,6 +12,10 @@ import { sleep } from "./formatters.js";
 import { interactionHeader } from "./assistant-message.js";
 import { diagnostic } from "../logging/runtime-events.js";
 import { ChannelDeliveryUnknownError } from "../protocol/channel.js";
+import { FailedReplies, type FailedReply } from "./failed-replies.js";
+import fs from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
 
 export interface BridgeDeliveryOptions {
   authorizeMedia?(target: ChannelTarget): boolean;
@@ -24,6 +28,7 @@ export interface BridgeDeliveryOptions {
 }
 
 export class BridgeDelivery {
+  private readonly failed = new FailedReplies();
   private readonly authorizeMedia?: BridgeDeliveryOptions["authorizeMedia"];
   private readonly auditMedia?: BridgeDeliveryOptions["auditMedia"];
   private readonly channels: ChannelRegistry;
@@ -56,6 +61,54 @@ export class BridgeDelivery {
         ...deliveryLogMeta(target),
         error: error instanceof Error ? error.message : String(error),
       });
+    }
+  }
+
+  clearFailedReplies() { this.failed.clear(); }
+
+  pages(target: ChannelTarget, text: string, ref?: string): string[] {
+    return this.channels.get?.(target.channelId)?.textPages?.(target, text, ref) ?? [text];
+  }
+
+  async sendFinal(target: ChannelTarget, text: string): Promise<void> {
+    const pages = this.pages(target, text);
+    if (pages.length > 8 && this.channels.getCapabilities(target.channelId).media
+      && (!this.authorizeMedia || this.authorizeMedia(target))) {
+      return this.sendResult(target, ["【Chat-Codex 提示】回复较长，将以 Markdown 文件发送完整内容。"], text);
+    }
+    await this.sendResult(target, pages);
+  }
+
+  async retry(target: ChannelTarget, id: string, confirm: boolean): Promise<void> {
+    const record = this.failed.take(target, id, confirm);
+    if (typeof record === "string") return this.sendText(target, record);
+    await this.sendResult(target, record.remaining, record.file, record);
+  }
+
+  private async sendResult(target: ChannelTarget, pages: string[], file?: string, previous?: FailedReply) {
+    let index = 0;
+    try {
+      for (const page of pages) {
+        await this.deliverText(target, page);
+        index++;
+      }
+      if (file) {
+        const dir = await fs.mkdtemp(path.join(os.tmpdir(), "chat-codex-answer-"));
+        try {
+          const name = "Codex-reply.md";
+          const filePath = path.join(dir, name);
+          await fs.writeFile(filePath, file, { mode: 0o600 });
+          await this.trySendMedia(target, {type:"file",name,path:filePath,mimeType:"text/markdown"}, true);
+        } finally {
+          await fs.rm(dir, {recursive:true,force:true}).catch(() => undefined);
+        }
+      }
+    } catch (error) {
+      const uncertain = error instanceof ChannelDeliveryUnknownError;
+      const id = this.failed.remember(target, pages.slice(index), file, uncertain, previous);
+      this.logger.warn("Codex 已完成，回复未确认送达", { id, acceptedPages:index, uncertain });
+      const hint = id ? `30 分钟内可回复 /retry ${id} 补发未完成部分。` : "请在本机 Codex 查看原文。";
+      await this.sendText(target, `【Chat-Codex 提示】任务已完成，${uncertain ? "送达情况未知，请先核实。" : "回复发送失败。"}\n${hint}`);
     }
   }
 
@@ -416,13 +469,15 @@ export class BridgeDelivery {
     }
   }
 
-  private async trySendMedia(target: ChannelTarget, media: ChannelMedia): Promise<boolean> {
+  private async trySendMedia(target: ChannelTarget, media: ChannelMedia, required = false): Promise<boolean> {
     if (this.authorizeMedia && !this.authorizeMedia(target)) {
       this.recordMediaAudit(target, media, "denied");
+      if (required) throw new Error("文件发送权限已撤销");
       return false;
     }
     const capabilities = this.channels.getCapabilities(target.channelId);
     if (!capabilities.media) {
+      if (required) throw new Error("当前渠道不支持文件");
       this.logger.warn("channel media send skipped", {
         ...deliveryLogMeta(target),
         media: media.path ?? media.url ?? media.name,
@@ -435,10 +490,12 @@ export class BridgeDelivery {
         if (this.authorizeMedia && !this.authorizeMedia(target)) throw new Error("文件发送权限已撤销");
       } });
       this.recordMediaAudit(target, media, "allowed", result.messageId);
-      this.transcript?.outboundMedia?.(target, media, result);
+      try { this.transcript?.outboundMedia?.(target, media, result); }
+      catch { this.logger.warn("channel media transcript unavailable"); }
       return true;
     } catch (error) {
       this.recordMediaAudit(target, media, "failed");
+      if (required) throw error;
       this.logger.warn("channel media send failed", {
         ...deliveryLogMeta(target),
         media: media.path ?? media.url ?? media.name,

@@ -159,7 +159,12 @@ export class ChannelRegistry {
   }
 
   async sendText(target: ChannelTarget, text: string, options?: SendOptions): Promise<SendResult> {
-    return this.requireTargetChannel(target).sendText(target, text, options);
+    const adapter = this.requireTargetChannel(target);
+    const pages = adapter.textPages?.(target, text) ?? [text];
+    let receipt: SendResult | undefined;
+    for (const page of pages) receipt = await adapter.sendText(target, page, options);
+    if (!receipt) throw new Error("渠道没有生成可发送的内容。");
+    return receipt;
   }
 
   async sendApprovalRequest(

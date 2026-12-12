@@ -185,8 +185,16 @@ export class BridgePendingInputManager {
         this.delivery.closeQuestion(state.target, state.ref, "expired");
         return;
       }
-      const receipt = card ?? await this.delivery.deliverText(state.target, text);
-      state.receipts.add(receipt.serverMessageId ?? receipt.messageId);
+      if (card) state.receipts.add(card.messageId);
+      else {
+        const pages = this.delivery.pages(state.target, text, `Q${state.ref}`);
+        if (pages.length > 32) throw new RangeError("问题超出展示预算");
+        for (const page of pages) {
+          if (!this.sheets(route).includes(state)) return;
+          const receipt = await this.delivery.deliverText(state.target, page);
+          state.receipts.add(receipt.serverMessageId ?? receipt.messageId);
+        }
+      }
     } catch (error) {
       // A failed follow-up must not invalidate the already delivered full sheet.
       if (state.displayed || !this.sheets(route).includes(state)) return;

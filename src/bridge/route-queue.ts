@@ -431,12 +431,12 @@ export class BridgeRouteQueue {
           const composedFinalText = composeFinalAnswer(finalPlanText, finalText);
           if (!turnFailed && composedFinalText) {
             const visibleText = sendFile ? stripBridgeSendFileRefs(composedFinalText) : composedFinalText;
-            if (visibleText) await this.delivery.sendText(target, visibleText);
+            if (visibleText) await this.delivery.sendFinal(target, visibleText);
             if (sendFile) {
               await this.delivery.sendRequestedFiles(target, composedFinalText, session.cwd);
             }
           } else if (!turnFailed && lastCommentary?.text && !lastCommentary.delivered) {
-            await this.delivery.sendText(target, lastCommentary.text);
+            await this.delivery.sendFinal(target, lastCommentary.text);
           }
         });
       }, { signal });

@@ -462,6 +462,7 @@ export class Bridge {
     this.routeSteering.clearAll();
     this.pendingMedia.clearAll();
     this.pendingInput.clearAll();
+    this.delivery.clearFailedReplies();
     this.progressDelivery.clearAll();
     this.commentaryDelivery.clearAll();
     this.stopBackgroundEvents?.();
@@ -516,6 +517,11 @@ export class Bridge {
       && !isFeishuGroupRegistrationFreeCommand(command?.name)
       && !this.isFeishuGroupMemberRegistered(message)) {
       await this.delivery.sendText(target, feishuGroupRegistrationRequiredText());
+      return;
+    }
+    if (command?.name === "retry") {
+      const sessionId = this.state.getBinding(message.routeKey)?.sessionId;
+      await this.delivery.retry({ ...target, context: { ...target.context, sessionId } }, command.args[0] ?? "", command.args[1] === "确认");
       return;
     }
     if (await this.pendingInput.handleMessage({

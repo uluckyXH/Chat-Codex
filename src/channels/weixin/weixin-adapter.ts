@@ -25,6 +25,7 @@ import { weixinMessageId } from "./weixin-json.js";
 import { resolveWeixinQuote, unavailableWeixinQuoteText, weixinInlineQuoteText, weixinItemText, weixinQuoteDiagnostics, weixinReference } from "./weixin-quotes.js";
 import { WeixinQuoteStore, type WeixinQuoteCachePolicy } from "./weixin-quote-store.js";
 import { InboxError, WeixinInbox } from "./weixin-inbox.js";
+import { textPages } from "../text-pages.js";
 import { WeixinNetworkError } from "./weixin-network-error.js";
 import {
   WeixinMessageItemType,
@@ -332,6 +333,10 @@ export class WeixinAdapter implements ChannelAdapter {
     this.contexts.delete(key);
     this.contexts.set(key, {token:raw.context_token, at, messageId:message.id, sessionId});
     if (this.contexts.size > 256) this.contexts.delete(this.contexts.keys().next().value!);
+  }
+
+  textPages(_target: ChannelTarget, text: string, ref?: string) {
+    return textPages(text, (s) => s.length <= 4000 && Buffer.byteLength(s) <= 4000, 4000, ref);
   }
 
   async sendText(target: ChannelTarget, text: string, options?: SendOptions): Promise<SendResult> {
