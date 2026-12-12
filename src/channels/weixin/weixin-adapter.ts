@@ -15,8 +15,10 @@ import type {
 } from "../../protocol/channel.js";
 import type { ChannelDeliveryPolicy } from "../../protocol/delivery-policy.js";
 import fs from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+import { diagnostic } from "../../logging/runtime-events.js";
 import { saveInboundMedia } from "../../bridge/inbound-media-store.js";
-import { buildRouteKey } from "../../protocol/channel.js";
+import { buildRouteKey, ChannelDeliveryUnknownError } from "../../protocol/channel.js";
 import { FileWeixinAccountStore, normalizeWeixinAccountId, type StoredWeixinAccount, type WeixinAccountStore } from "./weixin-account-store.js";
 import { WeixinApiClient, type WeixinApiClientOptions } from "./weixin-api.js";
 import { weixinMessageId } from "./weixin-json.js";
@@ -141,7 +143,9 @@ export class WeixinAdapter implements ChannelAdapter {
   private handler?: ChannelMessageHandler;
   private status: ChannelStatus;
   private activeLogin?: ActiveLogin;
-  private abortController?: AbortController;
+  private abortController = new AbortController();
+  private readonly progressFailures = new Map<string, number>();
+  private readonly contexts = new Map<string, {token:string; at:number; messageId:string; sessionId?:string}>();
   private pollTask?: Promise<void>;
   private outboundQueue: Promise<void> = Promise.resolve();
   private typingQueue: Promise<void> = Promise.resolve();
@@ -190,6 +194,7 @@ export class WeixinAdapter implements ChannelAdapter {
   }
 
   async start(): Promise<void> {
+    if (this.abortController.signal.aborted) this.abortController = new AbortController();
     const account = this.resolveAccount();
     if (!account) {
       this.status = {
@@ -212,7 +217,10 @@ export class WeixinAdapter implements ChannelAdapter {
   }
 
   async stop(): Promise<void> {
-    this.abortController?.abort();
+    this.abortController.abort();
+    this.progressFailures.clear();
+    this.contexts.clear();
+    this.typingTickets.clear();
     await this.outboundQueue.catch(() => undefined);
     await this.typingQueue.catch(() => undefined);
     const account = this.resolveAccount();
@@ -307,6 +315,19 @@ export class WeixinAdapter implements ChannelAdapter {
     this.handler = handler;
   }
 
+  acceptContext(message: ChannelMessage, sessionId?: string): void {
+    const raw = message.raw as WeixinMessage | undefined;
+    if (message.channelId !== this.id || !message.accountId || !raw?.context_token?.trim()
+      || message.conversation.kind !== "direct" || message.sender.id !== message.conversation.id) return;
+    const key = JSON.stringify([message.accountId, message.routeKey, message.sender.id]);
+    const at = Date.parse(message.timestamp);
+    const old = this.contexts.get(key);
+    if (!Number.isFinite(at) || (old && (old.at > at || old.messageId === message.id))) return;
+    this.contexts.delete(key);
+    this.contexts.set(key, {token:raw.context_token, at, messageId:message.id, sessionId});
+    if (this.contexts.size > 256) this.contexts.delete(this.contexts.keys().next().value!);
+  }
+
   async sendText(target: ChannelTarget, text: string, options?: SendOptions): Promise<SendResult> {
     const account = this.resolveAccount(target.accountId);
     if (!account) {
@@ -324,7 +345,7 @@ export class WeixinAdapter implements ChannelAdapter {
         item_list: text ? [{ type: WeixinMessageItemType.TEXT, text_item: { text } }] : undefined,
       },
     };
-    const response = await this.sendRawMessage(account, body);
+    const response = await this.sendRawMessage(account, body, target, options);
     if (response.message_id && text) await this.quoteStore?.put(account.accountId, target.conversation.id, response.message_id, text);
     const deliveredAt = new Date().toISOString();
     this.status = {
@@ -352,7 +373,7 @@ export class WeixinAdapter implements ChannelAdapter {
     if (!account) {
       throw new Error("WeixinAdapter 未登录：请先运行 weixin login");
     }
-    const filePath = await materializeChannelMedia({ media, api: this.api, timeoutMs: this.mediaRequestTimeoutMs });
+    const filePath = await materializeChannelMedia({ media, api: this.api, timeoutMs: this.mediaRequestTimeoutMs, signal: this.abortController.signal });
     const uploadMediaType = media.type === "file" ? "FILE" : mediaTypeForPath(filePath);
     if (uploadMediaType === "VIDEO") throw new Error(`WeixinAdapter 当前不支持视频媒体发送: ${filePath}`);
     const toUserId = target.recipient.id || target.conversation.id;
@@ -365,6 +386,7 @@ export class WeixinAdapter implements ChannelAdapter {
       cdnBaseUrl: account.cdnBaseUrl ?? this.cdnBaseUrl,
       mediaType: uploadMediaType,
       timeoutMs: this.mediaRequestTimeoutMs,
+      signal: this.abortController.signal,
     });
     const items: WeixinMessageItem[] = [];
     const caption = media.caption?.trim();
@@ -453,6 +475,7 @@ export class WeixinAdapter implements ChannelAdapter {
       : this.cachedTypingTicket(account, target, toUserId);
     if (!ticket) return;
     await this.api.sendTyping({
+      signal: this.abortController.signal,
       token: account.token,
       baseUrl: account.baseUrl,
       timeoutMs: 10_000,
@@ -533,9 +556,7 @@ export class WeixinAdapter implements ChannelAdapter {
 
   private startPollLoop(account: StoredWeixinAccount): void {
     if (this.pollTask) return;
-    const controller = new AbortController();
-    this.abortController = controller;
-    this.pollTask = this.pollLoop(account, controller.signal).finally(() => {
+    this.pollTask = this.pollLoop(account, this.abortController.signal).finally(() => {
       this.pollTask = undefined;
     });
   }
@@ -660,7 +681,7 @@ export class WeixinAdapter implements ChannelAdapter {
           item_list: [item],
         },
       };
-      const response = await this.sendRawMessage(account, body);
+      const response = await this.sendRawMessage(account, body, target, options);
       serverMessageId = weixinMessageId(response.message_id);
       const itemText = weixinItemText(item);
       if (serverMessageId && itemText) await this.quoteStore?.put(account.accountId, target.conversation.id, serverMessageId, itemText,
@@ -706,6 +727,7 @@ export class WeixinAdapter implements ChannelAdapter {
       }
     }
     const config = await this.api.getConfig({
+      signal: this.abortController.signal,
       token: account.token,
       baseUrl: account.baseUrl,
       timeoutMs: 10_000,
@@ -735,9 +757,31 @@ export class WeixinAdapter implements ChannelAdapter {
     return undefined;
   }
 
-  private async sendRawMessage(account: StoredWeixinAccount, body: WeixinSendMessageRequest): Promise<WeixinSendMessageResponse> {
+  private async sendRawMessage(account: StoredWeixinAccount, body: WeixinSendMessageRequest, target: ChannelTarget, options?: SendOptions): Promise<WeixinSendMessageResponse> {
+    const signal = this.abortController.signal;
+    const msg = body.msg;
+    const kind = msg?.item_list?.[0]?.type;
+    const progress = kind === WeixinMessageItemType.TOOL_CALL_START || kind === WeixinMessageItemType.TOOL_CALL_RESULT;
+    const key = progress && msg?.run_id ? JSON.stringify([account.accountId, target.routeKey, msg.run_id]) : undefined;
     try {
-      return await this.enqueueOutbound(() => this.sendMessageWithRetry(account, body));
+      return await this.enqueueOutbound(async () => {
+        signal.throwIfAborted();
+        if (key && (this.progressFailures.get(key) ?? 0) >= 3) {
+          diagnostic("progress.suppressed", {channelId:this.id, route:target.routeKey});
+          throw new Error("当前任务已停止发送工具进度");
+        }
+        try {
+          const result = await this.sendMessageWithRetry(account, body, target, signal, options);
+          if (key) this.progressFailures.delete(key);
+          return result;
+        } catch (error) {
+          if (key && !signal.aborted) {
+            this.progressFailures.set(key, (this.progressFailures.get(key) ?? 0) + 1);
+            if (this.progressFailures.size > 256) this.progressFailures.delete(this.progressFailures.keys().next().value!);
+          }
+          throw error;
+        }
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.status = {
@@ -745,74 +789,56 @@ export class WeixinAdapter implements ChannelAdapter {
         state: "degraded",
         account: account.accountId,
         lastError: message,
-        details: { ...this.status.details, ...(error instanceof WeixinNetworkError ? { networkFailure: error.failure } : {}) },
+        details: { ...this.status.details, ...(error instanceof WeixinNetworkError ? { networkFailure: error.failure } :
+          error instanceof ChannelDeliveryUnknownError && error.cause instanceof WeixinNetworkError ? { networkFailure: error.cause.failure } : {}) },
       };
       throw error;
     }
   }
 
-  private async sendMessageWithRetry(account: StoredWeixinAccount, body: WeixinSendMessageRequest): Promise<WeixinSendMessageResponse> {
-    let attempt = 0;
-    let requestBody = body;
-    let retriedWithoutContextToken = false;
-    while (true) {
+  private async sendMessageWithRetry(
+    account: StoredWeixinAccount, body: WeixinSendMessageRequest, target: ChannelTarget, signal: AbortSignal, options?: SendOptions,
+  ): Promise<WeixinSendMessageResponse> {
+    const key = JSON.stringify([account.accountId, target.routeKey, target.recipient.id]);
+    const retries = Math.max(0, Math.min(2, this.outboundMaxRetries));
+    let previousContext: string | undefined;
+    let contextRejected = false;
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      const waitMs = this.outboundMinIntervalMs - (Date.now() - this.lastOutboundSentAt);
+      if (waitMs > 0) await delay(waitMs, undefined, {signal});
+      options?.beforeSend?.();
+      const fresh = this.contexts.get(key);
+      const boundSession = stringContextValue(target, "sessionId");
+      const usable = fresh && (!fresh.sessionId || !boundSession || fresh.sessionId === boundSession);
+      const token = usable ? fresh.token : body.msg?.context_token;
+      const omit = attempt === retries && contextRejected && previousContext === token;
+      const request = body.msg ? { ...body, msg: {...body.msg, context_token: omit ? undefined : token} } : body;
       try {
-        return await this.api.sendMessage({ token: account.token, baseUrl: account.baseUrl, body: requestBody, timeoutMs: this.outboundRequestTimeoutMs });
+        diagnostic("delivery.attempt", {channelId:this.id,route:target.routeKey,attempt:attempt+1});
+        return await this.api.sendMessage({token:account.token,baseUrl:account.baseUrl,body:request,timeoutMs:this.outboundRequestTimeoutMs,signal});
       } catch (error) {
-        if (
-          !retriedWithoutContextToken
-          && hasContextToken(requestBody)
-          && attempt >= this.outboundMaxRetries
-          && isContextTokenFallbackSendError(error)
-        ) {
-          retriedWithoutContextToken = true;
-          requestBody = withoutContextToken(requestBody);
-          attempt = 0;
-          const message = error instanceof Error ? error.message : String(error);
-          this.status = {
-            ...this.status,
-            state: "degraded",
-            account: account.accountId,
-            lastError: `sendmessage retry without context_token after: ${message}`,
-            details: this.statusDetails("sendmessage-context-fallback"),
-          };
-          continue;
-        }
-        if (attempt >= this.outboundMaxRetries || !isRetryableSendMessageError(error)) {
-          throw error;
-        }
-        const delayMs = retryDelayMs(this.outboundRetryBaseDelayMs, attempt);
         const message = error instanceof Error ? error.message : String(error);
-        this.status = {
-          ...this.status,
-          state: "degraded",
-          account: account.accountId,
-          lastError: `sendmessage retry ${attempt + 1}/${this.outboundMaxRetries} after ${delayMs}ms: ${message}`,
-          details: this.statusDetails("sendmessage-retry"),
-        };
-        attempt += 1;
-        if (delayMs > 0) await sleep(delayMs);
+        if (isAbortError(error) || error instanceof SyntaxError || error instanceof WeixinNetworkError
+            || message.includes("empty response body")) {
+          diagnostic("delivery.unknown", {channelId:this.id, route:target.routeKey,error});
+          throw new ChannelDeliveryUnknownError(error);
+        }
+        if (signal.aborted || attempt >= retries || !isRetryableSendMessageError(error)) throw error;
+        contextRejected = !!token && isContextTokenFallbackSendError(error);
+        previousContext = token;
+        const delayMs = retryDelayMs(this.outboundRetryBaseDelayMs, attempt);
+        if (delayMs > 0) await delay(delayMs, undefined, {signal});
+      } finally {
+        this.lastOutboundSentAt = Date.now();
       }
     }
   }
 
   private enqueueOutbound<T>(operation: () => Promise<T>): Promise<T> {
-    const run = this.outboundQueue.catch(() => undefined).then(async () => {
-      await this.waitForOutboundPace();
-      try {
-        return await operation();
-      } finally {
-        this.lastOutboundSentAt = Date.now();
-      }
-    });
+    const run = this.outboundQueue.then(operation);
     this.outboundQueue = run.then(() => undefined, () => undefined);
     return run;
-  }
-
-  private async waitForOutboundPace(): Promise<void> {
-    if (this.outboundMinIntervalMs <= 0 || this.lastOutboundSentAt <= 0) return;
-    const waitMs = this.outboundMinIntervalMs - (Date.now() - this.lastOutboundSentAt);
-    if (waitMs > 0) await sleep(waitMs);
   }
 
   private statusDetails(phase: string): Record<string, unknown> {
@@ -858,6 +884,7 @@ export class WeixinAdapter implements ChannelAdapter {
         fallbackUrl: raw.fallbackUrl,
         cdnBaseUrl: account.cdnBaseUrl ?? this.cdnBaseUrl,
         timeoutMs: this.mediaRequestTimeoutMs,
+        signal: this.abortController.signal,
       });
       const saved = await saveInboundMedia({
         message,
@@ -892,23 +919,12 @@ function isRetryableSendMessageError(error: unknown): boolean {
   return /\bret=(-1|-2)\b/.test(message)
     || /errcode=(45009|45011|45047|45048)\b/.test(message)
     || /\b(429|500|502|503|504)\b/.test(message)
-    || /rate.?limit|too many|timeout|timed out|ECONNRESET|ETIMEDOUT|fetch failed/i.test(message);
+    || /rate.?limit|too many/i.test(message);
 }
 
 function isContextTokenFallbackSendError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /\bret=-2\b/.test(message);
-}
-
-function hasContextToken(body: WeixinSendMessageRequest): boolean {
-  return typeof body.msg?.context_token === "string" && body.msg.context_token.length > 0;
-}
-
-function withoutContextToken(body: WeixinSendMessageRequest): WeixinSendMessageRequest {
-  return {
-    ...body,
-    msg: body.msg ? { ...body.msg, context_token: undefined } : undefined,
-  };
 }
 
 function weixinMessageContext(target: ChannelTarget, options?: SendOptions): Pick<WeixinMessage, "context_token" | "run_id"> {

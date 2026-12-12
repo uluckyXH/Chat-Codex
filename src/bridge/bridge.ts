@@ -494,6 +494,7 @@ export class Bridge {
     this.state.recordRouteMessage(message);
     const trust = await this.routeTrustGate.handle(message, target);
     if (trust.action === "handled") return;
+    this.channels.get(message.channelId)?.acceptContext?.(message, this.state.getBinding(message.routeKey)?.sessionId);
     if (!managedGroup) this.sessionFlow.claimPendingInitialRouteBindingRoute(message);
     if (isFeishuGroupMessage(message) && this.state.isRouteTrusted(message.routeKey)) {
       try {

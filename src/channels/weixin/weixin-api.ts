@@ -98,17 +98,20 @@ export class WeixinApiClient {
     baseUrl?: string;
     body: WeixinSendMessageRequest;
     timeoutMs?: number;
+    signal?: AbortSignal;
   }): Promise<WeixinSendMessageResponse> {
     const response = await this.postJson<WeixinSendMessageResponse>({
       endpoint: "ilink/bot/sendmessage",
       baseUrl: params.baseUrl,
       token: params.token,
       timeoutMs: params.timeoutMs,
+      signal: params.signal,
       body: {
         ...params.body,
         base_info: this.baseInfo(),
       },
     });
+    if (!response || typeof response !== "object" || Array.isArray(response)) throw new SyntaxError("invalid sendmessage receipt");
     assertWeixinApiSuccess(response, "sendmessage");
     return response;
   }
@@ -118,12 +121,14 @@ export class WeixinApiClient {
     baseUrl?: string;
     body: WeixinGetUploadUrlRequest;
     timeoutMs?: number;
+    signal?: AbortSignal;
   }): Promise<WeixinGetUploadUrlResponse> {
     const response = await this.postJson<WeixinGetUploadUrlResponse & WeixinApiResponse>({
       endpoint: "ilink/bot/getuploadurl",
       baseUrl: params.baseUrl,
       token: params.token,
       timeoutMs: params.timeoutMs,
+      signal: params.signal,
       body: {
         ...params.body,
         base_info: this.baseInfo(),
@@ -138,12 +143,14 @@ export class WeixinApiClient {
     baseUrl?: string;
     body: WeixinGetConfigRequest;
     timeoutMs?: number;
+    signal?: AbortSignal;
   }): Promise<WeixinGetConfigResponse> {
     const response = await this.postJson<WeixinGetConfigResponse>({
       endpoint: "ilink/bot/getconfig",
       baseUrl: params.baseUrl,
       token: params.token,
       timeoutMs: params.timeoutMs,
+      signal: params.signal,
       body: {
         ...params.body,
         base_info: this.baseInfo(),
@@ -158,12 +165,14 @@ export class WeixinApiClient {
     baseUrl?: string;
     body: WeixinSendTypingRequest;
     timeoutMs?: number;
+    signal?: AbortSignal;
   }): Promise<void> {
     const response = await this.postJson<WeixinGetConfigResponse>({
       endpoint: "ilink/bot/sendtyping",
       baseUrl: params.baseUrl,
       token: params.token,
       timeoutMs: params.timeoutMs,
+      signal: params.signal,
       body: {
         ...params.body,
         base_info: this.baseInfo(),
@@ -176,37 +185,33 @@ export class WeixinApiClient {
     url: string;
     body: Buffer;
     timeoutMs?: number;
+    signal?: AbortSignal;
   }): Promise<{ downloadParam: string }> {
-    const response = await this.fetchWithTimeout(params.url, {
+    return this.fetchWithTimeout(params.url, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
       body: new Uint8Array(params.body),
-    }, params.timeoutMs);
-    if (response.status >= 400) {
-      const text = await response.text();
-      throw new Error(`cdn upload ${response.status}: ${text}`);
-    }
-    const downloadParam = response.headers.get("x-encrypted-param");
-    if (!downloadParam) {
-      throw new Error("cdn upload response missing x-encrypted-param header");
-    }
-    return { downloadParam };
+    }, params.timeoutMs, async (response) => {
+      if (!response.ok) throw new Error(`cdn upload ${response.status}: ${await response.text()}`);
+      const downloadParam = response.headers.get("x-encrypted-param");
+      if (!downloadParam) throw new Error("cdn upload response missing x-encrypted-param header");
+      await response.body?.cancel();
+      return { downloadParam };
+    }, params.signal);
   }
 
   async fetchBinary(params: {
     url: string;
     timeoutMs?: number;
+    signal?: AbortSignal;
   }): Promise<{ body: Buffer; contentType?: string }> {
-    const response = await this.fetchWithTimeout(params.url, {
-      method: "GET",
-    }, params.timeoutMs);
-    if (!response.ok) {
-      throw new Error(`fetch binary ${response.status}: ${await response.text()}`);
-    }
-    return {
-      body: Buffer.from(await response.arrayBuffer()),
-      contentType: response.headers.get("content-type") ?? undefined,
-    };
+    return this.fetchWithTimeout(params.url, { method: "GET" }, params.timeoutMs, async (response) => {
+      if (!response.ok) throw new Error(`fetch binary ${response.status}: ${await response.text()}`);
+      return {
+        body: Buffer.from(await response.arrayBuffer()),
+        contentType: response.headers.get("content-type") ?? undefined,
+      };
+    }, params.signal);
   }
 
   async notifyStart(params: { token: string; baseUrl?: string; timeoutMs?: number }): Promise<void> {
@@ -230,11 +235,10 @@ export class WeixinApiClient {
   }
 
   private async getJson<T>(params: { endpoint: string; baseUrl?: string; timeoutMs?: number }): Promise<T> {
-    const response = await this.fetchWithTimeout(this.url(params.endpoint, params.baseUrl), {
+    return this.fetchWithTimeout(this.url(params.endpoint, params.baseUrl), {
       method: "GET",
       headers: this.commonHeaders(),
-    }, params.timeoutMs);
-    return this.parseJson<T>(response, params.endpoint);
+    }, params.timeoutMs, (response) => this.parseJson<T>(response, params.endpoint));
   }
 
   private async postJson<T>(params: {
@@ -245,31 +249,34 @@ export class WeixinApiClient {
     timeoutMs?: number;
     signal?: AbortSignal;
   }): Promise<T> {
-    const response = await this.fetchWithTimeout(this.url(params.endpoint, params.baseUrl), {
+    return this.fetchWithTimeout(this.url(params.endpoint, params.baseUrl), {
       method: "POST",
       headers: this.jsonHeaders(params.token),
       body: JSON.stringify(params.body),
-    }, params.timeoutMs, params.signal);
-    return this.parseJson<T>(response, params.endpoint);
+    }, params.timeoutMs, (response) => this.parseJson<T>(response, params.endpoint), params.signal);
   }
 
-  private async fetchWithTimeout(
+  private async fetchWithTimeout<T>(
     url: string,
     init: RequestInit,
-    timeoutMs?: number,
+    timeoutMs: number | undefined,
+    consume: (response: Response) => Promise<T>,
     externalSignal?: AbortSignal,
-  ): Promise<Response> {
+  ): Promise<T> {
     const timeoutController = timeoutMs && timeoutMs > 0 ? new AbortController() : undefined;
     const timer = timeoutController ? setTimeout(() => timeoutController.abort(), timeoutMs) : undefined;
     const { signal, cleanup } = combineAbortSignals(timeoutController, externalSignal ?? init.signal ?? undefined);
     try {
-      return await this.fetchImpl(url, {
+      const response = await this.fetchImpl(url, {
         ...init,
         ...(signal ? { signal } : {}),
+      }).catch((error) => {
+        if (isAbortError(error)) throw error;
+        throw new WeixinNetworkError(error);
       });
-    } catch (error) {
-      if (isAbortError(error)) throw error;
-      throw new WeixinNetworkError(error);
+      const result = await consume(response);
+      signal?.throwIfAborted();
+      return result;
     } finally {
       if (timer) clearTimeout(timer);
       cleanup();
@@ -281,7 +288,11 @@ export class WeixinApiClient {
     if (!response.ok) {
       throw new Error(`${label} ${response.status}: ${text}`);
     }
-    return text ? parseWeixinApiJson<T>(text) : {} as T;
+    if (!text.trim()) {
+      if (label === "ilink/bot/sendmessage") throw new Error("sendmessage empty response body, delivery unknown");
+      return {} as T;
+    }
+    return parseWeixinApiJson<T>(text);
   }
 
   private url(endpoint: string, baseUrl = this.baseUrl): string {

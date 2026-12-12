@@ -102,6 +102,8 @@ test("Weixin restores inline, incoming and outgoing quoted files into independen
   const sent = await first.sendMedia(f.target, { type: "file", path: outbound, name: "outbound.txt", caption: "附件说明" });
   assert.equal(sent.serverMessageId, "18446744073709551002");
   await first.sendTyping(f.target, true);
+  // sendTyping only queues the operation. stop now cancels in-flight requests.
+  await waitFor(() => f.urls.some((url) => url.endsWith("sendtyping")));
   await first.stop();
   fs.rmSync(original);
   fs.rmSync(outbound);

@@ -11,6 +11,7 @@ import { asyncAnswerText, assistantQuestionRequest } from "../codex/async-questi
 import { answerFor, canUseDigit, choices, parseAnswer, questionText, type QuestionSheet, type Selection } from "./question-sheet.js";
 import { formatAssistantMessage, interactionHeader, questionContext } from "./assistant-message.js";
 import { diagnostic } from "../logging/runtime-events.js";
+import { ChannelDeliveryUnknownError } from "../protocol/channel.js";
 
 export interface BridgePendingInputOptions {
   codex: CodexAdapter;
@@ -186,14 +187,17 @@ export class BridgePendingInputManager {
       }
       const receipt = card ?? await this.delivery.deliverText(state.target, text);
       state.receipts.add(receipt.serverMessageId ?? receipt.messageId);
-    } catch {
+    } catch (error) {
       // A failed follow-up must not invalidate the already delivered full sheet.
       if (state.displayed || !this.sheets(route).includes(state)) return;
-      this.clearPending(state);
-      if (!state.assistant) await this.resolveAsUnanswered(state.request);
-      await this.delivery.sendText(state.target, "问题投递失败，已按未回答处理。");
-      if (!state.selector) await this.startNextQueued(route);
-      return;
+      if (!(error instanceof ChannelDeliveryUnknownError)) {
+        this.clearPending(state);
+        if (!state.assistant) await this.resolveAsUnanswered(state.request);
+        await this.delivery.sendText(state.target, "问题投递失败，已按未回答处理。");
+        if (!state.selector) await this.startNextQueued(route);
+        return;
+      }
+      await this.delivery.sendText(state.target, `问题送达情况未知，请用 /q Q${state.ref} 重看。`);
     }
     if (!this.sheets(route).includes(state)) return;
     state.displayed = true;

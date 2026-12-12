@@ -191,10 +191,18 @@ export interface SendResult {
   raw?: unknown;
 }
 
+export class ChannelDeliveryUnknownError extends Error {
+  constructor(cause: unknown) {
+    super("渠道未返回可确认的发送结果，请先核对是否收到。", {cause});
+    this.name = "ChannelDeliveryUnknownError";
+  }
+}
+
 export type ChannelMessageHandler = (message: ChannelMessage) => Promise<void>;
 export type ChannelApprovalActionHandler = (action: ChannelApprovalAction) => Promise<ChannelApprovalActionResult>;
 
 export interface ChannelAdapter {
+  acceptContext?(message: ChannelMessage, sessionId?: string): void;
   readonly groupPolicy?: "feishu";
   /** Called for ordinary prompts only, after admission and command/answer handling. */
   hydrateQuotedMessage?(message: ChannelMessage, authorize: () => boolean): Promise<void>;

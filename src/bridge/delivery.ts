@@ -11,6 +11,7 @@ import { PROGRESS_SEND_FAILURE_COOLDOWN_MS, SEND_FILE_MAX_FILES } from "./bridge
 import { sleep } from "./formatters.js";
 import { interactionHeader } from "./assistant-message.js";
 import { diagnostic } from "../logging/runtime-events.js";
+import { ChannelDeliveryUnknownError } from "../protocol/channel.js";
 
 export interface BridgeDeliveryOptions {
   authorizeMedia?(target: ChannelTarget): boolean;
@@ -75,7 +76,7 @@ export class BridgeDelivery {
     const meta = { channelId: target.channelId, route: target.routeKey, bytes: Buffer.byteLength(text) };
     diagnostic("delivery.attempt", meta);
     const result = await this.channels.sendText(target, text).catch((error) => {
-      diagnostic("delivery.failed", { ...meta, error });
+      diagnostic(error instanceof ChannelDeliveryUnknownError ? "delivery.unknown" : "delivery.failed", { ...meta, error });
       throw error;
     });
     diagnostic("delivery.accepted", meta);
@@ -118,6 +119,10 @@ export class BridgeDelivery {
         return;
       } catch (error) {
         const errorText = error instanceof Error ? error.message : String(error);
+        if (error instanceof ChannelDeliveryUnknownError) {
+          this.logger.warn("审批消息送达结果未知，请在本机核实。");
+          return;
+        }
         if (cardCapable) {
           this.logger.warn("approval card send failed; falling back to text", {
             ...deliveryLogMeta(target),
@@ -128,6 +133,7 @@ export class BridgeDelivery {
             await this.deliverText(target, text);
             return;
           } catch (fallbackError) {
+            if (fallbackError instanceof ChannelDeliveryUnknownError) return;
             failures += 1;
             this.logger.warn("approval message send failed", {
               ...deliveryLogMeta(target),

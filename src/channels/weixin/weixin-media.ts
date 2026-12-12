@@ -89,6 +89,7 @@ export async function materializeChannelMedia(params: {
   api: WeixinApiClient;
   tempDir?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }): Promise<string> {
   if (params.media.path) return params.media.path;
   if (!params.media.url) throw new Error("media path or url is required");
@@ -97,7 +98,7 @@ export async function materializeChannelMedia(params: {
   if (!/^https?:\/\//i.test(url)) {
     throw new Error(`unsupported media url: ${url}`);
   }
-  const downloaded = await params.api.fetchBinary({ url, timeoutMs: params.timeoutMs });
+  const downloaded = await params.api.fetchBinary({ url, timeoutMs: params.timeoutMs, signal: params.signal });
   const tempDir = params.tempDir ?? path.join(os.tmpdir(), "codex-weixin-media");
   await fs.mkdir(tempDir, { recursive: true });
   const ext = extensionFromContentTypeOrUrl(downloaded.contentType, url);
@@ -115,6 +116,7 @@ export async function uploadLocalMediaToWeixin(params: {
   cdnBaseUrl: string;
   mediaType: keyof typeof WeixinUploadMediaType;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }): Promise<UploadedWeixinMedia> {
   const plaintext = await fs.readFile(params.filePath);
   const rawsize = plaintext.length;
@@ -126,6 +128,7 @@ export async function uploadLocalMediaToWeixin(params: {
     token: params.token,
     baseUrl: params.baseUrl,
     timeoutMs: params.timeoutMs,
+    signal: params.signal,
     body: {
       filekey,
       media_type: WeixinUploadMediaType[params.mediaType],
@@ -144,7 +147,7 @@ export async function uploadLocalMediaToWeixin(params: {
     throw new Error("getuploadurl response missing upload URL");
   }
   const encrypted = encryptAesEcb(plaintext, aeskey);
-  const { downloadParam } = await params.api.uploadCdnBuffer({ url: uploadUrl, body: encrypted, timeoutMs: params.timeoutMs });
+  const { downloadParam } = await params.api.uploadCdnBuffer({ url: uploadUrl, body: encrypted, timeoutMs: params.timeoutMs, signal: params.signal });
   return {
     filekey,
     downloadEncryptedQueryParam: downloadParam,
@@ -197,6 +200,7 @@ export async function downloadWeixinCdnMedia(params: {
   aesKey?: string;
   fallbackUrl?: string;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }): Promise<{ body: Buffer; contentType?: string; url: string }> {
   const media = params.media;
   const url = media?.full_url?.trim()
@@ -208,7 +212,7 @@ export async function downloadWeixinCdnMedia(params: {
         })
       : undefined);
   if (!url) throw new Error("weixin media missing download url");
-  const downloaded = await params.api.fetchBinary({ url, timeoutMs: params.timeoutMs });
+  const downloaded = await params.api.fetchBinary({ url, timeoutMs: params.timeoutMs, signal: params.signal });
   const aesKey = params.aesKey ?? media?.aes_key;
   const shouldDecrypt = Boolean(aesKey) && media?.encrypt_type !== 0;
   const body = shouldDecrypt ? decryptAesEcb(downloaded.body, parseWeixinAesKey(aesKey ?? "")) : downloaded.body;
