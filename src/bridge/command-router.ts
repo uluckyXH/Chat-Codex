@@ -105,8 +105,8 @@ export class BridgeCommandRouter {
       case "status": {
         const busy = await this.isRouteExecutionBusy(message.routeKey);
         await this.delivery.sendControls(target, "任务状态", await this.handlers.status(message), [
-          {label:"刷新状态",command:"status"},
-          ...(busy ? [{label:"停止当前任务",command:"stop" as const}] : []),
+          { label: "刷新状态", command: "status" },
+          ...(busy ? [{ label: "停止当前任务", command: "stop" as const }] : []),
         ]);
         return;
       }
@@ -154,7 +154,10 @@ export class BridgeCommandRouter {
       case "progress":
       case "mode":
         if (deliveryPolicy.progressCommand === "disabled") {
-          await this.delivery.sendText(target, deliveryPolicy.progressDisabledMessage ?? "当前渠道已禁用进度投递，/progress 不可用。");
+          await this.delivery.sendText(
+            target,
+            deliveryPolicy.progressDisabledMessage ?? "当前渠道已禁用进度投递，/progress 不可用。",
+          );
           return;
         }
         await this.handlers.progressMode(message, target, args[0]);

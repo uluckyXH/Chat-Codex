@@ -283,39 +283,79 @@ test("Weixin file adapter drains an interrupted poll before asking for the next 
   const f = makeFixture(t);
   const { WeixinInbox } = await import("../../src/channels/weixin/weixin-inbox.js");
   const inbox = new WeixinInbox(f.store.getStateDir(), f.store.loadAccount("bot")!, "wx");
-  inbox.stage("safe-cursor", ["恢复这条消息", "/OK", "/a1", "3"].map((text,i)=>({
-    message_id:String(i+1),from_user_id:"user",item_list:[{type:1,text_item:{text}}],
-  })), () => "s");
+  inbox.stage(
+    "safe-cursor",
+    ["恢复这条消息", "/OK", "/a1", "3"].map((text, i) => ({
+      message_id: String(i + 1),
+      from_user_id: "user",
+      item_list: [{ type: 1, text_item: { text } }],
+    })),
+    () => "s",
+  );
   let polled = false;
-  const adapter = f.create({apiOptions:{fetch:async(url,init)=>{
-    if(String(url).includes("getupdates")) {
-      polled = true;
-      assert.equal(JSON.parse(String(init!.body)).get_updates_buf, "safe-cursor");
-      assert.deepEqual(f.received.map((m)=>m.text), ["恢复这条消息"]);
-      return Response.json({ret:-14});
-    }
-    return f.fetch(url,init);
-  }}});
-  adapter.setRecoveryScope(()=>"s");
+  const adapter = f.create({
+    apiOptions: {
+      fetch: async (url, init) => {
+        if (String(url).includes("getupdates")) {
+          polled = true;
+          assert.equal(JSON.parse(String(init!.body)).get_updates_buf, "safe-cursor");
+          assert.deepEqual(
+            f.received.map((m) => m.text),
+            ["恢复这条消息"],
+          );
+          return Response.json({ ret: -14 });
+        }
+        return f.fetch(url, init);
+      },
+    },
+  });
+  adapter.setRecoveryScope(() => "s");
   await adapter.start();
-  await waitFor(()=>polled);
-  assert.equal((await adapter.getStatus()).state,"login_required");
+  await waitFor(() => polled);
+  assert.equal((await adapter.getStatus()).state, "login_required");
 });
 
-test("a broken quoted file does not hide the current request or reorder working attachments",async(t)=>{
-  const f=makeFixture(t);
-  const file=(name:string,url:string)=>({type:4,file_item:{file_name:name,media:{full_url:url,encrypt_type:0}}});
-  f.packets.push(JSON.stringify({msgs:[{message_id:"42",from_user_id:"user",item_list:[
-    file("one.txt","https://cdn.example/file"),
-    {type:1,text_item:{text:"current text"},ref_msg:{message_item:file("old.txt","https://cdn.example/missing")}},
-    file("two.txt","https://cdn.example/file"),
-  ]}]}));
-  const adapter=f.create({apiOptions:{fetch:async(url,init)=>String(url).endsWith("/missing")?new Response("missing",{status:404}):f.fetch(url,init)}});
+test("a broken quoted file does not hide the current request or reorder working attachments", async (t) => {
+  const f = makeFixture(t);
+  const file = (name: string, url: string) => ({
+    type: 4,
+    file_item: { file_name: name, media: { full_url: url, encrypt_type: 0 } },
+  });
+  f.packets.push(
+    JSON.stringify({
+      msgs: [
+        {
+          message_id: "42",
+          from_user_id: "user",
+          item_list: [
+            file("one.txt", "https://cdn.example/file"),
+            {
+              type: 1,
+              text_item: { text: "current text" },
+              ref_msg: { message_item: file("old.txt", "https://cdn.example/missing") },
+            },
+            file("two.txt", "https://cdn.example/file"),
+          ],
+        },
+      ],
+    }),
+  );
+  const adapter = f.create({
+    apiOptions: {
+      fetch: async (url, init) =>
+        String(url).endsWith("/missing") ? new Response("missing", { status: 404 }) : f.fetch(url, init),
+    },
+  });
   await adapter.start();
-  await waitFor(()=>f.received.length===1);
-  const inbound=f.received[0]!;
-  assert.equal(inbound.text,"current text");
-  assert.deepEqual(inbound.attachments?.map(a=>[a.name,a.downloadState]),[
-    ["one.txt","available"],["old.txt","failed"],["two.txt","available"],
-  ]);
+  await waitFor(() => f.received.length === 1);
+  const inbound = f.received[0]!;
+  assert.equal(inbound.text, "current text");
+  assert.deepEqual(
+    inbound.attachments?.map((a) => [a.name, a.downloadState]),
+    [
+      ["one.txt", "available"],
+      ["old.txt", "failed"],
+      ["two.txt", "available"],
+    ],
+  );
 });

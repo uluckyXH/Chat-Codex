@@ -2222,12 +2222,15 @@ test("Bridge retries approval notifications until one is delivered", async () =>
 test("permanently undeliverable approvals fail closed after a bounded number of attempts", async () => {
   const channel = new ApprovalFlakyChannelAdapter(Number.POSITIVE_INFINITY);
   const codex = new MockCodexAdapter();
-  const bridge = new Bridge({channel,codex,cwd:process.cwd(),approvalSendRetryDelayMs:1});
+  const bridge = new Bridge({ channel, codex, cwd: process.cwd(), approvalSendRetryDelayMs: 1 });
   await bridge.start();
   await channel.emitText("approval");
   await bridge.waitForIdle();
   assert.equal(channel.approvalAttempts, 3);
-  assert.deepEqual(codex.resolvedApprovals.map(a=>a.decision), ["deny"]);
+  assert.deepEqual(
+    codex.resolvedApprovals.map((a) => a.decision),
+    ["deny"],
+  );
   await bridge.stop();
 });
 

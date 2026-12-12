@@ -214,7 +214,11 @@ test("humanCommand only accepts a fresh allowed decision, even under a session g
   const approval = approvalFromServerRequest(method, "h", params)!;
   assert.equal(approval.kind, "human_command");
   assert.deepEqual(availableApprovalDecisions(approval), ["approve", "deny", "cancel"]);
-  assert.deepEqual(approvalFromServerRequest(method, "h", { ...params, availableDecisions: ["acceptForSession", "decline"] })?.availableDecisions, ["deny"]);
+  assert.deepEqual(
+    approvalFromServerRequest(method, "h", { ...params, availableDecisions: ["acceptForSession", "decline"] })
+      ?.availableDecisions,
+    ["deny"],
+  );
   assert.equal(approvalFromServerRequest(method, "h", { ...params, kind: "future" }), undefined);
   assert.throws(() => responseForApprovalDecision(method, params, "approve-session"));
   const f = fixture();
@@ -229,14 +233,14 @@ test("humanCommand only accepts a fresh allowed decision, even under a session g
 });
 
 test("thread environment settings distinguish no selection from unavailable and absent", async () => {
-  const f=fixture();
-  const update=(threadSettings:Record<string,unknown>)=>{
-    f.internal.handleNotification({method:"thread/settings/updated",params:{threadId:"s",threadSettings}});
+  const f = fixture();
+  const update = (threadSettings: Record<string, unknown>) => {
+    f.internal.handleNotification({ method: "thread/settings/updated", params: { threadId: "s", threadSettings } });
     return f.internal.sessionStore.getStatus("s").effectiveSettings?.environmentIds;
   };
-  assert.deepEqual(update({environments:[{environmentId:"local"},{environmentId:"remote"}]}),["local","remote"]);
-  assert.deepEqual(update({model:"x"}),["local","remote"]);
-  assert.deepEqual(update({environments:[]}),[]);
-  assert.equal(update({environments:null}),null);
+  assert.deepEqual(update({ environments: [{ environmentId: "local" }, { environmentId: "remote" }] }), ["local", "remote"]);
+  assert.deepEqual(update({ model: "x" }), ["local", "remote"]);
+  assert.deepEqual(update({ environments: [] }), []);
+  assert.equal(update({ environments: null }), null);
   await f.adapter.stop();
 });

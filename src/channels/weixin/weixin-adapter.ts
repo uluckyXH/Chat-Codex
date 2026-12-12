@@ -325,14 +325,20 @@ export class WeixinAdapter implements ChannelAdapter {
 
   acceptContext(message: ChannelMessage, sessionId?: string): void {
     const raw = message.raw as WeixinMessage | undefined;
-    if (message.channelId !== this.id || !message.accountId || !raw?.context_token?.trim()
-      || message.conversation.kind !== "direct" || message.sender.id !== message.conversation.id) return;
+    if (
+      message.channelId !== this.id ||
+      !message.accountId ||
+      !raw?.context_token?.trim() ||
+      message.conversation.kind !== "direct" ||
+      message.sender.id !== message.conversation.id
+    )
+      return;
     const key = JSON.stringify([message.accountId, message.routeKey, message.sender.id]);
     const at = Date.parse(message.timestamp);
     const old = this.contexts.get(key);
     if (!Number.isFinite(at) || (old && (old.at > at || old.messageId === message.id))) return;
     this.contexts.delete(key);
-    this.contexts.set(key, {token:raw.context_token, at, messageId:message.id, sessionId});
+    this.contexts.set(key, { token: raw.context_token, at, messageId: message.id, sessionId });
     if (this.contexts.size > 256) this.contexts.delete(this.contexts.keys().next().value!);
   }
 
@@ -642,9 +648,13 @@ export class WeixinAdapter implements ChannelAdapter {
   }
 
   private pauseInbox(error: unknown) {
-    diagnostic("queue.failed", {channelId:this.id,error});
-    this.status = { ...this.status, state:"degraded", details:this.statusDetails("inbox-paused"),
-      lastError: error instanceof InboxError ? error.message : "微信收件恢复中断，请核实上次任务状态。" };
+    diagnostic("queue.failed", { channelId: this.id, error });
+    this.status = {
+      ...this.status,
+      state: "degraded",
+      details: this.statusDetails("inbox-paused"),
+      lastError: error instanceof InboxError ? error.message : "微信收件恢复中断，请核实上次任务状态。",
+    };
   }
 
   private async handleInbound(account: StoredWeixinAccount, raw: WeixinMessage, claim?: () => void): Promise<void> {
@@ -798,7 +808,12 @@ export class WeixinAdapter implements ChannelAdapter {
     return undefined;
   }
 
-  private async sendRawMessage(account: StoredWeixinAccount, body: WeixinSendMessageRequest, target: ChannelTarget, options?: SendOptions): Promise<WeixinSendMessageResponse> {
+  private async sendRawMessage(
+    account: StoredWeixinAccount,
+    body: WeixinSendMessageRequest,
+    target: ChannelTarget,
+    options?: SendOptions,
+  ): Promise<WeixinSendMessageResponse> {
     const signal = this.abortController.signal;
     const msg = body.msg;
     const kind = msg?.item_list?.[0]?.type;
@@ -808,7 +823,7 @@ export class WeixinAdapter implements ChannelAdapter {
       return await this.enqueueOutbound(async () => {
         signal.throwIfAborted();
         if (key && (this.progressFailures.get(key) ?? 0) >= 3) {
-          diagnostic("progress.suppressed", {channelId:this.id, route:target.routeKey});
+          diagnostic("progress.suppressed", { channelId: this.id, route: target.routeKey });
           throw new Error("当前任务已停止发送工具进度");
         }
         try {
@@ -830,15 +845,25 @@ export class WeixinAdapter implements ChannelAdapter {
         state: "degraded",
         account: account.accountId,
         lastError: message,
-        details: { ...this.status.details, ...(error instanceof WeixinNetworkError ? { networkFailure: error.failure } :
-          error instanceof ChannelDeliveryUnknownError && error.cause instanceof WeixinNetworkError ? { networkFailure: error.cause.failure } : {}) },
+        details: {
+          ...this.status.details,
+          ...(error instanceof WeixinNetworkError
+            ? { networkFailure: error.failure }
+            : error instanceof ChannelDeliveryUnknownError && error.cause instanceof WeixinNetworkError
+              ? { networkFailure: error.cause.failure }
+              : {}),
+        },
       };
       throw error;
     }
   }
 
   private async sendMessageWithRetry(
-    account: StoredWeixinAccount, body: WeixinSendMessageRequest, target: ChannelTarget, signal: AbortSignal, options?: SendOptions,
+    account: StoredWeixinAccount,
+    body: WeixinSendMessageRequest,
+    target: ChannelTarget,
+    signal: AbortSignal,
+    options?: SendOptions,
   ): Promise<WeixinSendMessageResponse> {
     const key = JSON.stringify([account.accountId, target.routeKey, target.recipient.id]);
     const retries = Math.max(0, Math.min(2, this.outboundMaxRetries));
@@ -847,29 +872,39 @@ export class WeixinAdapter implements ChannelAdapter {
     for (let attempt = 0; ; attempt++) {
       signal.throwIfAborted();
       const waitMs = this.outboundMinIntervalMs - (Date.now() - this.lastOutboundSentAt);
-      if (waitMs > 0) await delay(waitMs, undefined, {signal});
+      if (waitMs > 0) await delay(waitMs, undefined, { signal });
       options?.beforeSend?.();
       const fresh = this.contexts.get(key);
       const boundSession = stringContextValue(target, "sessionId");
       const usable = fresh && (!fresh.sessionId || !boundSession || fresh.sessionId === boundSession);
       const token = usable ? fresh.token : body.msg?.context_token;
       const omit = attempt === retries && contextRejected && previousContext === token;
-      const request = body.msg ? { ...body, msg: {...body.msg, context_token: omit ? undefined : token} } : body;
+      const request = body.msg ? { ...body, msg: { ...body.msg, context_token: omit ? undefined : token } } : body;
       try {
-        diagnostic("delivery.attempt", {channelId:this.id,route:target.routeKey,attempt:attempt+1});
-        return await this.api.sendMessage({token:account.token,baseUrl:account.baseUrl,body:request,timeoutMs:this.outboundRequestTimeoutMs,signal});
+        diagnostic("delivery.attempt", { channelId: this.id, route: target.routeKey, attempt: attempt + 1 });
+        return await this.api.sendMessage({
+          token: account.token,
+          baseUrl: account.baseUrl,
+          body: request,
+          timeoutMs: this.outboundRequestTimeoutMs,
+          signal,
+        });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (isAbortError(error) || error instanceof SyntaxError || error instanceof WeixinNetworkError
-            || message.includes("empty response body")) {
-          diagnostic("delivery.unknown", {channelId:this.id, route:target.routeKey,error});
+        if (
+          isAbortError(error) ||
+          error instanceof SyntaxError ||
+          error instanceof WeixinNetworkError ||
+          message.includes("empty response body")
+        ) {
+          diagnostic("delivery.unknown", { channelId: this.id, route: target.routeKey, error });
           throw new ChannelDeliveryUnknownError(error);
         }
         if (signal.aborted || attempt >= retries || !isRetryableSendMessageError(error)) throw error;
         contextRejected = !!token && isContextTokenFallbackSendError(error);
         previousContext = token;
         const delayMs = retryDelayMs(this.outboundRetryBaseDelayMs, attempt);
-        if (delayMs > 0) await delay(delayMs, undefined, {signal});
+        if (delayMs > 0) await delay(delayMs, undefined, { signal });
       } finally {
         this.lastOutboundSentAt = Date.now();
       }

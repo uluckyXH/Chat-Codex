@@ -74,8 +74,9 @@ export class AppServerRpcClient {
         const error = cause instanceof Error ? cause : new Error(String(cause));
         if (this.stopping || generation !== this.processGeneration) throw error;
         this.failTransport(error, generation, { kind: "initialize_failed" });
-        const retry = /timed out: initialize|EPIPE|ECONNRESET/.test(error.message)
-          || this.lastTransportDiagnostic?.kind === "stdout_closed";
+        const retry =
+          /timed out: initialize|EPIPE|ECONNRESET/.test(error.message) ||
+          this.lastTransportDiagnostic?.kind === "stdout_closed";
         if (!retry || attempt > 0 || performance.now() >= deadline) throw error;
       }
     }
@@ -89,8 +90,13 @@ export class AppServerRpcClient {
     const ready = this.handshakeComplete && Boolean(this.child);
     return {
       ...protocolStatus(this.serverUserAgent, ready),
-      connection: ready ? "ready" : this.initialized ? "connecting"
-        : !this.stopping && this.lastTransportDiagnostic ? "failed" : "idle",
+      connection: ready
+        ? "ready"
+        : this.initialized
+          ? "connecting"
+          : !this.stopping && this.lastTransportDiagnostic
+            ? "failed"
+            : "idle",
     };
   }
 

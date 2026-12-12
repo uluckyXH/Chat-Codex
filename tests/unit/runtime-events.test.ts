@@ -10,8 +10,12 @@ function sandbox(t: test.TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-codex-logs-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const env = { ...process.env, CHAT_CODEX_LOG_DIR: dir };
-  const cli = (...args: string[]) => spawnSync(process.execPath, ["dist/src/cli.js", "logs", ...args], { encoding: "utf8", env });
-  const read = () => logFiles(dir).map((f) => fs.readFileSync(f.file, "utf8")).join("");
+  const cli = (...args: string[]) =>
+    spawnSync(process.execPath, ["dist/src/cli.js", "logs", ...args], { encoding: "utf8", env });
+  const read = () =>
+    logFiles(dir)
+      .map((f) => fs.readFileSync(f.file, "utf8"))
+      .join("");
   return { dir, env, cli, read };
 }
 
@@ -20,10 +24,14 @@ test("runtime events rotate, isolate concurrent traces, hide nested errors and t
   const logger = new RuntimeEvents(dir, 512);
   const error = new Error("secret-phrase", { cause: { token: "secret-phrase" } });
   const extra = { text: "secret-phrase", route: "secret-phrase", error, token: "secret-phrase" };
-  await Promise.all(["1111111111", "2222222222"].map((id) => withTrace(async () => {
-    await Promise.resolve();
-    for (let i = 0; i < 5; i++) logger.record("queue.failed", extra);
-  }, id)));
+  await Promise.all(
+    ["1111111111", "2222222222"].map((id) =>
+      withTrace(async () => {
+        await Promise.resolve();
+        for (let i = 0; i < 5; i++) logger.record("queue.failed", extra);
+      }, id),
+    ),
+  );
   logger.close();
   assert.doesNotMatch(read(), /secret-phrase/);
   assert.ok(logFiles(dir).length > 1);
@@ -38,12 +46,20 @@ test("runtime events rotate, isolate concurrent traces, hide nested errors and t
 
 test("uncaught exception retains a fatal record, exits unsuccessfully and logs --last is read-only", (t) => {
   const { dir, env, read, cli } = sandbox(t);
-  const proc = spawnSync(process.execPath, ["--input-type=module", "-e", `
+  const proc = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
     import { startDiagnostics, diagnostic } from "./dist/src/logging/runtime-events.js";
     startDiagnostics();
     diagnostic("rpc.start", {method:"initialize"});
     setImmediate(() => { throw new Error("private-body"); });
-  `], { env });
+  `,
+    ],
+    { env },
+  );
   assert.equal(proc.status, 1);
   assert.doesNotMatch(read(), /private-body/);
   assert.ok(fs.readdirSync(dir).some((name) => name.startsWith("crash-")));
@@ -54,11 +70,19 @@ test("uncaught exception retains a fatal record, exits unsuccessfully and logs -
 
 test("an interrupted run is detected and a bad log directory cannot break the task", (t) => {
   const { dir, env, cli } = sandbox(t);
-  const proc = spawnSync(process.execPath, ["--input-type=module", "-e", `
+  const proc = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
     import { startDiagnostics } from "./dist/src/logging/runtime-events.js";
     startDiagnostics();
     process.kill(process.pid, "SIGKILL");
-  `], { env });
+  `,
+    ],
+    { env },
+  );
   assert.notEqual(proc.status, 0);
   assert.match(cli("--last").stdout, /未记录正常结束/);
   const unavailable = path.join(dir, "file");

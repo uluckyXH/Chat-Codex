@@ -10,40 +10,85 @@ export function logDirectory(): string {
 }
 
 const trace = new AsyncLocalStorage<string>();
-export const currentTrace = () => active ? trace.getStore() : undefined;
+export const currentTrace = () => (active ? trace.getStore() : undefined);
 export function withTrace<T>(action: () => T, id = randomBytes(5).toString("hex")): T {
   return trace.run(id, action);
 }
 
-type Stage = "runtime.start" | "runtime.ready" | "runtime.stop" | "runtime.fatal" | "runtime.failed"
-  | "inbound" | "queue.start" | "queue.failed" | "session.ready" | "codex.spawn" | "codex.ready"
-  | "rpc.start" | "rpc.done" | "rpc.failed" | "codex.transport" | "turn.started" | "turn.completed"
-  | "turn.failed" | "turn.interrupted" | "interaction.open" | "interaction.submit" | "interaction.resolved"
-  | "delivery.attempt" | "delivery.accepted" | "delivery.failed" | "delivery.unknown" | "progress.suppressed";
+type Stage =
+  | "runtime.start"
+  | "runtime.ready"
+  | "runtime.stop"
+  | "runtime.fatal"
+  | "runtime.failed"
+  | "inbound"
+  | "queue.start"
+  | "queue.failed"
+  | "session.ready"
+  | "codex.spawn"
+  | "codex.ready"
+  | "rpc.start"
+  | "rpc.done"
+  | "rpc.failed"
+  | "codex.transport"
+  | "turn.started"
+  | "turn.completed"
+  | "turn.failed"
+  | "turn.interrupted"
+  | "interaction.open"
+  | "interaction.submit"
+  | "interaction.resolved"
+  | "delivery.attempt"
+  | "delivery.accepted"
+  | "delivery.failed"
+  | "delivery.unknown"
+  | "progress.suppressed";
 type Fields = {
-  channelId?: string; route?: string; session?: string; turn?: string;
-  error?: unknown; method?: string; elapsedMs?: number; bytes?: number; count?: number;
-  generation?: number; exitCode?: number | null; cliVersion?: string; attempt?: number;
-  code?: number; blocking?: boolean;
+  channelId?: string;
+  route?: string;
+  session?: string;
+  turn?: string;
+  error?: unknown;
+  method?: string;
+  elapsedMs?: number;
+  bytes?: number;
+  count?: number;
+  generation?: number;
+  exitCode?: number | null;
+  cliVersion?: string;
+  attempt?: number;
+  code?: number;
+  blocking?: boolean;
 };
 
 const filePattern = /^(runtime|crash)-(\d{8})-(\d+)-([0-9a-f]{16})-(\d+)\.jsonl$/;
 export function logFiles(dir: string) {
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const match = filePattern.exec(entry.name);
-    if (!match || !entry.isFile()) return [];
-    const file = path.join(dir, entry.name);
-    try {
-      const stat = fs.lstatSync(file);
-      return stat.isFile() ? [{ file, pid: Number(match[3]), runId: match[4], modified: stat.mtimeMs, size: stat.size }] : [];
-    } catch { return []; }
-  }).sort((a, b) => a.modified - b.modified || a.file.localeCompare(b.file));
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .flatMap((entry) => {
+      const match = filePattern.exec(entry.name);
+      if (!match || !entry.isFile()) return [];
+      const file = path.join(dir, entry.name);
+      try {
+        const stat = fs.lstatSync(file);
+        return stat.isFile()
+          ? [{ file, pid: Number(match[3]), runId: match[4], modified: stat.mtimeMs, size: stat.size }]
+          : [];
+      } catch {
+        return [];
+      }
+    })
+    .sort((a, b) => a.modified - b.modified || a.file.localeCompare(b.file));
 }
 
 export function processAlive(pid: number): boolean {
   if (!Number.isSafeInteger(pid) || pid < 1) return false;
-  try { process.kill(pid, 0); return true; }
-  catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
 }
 
 // No transcripts, raw stderr, error messages, request bodies or user-supplied keys.
@@ -74,7 +119,10 @@ export class RuntimeEvents {
   private warned = false;
   private closed = false;
 
-  constructor(readonly dir: string, private readonly limit = 10 * MiB) {}
+  constructor(
+    readonly dir: string,
+    private readonly limit = 10 * MiB,
+  ) {}
 
   private anonymous(value?: string) {
     return value ? createHmac("sha256", this.key).update(value).digest("hex").slice(0, 16) : undefined;
@@ -90,7 +138,12 @@ export class RuntimeEvents {
     for (const f of files) {
       if (bytes <= 100 * MiB - this.limit && Date.now() - f.modified < 7 * 86400000) break;
       if (f.runId !== this.runId && processAlive(f.pid)) continue;
-      try { fs.unlinkSync(f.file); bytes -= f.size; } catch { /* best effort */ }
+      try {
+        fs.unlinkSync(f.file);
+        bytes -= f.size;
+      } catch {
+        /* best effort */
+      }
     }
   }
 
@@ -98,7 +151,11 @@ export class RuntimeEvents {
     if (this.fd === undefined) return;
     const fd = this.fd;
     this.fd = undefined;
-    try { fs.closeSync(fd); } catch { /* already closed */ }
+    try {
+      fs.closeSync(fd);
+    } catch {
+      /* already closed */
+    }
   }
 
   private degrade() {
@@ -106,7 +163,11 @@ export class RuntimeEvents {
     this.retryAt = Date.now() + 30_000;
     if (!this.warned) {
       this.warned = true;
-      try { process.stderr.write("Chat-Codex 无法写入本机日志，将稍后重试。\n"); } catch { /* no terminal */ }
+      try {
+        process.stderr.write("Chat-Codex 无法写入本机日志，将稍后重试。\n");
+      } catch {
+        /* no terminal */
+      }
     }
   }
 
@@ -119,20 +180,34 @@ export class RuntimeEvents {
         if (typeof n === "number" && Number.isFinite(n)) numbers[key] = Math.round(n);
       }
       const traceId = trace.getStore();
-      const line = JSON.stringify({
-        schemaVersion: 1, ts: new Date().toISOString(), runId: this.runId, seq: ++this.seq, event,
-        traceId: traceId && /^[0-9a-f]{10}$/.test(traceId) ? traceId : undefined,
-        ...(event === "runtime.start" ? { version: chatCodexVersion(), node: process.version, platform: process.platform } : {}),
-        channel: data.channelId?.match(/^(weixin|feishu|terminal|mock)(?:-|$)/)?.[1],
-        route: this.anonymous(data.route), session: this.anonymous(data.session), turn: this.anonymous(data.turn),
-        method: data.method && /^[a-zA-Z]+(?:\/[a-zA-Z]+){0,4}$/.test(data.method) ? data.method : undefined,
-        cliVersion: data.cliVersion?.match(/\b\d+\.\d+\.\d+\b/)?.[0],
-        blocking: typeof data.blocking === "boolean" ? data.blocking : undefined,
-        reason: failure(data.error), ...numbers,
-        ...((event === "runtime.failed" || event === "runtime.fatal") && data.error instanceof Error
-          ? { frames: [...(data.error.stack ?? "").matchAll(/[/\\]dist[/\\]src[/\\]([a-z0-9/\\-]+\.js:\d+:\d+)/gi)].slice(0, 5).map((match) => match[1]) }
-          : {}),
-      }) + "\n";
+      const line =
+        JSON.stringify({
+          schemaVersion: 1,
+          ts: new Date().toISOString(),
+          runId: this.runId,
+          seq: ++this.seq,
+          event,
+          traceId: traceId && /^[0-9a-f]{10}$/.test(traceId) ? traceId : undefined,
+          ...(event === "runtime.start"
+            ? { version: chatCodexVersion(), node: process.version, platform: process.platform }
+            : {}),
+          channel: data.channelId?.match(/^(weixin|feishu|terminal|mock)(?:-|$)/)?.[1],
+          route: this.anonymous(data.route),
+          session: this.anonymous(data.session),
+          turn: this.anonymous(data.turn),
+          method: data.method && /^[a-zA-Z]+(?:\/[a-zA-Z]+){0,4}$/.test(data.method) ? data.method : undefined,
+          cliVersion: data.cliVersion?.match(/\b\d+\.\d+\.\d+\b/)?.[0],
+          blocking: typeof data.blocking === "boolean" ? data.blocking : undefined,
+          reason: failure(data.error),
+          ...numbers,
+          ...((event === "runtime.failed" || event === "runtime.fatal") && data.error instanceof Error
+            ? {
+                frames: [...(data.error.stack ?? "").matchAll(/[/\\]dist[/\\]src[/\\]([a-z0-9/\\-]+\.js:\d+:\d+)/gi)]
+                  .slice(0, 5)
+                  .map((match) => match[1]),
+              }
+            : {}),
+        }) + "\n";
       this.buffer.push(line);
       if (this.buffer.length >= 32 || /^(runtime\.|turn\.|codex\.|queue\.|delivery\.|interaction\.)/.test(event)) {
         this.flush();
@@ -140,7 +215,9 @@ export class RuntimeEvents {
         this.timer ??= setTimeout(() => this.flush(), 250).unref();
       }
       if (event === "runtime.fatal") fs.writeFileSync(this.filename("crash"), line, { mode: 0o600, flag: "wx" });
-    } catch { this.degrade(); }
+    } catch {
+      this.degrade();
+    }
   }
 
   private flush() {
@@ -162,7 +239,9 @@ export class RuntimeEvents {
       }
       fs.writeFileSync(this.fd, batch);
       this.size += bytes;
-    } catch { this.degrade(); }
+    } catch {
+      this.degrade();
+    }
   }
 
   close() {

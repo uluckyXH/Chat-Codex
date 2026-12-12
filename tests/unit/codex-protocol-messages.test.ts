@@ -112,47 +112,68 @@ test("willRetry is authoritative and preserves the running turn until a real ter
 });
 
 test("restricted completions replace buffered text and never expose question options or history", async () => {
-  for (const display of [{version:1,mode:"hide"}, {version:1,mode:"block"}, {version:2,mode:"show"}, null]) {
-    const {queue,notify} = fixture();
-    const item = { type:"agentMessage", id:"r", phase:"final_answer", delivery:"async", moderation:{ moderated:true, display },
-      text:"private-body", questions:[{title:"private-question",options:["private-choice"]}] };
+  for (const display of [{ version: 1, mode: "hide" }, { version: 1, mode: "block" }, { version: 2, mode: "show" }, null]) {
+    const { queue, notify } = fixture();
+    const item = {
+      type: "agentMessage",
+      id: "r",
+      phase: "final_answer",
+      delivery: "async",
+      moderation: { moderated: true, display },
+      text: "private-body",
+      questions: [{ title: "private-question", options: ["private-choice"] }],
+    };
     notify("item/agentMessage/delta", { itemId: "r", delta: "draft" });
     notify("item/completed", { item });
-    notify("turn/completed", { turn: { status:"completed" } });
+    notify("turn/completed", { turn: { status: "completed" } });
     const events = await collect(queue);
     assert.doesNotMatch(JSON.stringify(events), /private-/);
     assert.match(JSON.stringify(events.at(-2)), /显示限制/);
-    const result = await readLastAssistantMessageFromPages(async (method) => method === "thread/turns/list"
-      ? {data:[{id:"t"}]} : {data:[{item:{...item,delivery:null,questions:null}}]}, "s");
+    const result = await readLastAssistantMessageFromPages(
+      async (method) =>
+        method === "thread/turns/list"
+          ? { data: [{ id: "t" }] }
+          : { data: [{ item: { ...item, delivery: null, questions: null } }] },
+      "s",
+    );
     assert.equal(result, undefined);
   }
 });
 
-test("deferred history reads only the exact item in the requested turn",async()=>{
-  const item={type:"agentMessage",id:"i",phase:"final_answer"};
-  const calls:string[]=[];
-  const message=await readLastAssistantMessageFromPages(async(method,params)=>{
+test("deferred history reads only the exact item in the requested turn", async () => {
+  const item = { type: "agentMessage", id: "i", phase: "final_answer" };
+  const calls: string[] = [];
+  const message = await readLastAssistantMessageFromPages(async (method, params) => {
     calls.push(method);
-    if(method==="thread/turns/list")return {data:[{id:"turn"}]};
-    if(method==="thread/items/list")return {data:[{item:{...item,text:"draft"},outputDeferred:true}]};
-    assert.deepEqual(params,{threadId:"session",turnId:"turn",itemIds:["i"]});
-    return {data:[
-      {turnId:"other",item:{...item,text:"wrong"}},
-      {turnId:"turn",item:{...item,id:"unrelated",text:"wrong"}},
-      {turnId:"turn",item:{...item,text:"complete"}},
-    ]};
-  },"session");
-  assert.equal(message,"complete");
-  assert.deepEqual(calls,["thread/turns/list","thread/items/list","thread/items/read"]);
+    if (method === "thread/turns/list") return { data: [{ id: "turn" }] };
+    if (method === "thread/items/list") return { data: [{ item: { ...item, text: "draft" }, outputDeferred: true }] };
+    assert.deepEqual(params, { threadId: "session", turnId: "turn", itemIds: ["i"] });
+    return {
+      data: [
+        { turnId: "other", item: { ...item, text: "wrong" } },
+        { turnId: "turn", item: { ...item, id: "unrelated", text: "wrong" } },
+        { turnId: "turn", item: { ...item, text: "complete" } },
+      ],
+    };
+  }, "session");
+  assert.equal(message, "complete");
+  assert.deepEqual(calls, ["thread/turns/list", "thread/items/list", "thread/items/read"]);
 });
 
 test("malformed async options cannot silently renumber a selection", async () => {
-  const {queue,notify} = fixture();
-  notify("item/completed",{item:{type:"agentMessage",id:"m",text:"plain fallback",delivery:"async",
-    questions:[{title:"which?",options:["A",null,"C"]}]}});
-  notify("turn/completed",{turn:{status:"completed"}});
-  const events=await collect(queue);
-  const item=events.find(e=>e.type==="assistant.message")!;
-  assert.equal(item.message.text,"plain fallback");
-  assert.equal(item.message.questions,undefined);
+  const { queue, notify } = fixture();
+  notify("item/completed", {
+    item: {
+      type: "agentMessage",
+      id: "m",
+      text: "plain fallback",
+      delivery: "async",
+      questions: [{ title: "which?", options: ["A", null, "C"] }],
+    },
+  });
+  notify("turn/completed", { turn: { status: "completed" } });
+  const events = await collect(queue);
+  const item = events.find((e) => e.type === "assistant.message")!;
+  assert.equal(item.message.text, "plain fallback");
+  assert.equal(item.message.questions, undefined);
 });

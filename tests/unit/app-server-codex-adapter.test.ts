@@ -548,23 +548,29 @@ function fakeRequestDetails(root: string): Array<{ id: string | number | null; m
     .map((line) => JSON.parse(line) as { id: string | number | null; method: string | null; params: Record<string, unknown> | null });
 }
 
-test("shared warmup and cold resume register the foreground even when completion arrives first", { timeout: 6000 }, async (t) => {
-  const root = tempDir();
-  const adapter = new AppServerCodexAdapter({ codexBin: fakeCodexBin(root) });
-  t.after(() => adapter.stop());
-  const background: string[] = [];
-  adapter.onBackgroundEvent((event) => { background.push(event.type); });
-  await Promise.all([adapter.warmup(), ...Array.from({ length: 10 }, () => adapter.resumeSession("thread-app-server-1"))]);
-  assert.equal(fakeAppServerStartCount(root), 1);
-  assert.equal(fakeRequestDetails(root).filter((request) => request.method === "thread/resume").length, 1);
-  const events: CodexEvent[] = [];
-  for await (const event of adapter.run("thread-app-server-1", "early turn")) events.push(event);
-  assert.ok(events.some((event) => event.type === "assistant.completed" && event.text === "early reply"));
-  assert.equal(events.at(-1)?.type, "turn.completed");
-  assert.equal(background.includes("turn.started"), false);
-  assert.equal((await adapter.getStatus("thread-app-server-1")).type, "idle");
-  assert.equal(fakeRequestCount(root, "turn/start"), 1);
-});
+test(
+  "shared warmup and cold resume register the foreground even when completion arrives first",
+  { timeout: 6000 },
+  async (t) => {
+    const root = tempDir();
+    const adapter = new AppServerCodexAdapter({ codexBin: fakeCodexBin(root) });
+    t.after(() => adapter.stop());
+    const background: string[] = [];
+    adapter.onBackgroundEvent((event) => {
+      background.push(event.type);
+    });
+    await Promise.all([adapter.warmup(), ...Array.from({ length: 10 }, () => adapter.resumeSession("thread-app-server-1"))]);
+    assert.equal(fakeAppServerStartCount(root), 1);
+    assert.equal(fakeRequestDetails(root).filter((request) => request.method === "thread/resume").length, 1);
+    const events: CodexEvent[] = [];
+    for await (const event of adapter.run("thread-app-server-1", "early turn")) events.push(event);
+    assert.ok(events.some((event) => event.type === "assistant.completed" && event.text === "early reply"));
+    assert.equal(events.at(-1)?.type, "turn.completed");
+    assert.equal(background.includes("turn.started"), false);
+    assert.equal((await adapter.getStatus("thread-app-server-1")).type, "idle");
+    assert.equal(fakeRequestCount(root, "turn/start"), 1);
+  },
+);
 
 test("AppServerCodexAdapter routes command approvals through resolveApproval", async () => {
   const root = tempDir();

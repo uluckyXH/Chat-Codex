@@ -19,7 +19,19 @@ import os from "node:os";
 
 export interface Control {
   label: string;
-  command: "status" | "stop" | "goal" | "compact" | "cancel" | "model" | "permission" | "code" | "plan" | "keep" | "resume" | "page";
+  command:
+    | "status"
+    | "stop"
+    | "goal"
+    | "compact"
+    | "cancel"
+    | "model"
+    | "permission"
+    | "code"
+    | "plan"
+    | "keep"
+    | "resume"
+    | "page";
   args?: string[];
 }
 
@@ -80,17 +92,19 @@ export class BridgeDelivery {
     const invoke = this.options.bindControl(target);
     try {
       return await adapter.sendControls(target, {
-        title, body, labels:actions.map((a) => a.label),
-        invoke: (i) => actions[i] ? invoke(actions[i]) : "操作已失效。",
+        title,
+        body,
+        labels: actions.map((a) => a.label),
+        invoke: (i) => (actions[i] ? invoke(actions[i]) : "操作已失效。"),
       });
     } catch (error) {
-      diagnostic("delivery.failed", { channelId:target.channelId, error });
+      diagnostic("delivery.failed", { channelId: target.channelId, error });
       return false;
     }
   }
 
   async sendControls(target: ChannelTarget, title: string, body: string, actions: Control[]) {
-    if (!await this.offerControls(target, title, body, actions)) await this.sendText(target, body);
+    if (!(await this.offerControls(target, title, body, actions))) await this.sendText(target, body);
   }
 
   pages(target: ChannelTarget, text: string, ref?: string): string[] {
@@ -99,8 +113,11 @@ export class BridgeDelivery {
 
   async sendFinal(target: ChannelTarget, text: string): Promise<void> {
     const pages = this.pages(target, text);
-    if (pages.length > 8 && this.channels.getCapabilities(target.channelId).media
-      && (!this.authorizeMedia || this.authorizeMedia(target))) {
+    if (
+      pages.length > 8 &&
+      this.channels.getCapabilities(target.channelId).media &&
+      (!this.authorizeMedia || this.authorizeMedia(target))
+    ) {
       return this.sendResult(target, ["【Chat-Codex 提示】回复较长，将以 Markdown 文件发送完整内容。"], text);
     }
     await this.sendResult(target, pages);
@@ -125,17 +142,20 @@ export class BridgeDelivery {
           const name = "Codex-reply.md";
           const filePath = path.join(dir, name);
           await fs.writeFile(filePath, file, { mode: 0o600 });
-          await this.trySendMedia(target, {type:"file",name,path:filePath,mimeType:"text/markdown"}, true);
+          await this.trySendMedia(target, { type: "file", name, path: filePath, mimeType: "text/markdown" }, true);
         } finally {
-          await fs.rm(dir, {recursive:true,force:true}).catch(() => undefined);
+          await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
         }
       }
     } catch (error) {
       const uncertain = error instanceof ChannelDeliveryUnknownError;
       const id = this.failed.remember(target, pages.slice(index), file, uncertain, previous);
-      this.logger.warn("Codex 已完成，回复未确认送达", { id, acceptedPages:index, uncertain });
+      this.logger.warn("Codex 已完成，回复未确认送达", { id, acceptedPages: index, uncertain });
       const hint = id ? `30 分钟内可回复 /retry ${id} 补发未完成部分。` : "请在本机 Codex 查看原文。";
-      await this.sendText(target, `【Chat-Codex 提示】任务已完成，${uncertain ? "送达情况未知，请先核实。" : "回复发送失败。"}\n${hint}`);
+      await this.sendText(
+        target,
+        `【Chat-Codex 提示】任务已完成，${uncertain ? "送达情况未知，请先核实。" : "回复发送失败。"}\n${hint}`,
+      );
     }
   }
 
@@ -160,8 +180,11 @@ export class BridgeDelivery {
       throw error;
     });
     diagnostic("delivery.accepted", meta);
-    try { this.transcript?.outbound(target, text, result); }
-    catch { this.logger.warn("channel transcript unavailable"); }
+    try {
+      this.transcript?.outbound(target, text, result);
+    } catch {
+      this.logger.warn("channel transcript unavailable");
+    }
     return result;
   }
 
@@ -181,15 +204,19 @@ export class BridgeDelivery {
     const body = group ? this.approvals.formatForGroup(pending) : this.approvals.formatForChannel(pending);
     const text = `${interactionHeader("approval")}\n\n${body}`;
     const approvalRequest = channelApprovalRequestFromPending(pending);
-    if (group) approvalRequest.availableDecisions = approvalRequest.availableDecisions.filter((d) => d !== "approve-session");
+    if (group)
+      approvalRequest.availableDecisions = approvalRequest.availableDecisions.filter((d) => d !== "approve-session");
     const adapter = this.channels.get?.(target.channelId);
     const active = () => this.isApprovalStillPending(routeKey, pending.approvalKey);
     if (active() && approvalRequest.availableDecisions.length && adapter?.sendApprovalRequest) {
       try {
         const result = await this.channels.sendApprovalRequest?.(target, approvalRequest);
         if (result) {
-          try { this.transcript?.outbound(target, text, result); }
-          catch { this.logger.warn("channel approval transcript unavailable"); }
+          try {
+            this.transcript?.outbound(target, text, result);
+          } catch {
+            this.logger.warn("channel approval transcript unavailable");
+          }
           return;
         }
       } catch (error) {
@@ -197,7 +224,10 @@ export class BridgeDelivery {
           this.logger.warn("审批消息送达结果未知，请在本机核实。");
           return;
         }
-        this.logger.warn("approval card send failed; falling back to text", { ...deliveryLogMeta(target), approvalKey:pending.approvalKey });
+        this.logger.warn("approval card send failed; falling back to text", {
+          ...deliveryLogMeta(target),
+          approvalKey: pending.approvalKey,
+        });
       }
     }
     // Never restart a completed page or stack a second retry loop on the adapter's budget.
@@ -213,7 +243,11 @@ export class BridgeDelivery {
             this.logger.warn("审批消息送达结果未知，请在本机核实。");
             return;
           }
-          this.logger.warn("approval message send failed", { ...deliveryLogMeta(target), approvalKey:pending.approvalKey, attempt });
+          this.logger.warn("approval message send failed", {
+            ...deliveryLogMeta(target),
+            approvalKey: pending.approvalKey,
+            attempt,
+          });
           if (attempt === attempts) {
             if (active()) await this.options.declineUndelivered?.(pending);
             return;

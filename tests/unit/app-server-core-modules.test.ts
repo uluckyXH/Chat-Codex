@@ -297,7 +297,9 @@ for (const mode of ["timeout", "reject"]) {
     const dir = await mkdtemp(join(tmpdir(), "chat-codex-init-"));
     const bin = join(dir, "fixture.mjs");
     const starts = join(dir, "attempts");
-    await writeFile(bin, `#!/usr/bin/env node
+    await writeFile(
+      bin,
+      `#!/usr/bin/env node
 import { createInterface } from "node:readline";
 import fs from "node:fs";
 const marker = ${JSON.stringify(starts)};
@@ -309,13 +311,23 @@ for await (const line of createInterface({input: process.stdin})) {
   if (first && "${mode}" === "timeout") continue;
   console.log(JSON.stringify(first ? { id, error: {code: -32602, message:"init refused"} } : { id, result:{userAgent:"ready"} }));
 }
-`);
+`,
+    );
     await chmod(bin, 0o755);
     const errors: string[] = [];
-    const client = new AppServerRpcClient({ codexBin: bin, requestTimeoutMs: 1500,
-      onServerRequest() {}, onNotification() {}, onFatalError: (_, info) => { errors.push(info.kind); },
+    const client = new AppServerRpcClient({
+      codexBin: bin,
+      requestTimeoutMs: 1500,
+      onServerRequest() {},
+      onNotification() {},
+      onFatalError: (_, info) => {
+        errors.push(info.kind);
+      },
     });
-    t.after(async () => { client.stop(); await rm(dir, {recursive:true,force:true}); });
+    t.after(async () => {
+      client.stop();
+      await rm(dir, { recursive: true, force: true });
+    });
     const first = client.start();
     assert.equal(client.start(), first);
     if (mode === "reject") {

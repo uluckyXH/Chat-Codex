@@ -7,7 +7,9 @@ test("async fruit question is displayed once with one layer of numbering and a s
   const options = ["1、苹果", "2、香蕉", "3、橙子"];
   const text = formatAssistantMessage({
     text: title + "\r\n- 1、苹果\r\n- 2、香蕉\r\n- 3、橙子",
-    delivery: "async", phase: "final_answer", questions: [{ title, options }],
+    delivery: "async",
+    phase: "final_answer",
+    questions: [{ title, options }],
   });
   assert.match(text, /^╭─【Chat-Codex 提示】\n│ 可选问答 · 任务继续执行/);
   for (const row of [title, ...options]) assert.equal(text.split(row).length, 2);
@@ -15,7 +17,10 @@ test("async fruit question is displayed once with one layer of numbering and a s
 });
 
 test("async formatting preserves separate context and numeric quantities, even with repeated titles", () => {
-  const questions = [{ title: "数量", options: ["1.5 升", "2 天后"] }, { title: "数量", options: [] }];
+  const questions = [
+    { title: "数量", options: ["1.5 升", "2 天后"] },
+    { title: "数量", options: [] },
+  ];
   const text = formatAssistantMessage({ text: "请确认单位\n\n数量\n- 1.5 升\n- 2 天后\n\n数量", questions });
   assert.match(text, /请确认单位/);
   assert.equal(text.split("数量").length, 3);

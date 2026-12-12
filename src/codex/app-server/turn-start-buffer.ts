@@ -11,7 +11,9 @@ interface Window {
 export class TurnStartBuffer {
   private readonly windows = new Map<string, Window>();
 
-  get busy(): boolean { return this.windows.size > 0; }
+  get busy(): boolean {
+    return this.windows.size > 0;
+  }
 
   begin(threadId: string): () => Incoming[] {
     if (this.windows.has(threadId)) throw new Error("此会话已有任务正在启动。");
@@ -40,5 +42,7 @@ export class TurnStartBuffer {
     return true;
   }
 
-  clear() { this.windows.clear(); }
+  clear() {
+    this.windows.clear();
+  }
 }

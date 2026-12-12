@@ -59,7 +59,10 @@ test("tool failures and image quota failures never display successful generation
 });
 
 test("subagent progress only shows a known lifecycle and never exposes raw tool output", () => {
-  assert.deepEqual(progressFromThreadItem({type:"subAgentActivity",kind:"completed",agentPath:"private"}),{text:"子任务已完成",kind:"tool"});
-  assert.equal(progressFromThreadItem({type:"subAgentActivity",kind:"unrecognized"}),undefined);
-  assert.equal(progressFromThreadItem({type:"functionCallOutput",output:"private"}),undefined);
+  assert.deepEqual(progressFromThreadItem({ type: "subAgentActivity", kind: "completed", agentPath: "private" }), {
+    text: "子任务已完成",
+    kind: "tool",
+  });
+  assert.equal(progressFromThreadItem({ type: "subAgentActivity", kind: "unrecognized" }), undefined);
+  assert.equal(progressFromThreadItem({ type: "functionCallOutput", output: "private" }), undefined);
 });

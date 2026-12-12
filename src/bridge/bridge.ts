@@ -447,17 +447,29 @@ export class Bridge {
 
   async start(): Promise<void> {
     this.stopping = false;
-    if (this.channels.ids().some((id) => this.channels.get(id)?.groupPolicy === "feishu")) this.releaseGroupWriter = this.state.acquireGroupAccessWriter();
+    if (this.channels.ids().some((id) => this.channels.get(id)?.groupPolicy === "feishu"))
+      this.releaseGroupWriter = this.state.acquireGroupAccessWriter();
     this.stopBackgroundEvents = this.codex.onBackgroundEvent?.((event) => this.backgroundTurns.handle(event));
-    this.channels.onMessage((message) => withTrace(() => {
-      diagnostic("inbound", { route: message.routeKey, channelId: message.channelId, bytes: Buffer.byteLength(message.text ?? "") });
-      return this.handleMessage(message);
-    }));
+    this.channels.onMessage((message) =>
+      withTrace(() => {
+        diagnostic("inbound", {
+          route: message.routeKey,
+          channelId: message.channelId,
+          bytes: Buffer.byteLength(message.text ?? ""),
+        });
+        return this.handleMessage(message);
+      }),
+    );
     this.channels.onApprovalAction((action) => this.handleChannelApprovalAction(action));
     for (const id of this.channels.ids()) {
       this.channels.get(id)?.setRecoveryScope?.((message) => {
-        if (!this.routeTrustGate.isTrusted(message) || this.pendingInput.has(message.routeKey)
-            || this.approvals.list(message.routeKey).length || this.routeQueue.isRouteBusy(message.routeKey)) return undefined;
+        if (
+          !this.routeTrustGate.isTrusted(message) ||
+          this.pendingInput.has(message.routeKey) ||
+          this.approvals.list(message.routeKey).length ||
+          this.routeQueue.isRouteBusy(message.routeKey)
+        )
+          return undefined;
         return this.state.getBinding(message.routeKey)?.sessionId;
       });
     }
@@ -465,7 +477,9 @@ export class Bridge {
       () => this.logger.info("Codex 连接就绪"),
       () => this.logger.warn("Codex 连接失败，收到消息时会尝试重新连接"),
     );
-    try { await this.channels.start(); } catch (error) {
+    try {
+      await this.channels.start();
+    } catch (error) {
       this.stopBackgroundEvents?.();
       this.releaseGroupWriter?.();
       this.releaseGroupWriter = undefined;
@@ -642,12 +656,24 @@ export class Bridge {
     const status = session && this.state.getSession(session)?.status;
     const turn = status && "turnId" in status ? status.turnId : undefined;
     return (control: import("./delivery.js").Control): string | undefined => {
-      if (this.stopping || !incoming || incoming.sender.id !== target.recipient.id
-        || this.routeMessages.get(key) !== incoming || session !== this.state.getBinding(key)?.sessionId
-        || !this.routeTrustGate.isTrusted(incoming)) return "聊天已更新，请重新发起操作。";
-      if (isFeishuGroupMessage(incoming) && (this.groupAccess.error() || this.groupAccess.isSenderBlocked(incoming)
-        || !this.isFeishuGroupMemberRegistered(incoming) || !this.channels.getCapabilities(target.channelId).group)) return "群权限已变化。";
-      const {command, args = []} = control;
+      if (
+        this.stopping ||
+        !incoming ||
+        incoming.sender.id !== target.recipient.id ||
+        this.routeMessages.get(key) !== incoming ||
+        session !== this.state.getBinding(key)?.sessionId ||
+        !this.routeTrustGate.isTrusted(incoming)
+      )
+        return "聊天已更新，请重新发起操作。";
+      if (
+        isFeishuGroupMessage(incoming) &&
+        (this.groupAccess.error() ||
+          this.groupAccess.isSenderBlocked(incoming) ||
+          !this.isFeishuGroupMemberRegistered(incoming) ||
+          !this.channels.getCapabilities(target.channelId).group)
+      )
+        return "群权限已变化。";
+      const { command, args = [] } = control;
       if (command === "keep") return;
       const current = session && this.state.getSession(session)?.status;
       if (command === "stop" && (!turn || !current || !("turnId" in current) || current.turnId !== turn)) {
@@ -657,13 +683,14 @@ export class Bridge {
       const targetNow = replyTargetFromMessage(incoming);
       const run = async () => {
         if (command === "page") {
-          if (incoming.conversation.kind === "direct") await this.sessionFlow.handleSessionSelectionReply(incoming, targetNow, args[0] ?? "");
+          if (incoming.conversation.kind === "direct")
+            await this.sessionFlow.handleSessionSelectionReply(incoming, targetNow, args[0] ?? "");
           return;
         }
         await this.commandRouter.handle(incoming, targetNow, command, args, [`/${command}`, ...args].join(" "));
       };
       void withTrace(run).catch((error) => {
-        diagnostic("queue.failed", {route:key,error});
+        diagnostic("queue.failed", { route: key, error });
         return this.delivery.sendText(targetNow, "操作失败，请在本机查看日志。");
       });
       return undefined;

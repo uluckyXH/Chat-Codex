@@ -228,68 +228,103 @@ async function waitFor(predicate: () => boolean): Promise<void> {
   }
 }
 
-for (const group of [false,true]) {
+for (const group of [false, true]) {
   test(`Feishu ${group ? "group" : "private"} submits three fields once via form_name and rejects the wrong actor`, async (t) => {
     class CardCodex extends MockCodexAdapter {
       responses: CodexUserInputResponse[] = [];
       release?: () => void;
       override async *run(sessionId: string): AsyncIterable<CodexEvent> {
         const turnId = "form";
-        const answered = new Promise<void>((resolve) => { this.release = resolve; });
-        yield { type: "turn.started",sessionId,turnId };
-        yield { type:"input.requested",sessionId,turnId,request:{adapterRequestId:"sheet",sessionId,turnId,questions:
-          ["a","b","c"].map(id=>({id,question:"选项"+id,isOther:false,isSecret:false,options:["甲","乙","丙"].map(label=>({label}))}))} };
+        const answered = new Promise<void>((resolve) => {
+          this.release = resolve;
+        });
+        yield { type: "turn.started", sessionId, turnId };
+        yield {
+          type: "input.requested",
+          sessionId,
+          turnId,
+          request: {
+            adapterRequestId: "sheet",
+            sessionId,
+            turnId,
+            questions: ["a", "b", "c"].map((id) => ({
+              id,
+              question: "选项" + id,
+              isOther: false,
+              isSecret: false,
+              options: ["甲", "乙", "丙"].map((label) => ({ label })),
+            })),
+          },
+        };
         await answered;
-        yield {type:"turn.completed",sessionId,turnId};
+        yield { type: "turn.completed", sessionId, turnId };
       }
-      async resolveUserInput(_id:string,response:CodexUserInputResponse) { this.responses.push(response); this.release?.(); }
-      async stop() {this.release?.();}
+      async resolveUserInput(_id: string, response: CodexUserInputResponse) {
+        this.responses.push(response);
+        this.release?.();
+      }
+      async stop() {
+        this.release?.();
+      }
     }
     const codex = new CardCodex();
-    const f = await fixture(t,{group,codex});
+    const f = await fixture(t, { group, codex });
     await f.emit("三道题");
-    const get = () => f.factory.client.replyPayloads.find((p)=>p.data.msg_type==="interactive");
-    await waitFor(()=>!!get());
+    const get = () => f.factory.client.replyPayloads.find((p) => p.data.msg_type === "interactive");
+    await waitFor(() => !!get());
     const card = JSON.parse(get()!.data.content);
-    const form = card.body.elements.find((el:{tag:string})=>el.tag==="form");
-    assert.equal(card.schema,"2.0");
-    assert.equal(form.elements.filter((el:{tag:string})=>el.tag==="select_static").length,3);
-    const submit = (actor:string, q1:string) => f.factory.dispatcher.emitCardAction(sampleFeishuCardActionEvent({
-      app_id:"cli_test",operator:{open_id:actor},context:{open_chat_id:f.conversationId},
-      action:{name:undefined,value:undefined,form_name:form.name,form_value:{q0:"o2",q1,q2:"o3"}},
-    }));
-    await submit("ou_intruder","o1");
-    await submit("ou_member","o9");
-    assert.equal(codex.responses.length,0);
-    await Promise.all([submit("ou_member","o1"),submit("ou_member","o1")]);
+    const form = card.body.elements.find((el: { tag: string }) => el.tag === "form");
+    assert.equal(card.schema, "2.0");
+    assert.equal(form.elements.filter((el: { tag: string }) => el.tag === "select_static").length, 3);
+    const submit = (actor: string, q1: string) =>
+      f.factory.dispatcher.emitCardAction(
+        sampleFeishuCardActionEvent({
+          app_id: "cli_test",
+          operator: { open_id: actor },
+          context: { open_chat_id: f.conversationId },
+          action: { name: undefined, value: undefined, form_name: form.name, form_value: { q0: "o2", q1, q2: "o3" } },
+        }),
+      );
+    await submit("ou_intruder", "o1");
+    await submit("ou_member", "o9");
+    assert.equal(codex.responses.length, 0);
+    await Promise.all([submit("ou_member", "o1"), submit("ou_member", "o1")]);
     await f.bridge.waitForIdle();
-    assert.deepEqual(codex.responses,[{answers:{a:{answers:["乙"]},b:{answers:["甲"]},c:{answers:["丙"]}}}]);
-    await submit("ou_member","o1");
-    assert.equal(codex.responses.length,1);
+    assert.deepEqual(codex.responses, [
+      { answers: { a: { answers: ["乙"] }, b: { answers: ["甲"] }, c: { answers: ["丙"] } } },
+    ]);
+    await submit("ou_member", "o1");
+    assert.equal(codex.responses.length, 1);
   });
 }
 
-test("Feishu group approval cards recheck roles, group enablement and deny session approval",async(t)=>{
-  const f = await fixture(t,{group:true});
+test("Feishu group approval cards recheck roles, group enablement and deny session approval", async (t) => {
+  const f = await fixture(t, { group: true });
   await f.emit("approval");
   await f.bridge.waitForIdle();
-  const sent = f.factory.client.replyPayloads.find((p)=>p.data.msg_type==="interactive");
+  const sent = f.factory.client.replyPayloads.find((p) => p.data.msg_type === "interactive");
   assert.ok(sent);
-  assert.doesNotMatch(sent.data.content,/approve-session|本会话通过|\/P /);
+  assert.doesNotMatch(sent.data.content, /approve-session|本会话通过|\/P /);
   const card = JSON.parse(sent.data.content);
-  const approve = card.elements.find((el:{tag:string})=>el.tag==="action").actions[0].value;
-  assert.match(approve.approvalKey,/^g/);
-  const click=(decision:string)=>f.factory.dispatcher.emitCardAction(sampleFeishuCardActionEvent({
-    app_id:"cli_test",context:{open_chat_id:"oc_room"},operator:{open_id:"ou_member"},action:{value:{...approve,decision}},
-  }));
+  const approve = card.elements.find((el: { tag: string }) => el.tag === "action").actions[0].value;
+  assert.match(approve.approvalKey, /^g/);
+  const click = (decision: string) =>
+    f.factory.dispatcher.emitCardAction(
+      sampleFeishuCardActionEvent({
+        app_id: "cli_test",
+        context: { open_chat_id: "oc_room" },
+        operator: { open_id: "ou_member" },
+        action: { value: { ...approve, decision } },
+      }),
+    );
   await click("approve");
-  assert.equal(f.codex.resolvedApprovals.length,0);
-  f.service.mutate(f.routeKey,{kind:"local"},{action:"admin_add",target:"ou_member"});
+  assert.equal(f.codex.resolvedApprovals.length, 0);
+  f.service.mutate(f.routeKey, { kind: "local" }, { action: "admin_add", target: "ou_member" });
   f.channel.setGroupEnabled(false);
   await click("approve");
   f.channel.setGroupEnabled(true);
   await click("approve-session");
-  assert.equal(f.codex.resolvedApprovals.length,0);
-  await Promise.all([click("approve"),click("approve")]);
-  assert.deepEqual(f.codex.resolvedApprovals,[{approvalKey:approve.approvalKey,decision:"approve"}]);
+  assert.equal(f.codex.resolvedApprovals.length, 0);
+  await Promise.all([click("approve"), click("approve")]);
+  assert.deepEqual(f.codex.resolvedApprovals, [{ approvalKey: approve.approvalKey, decision: "approve" }]);
 });

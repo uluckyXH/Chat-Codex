@@ -1,14 +1,17 @@
-import type {
-  CodexAdapter,
-  CodexAssistantMessage,
-  CodexUserInputRequest,
-  CodexUserInputResponse,
-} from "../codex/types.js";
+import type { CodexAdapter, CodexAssistantMessage, CodexUserInputRequest, CodexUserInputResponse } from "../codex/types.js";
 import { randomBytes } from "node:crypto";
 import type { ChannelMessage, ChannelTarget } from "../protocol/channel.js";
 import type { BridgeDelivery } from "./delivery.js";
 import { asyncAnswerText, assistantQuestionRequest } from "../codex/async-questions.js";
-import { answerFor, canUseDigit, choices, parseAnswer, questionText, type QuestionSheet, type Selection } from "./question-sheet.js";
+import {
+  answerFor,
+  canUseDigit,
+  choices,
+  parseAnswer,
+  questionText,
+  type QuestionSheet,
+  type Selection,
+} from "./question-sheet.js";
 import { formatAssistantMessage, interactionHeader, questionContext } from "./assistant-message.js";
 import { diagnostic } from "../logging/runtime-events.js";
 import { ChannelDeliveryUnknownError } from "../protocol/channel.js";
@@ -84,7 +87,13 @@ export class BridgePendingInputManager {
     return this.pendingByRoute.has(routeKey);
   }
 
-  async presentAssistant(target: ChannelTarget, message: ChannelMessage, sessionId: string, turnId: string, assistant: CodexAssistantMessage) {
+  async presentAssistant(
+    target: ChannelTarget,
+    message: ChannelMessage,
+    sessionId: string,
+    turnId: string,
+    assistant: CodexAssistantMessage,
+  ) {
     const request = assistantQuestionRequest(sessionId, turnId, assistant);
     if (!request || !this.codex.steer) return this.delivery.sendText(target, formatAssistantMessage(assistant));
     await this.start({ target, routeKey: target.routeKey, message, request, assistant });
@@ -95,9 +104,15 @@ export class BridgePendingInputManager {
       await this.delivery.sendText(input.target, "当前 Codex 接入不支持这类中途选择，本次选择无法处理。");
       return;
     }
-    if ([this.pendingByRoute.get(input.routeKey), ...(this.optionalByRoute.get(input.routeKey)?.values() ?? [])]
-      .some((state) => state?.request.adapterRequestId === input.request.adapterRequestId)
-      || this.queuedByRoute.get(input.routeKey)?.some((entry) => entry.request.adapterRequestId === input.request.adapterRequestId)) return;
+    if (
+      [this.pendingByRoute.get(input.routeKey), ...(this.optionalByRoute.get(input.routeKey)?.values() ?? [])].some(
+        (state) => state?.request.adapterRequestId === input.request.adapterRequestId,
+      ) ||
+      this.queuedByRoute
+        .get(input.routeKey)
+        ?.some((entry) => entry.request.adapterRequestId === input.request.adapterRequestId)
+    )
+      return;
     const existing = input.request.isBlocking === false ? undefined : this.pendingByRoute.get(input.routeKey);
     if (existing) {
       if (existing.request.sessionId === input.request.sessionId && existing.request.turnId === input.request.turnId) {
@@ -112,28 +127,42 @@ export class BridgePendingInputManager {
     }
     if (!input.assistant && mcpApprovalCompatibilityRequest(input.request)) {
       await this.resolveAsUnanswered(input.request);
-      await this.delivery.sendText(input.target, [
-        "Codex 请求 MCP/app tool 授权确认。",
-        "Chat-Codex 当前不支持 MCP/app tool 授权；本次请求已按未回答处理，不会授权外部工具。",
-      ].join("\n"));
+      await this.delivery.sendText(
+        input.target,
+        [
+          "Codex 请求 MCP/app tool 授权确认。",
+          "Chat-Codex 当前不支持 MCP/app tool 授权；本次请求已按未回答处理，不会授权外部工具。",
+        ].join("\n"),
+      );
       return;
     }
     if (input.request.questions.some((question) => question.isSecret)) {
       if (!input.assistant) await this.resolveAsUnanswered(input.request);
-      await this.delivery.sendText(input.target, [
-        "Codex 请求保密输入，但聊天渠道不适合传递 secret。",
-        "Chat-Codex 已按未回答处理这次输入请求。请在本机 Codex 中完成需要 secret 的操作。",
-      ].join("\n"));
+      await this.delivery.sendText(
+        input.target,
+        [
+          "Codex 请求保密输入，但聊天渠道不适合传递 secret。",
+          "Chat-Codex 已按未回答处理这次输入请求。请在本机 Codex 中完成需要 secret 的操作。",
+        ].join("\n"),
+      );
       return;
     }
     if (input.request.questions.some((question) => choices(question).length > MAX_ANSWER_OPTIONS)) {
       if (!input.assistant) await this.resolveAsUnanswered(input.request);
-      await this.delivery.sendText(input.target, `Codex 输入请求包含超过 ${MAX_ANSWER_OPTIONS} 个选项，Chat-Codex 当前无法安全展示；本次请求已按未回答处理。`);
+      await this.delivery.sendText(
+        input.target,
+        `Codex 输入请求包含超过 ${MAX_ANSWER_OPTIONS} 个选项，Chat-Codex 当前无法安全展示；本次请求已按未回答处理。`,
+      );
       return;
     }
     const ref = randomBytes(5).toString("hex");
     const state: PendingInputState = {
-      ref, assistant: input.assistant, displayed: false, digit: false, receipts: new Set(), seen: new Set(),
+      ref,
+      assistant: input.assistant,
+      displayed: false,
+      digit: false,
+      receipts: new Set(),
+      seen: new Set(),
       ...(input.request.isBlocking === false ? { selector: ref } : {}),
       routeKey: input.routeKey,
       target: input.target,
@@ -150,7 +179,11 @@ export class BridgePendingInputManager {
     } else {
       this.pendingByRoute.set(input.routeKey, state);
     }
-    diagnostic("interaction.open", { count: state.request.questions.length, blocking: state.selector === undefined, route: input.routeKey });
+    diagnostic("interaction.open", {
+      count: state.request.questions.length,
+      blocking: state.selector === undefined,
+      route: input.routeKey,
+    });
     await this.present(state, true);
   }
 
@@ -161,27 +194,35 @@ export class BridgePendingInputManager {
 
   private async present(state: PendingInputState, all: boolean): Promise<void> {
     const route = state.routeKey;
-    state.digit = canUseDigit(state) && this.sheets(route).length === 1 && !this.options.hasApproval?.(route) && !this.recentlyResolved(route);
+    state.digit =
+      canUseDigit(state) &&
+      this.sheets(route).length === 1 &&
+      !this.options.hasApproval?.(route) &&
+      !this.recentlyResolved(route);
     const text = questionText(state, all, state.digit);
     try {
-      const card = !state.displayed ? await this.delivery.sendQuestion(state.target, {
-        ref: state.ref, blocking: !state.selector,
-        context: state.assistant ? questionContext(state.assistant) : undefined,
-        questions: state.request.questions.map((q) => ({
-          title: q.header ? `${q.header} · ${q.question}` : q.question,
-          options: choices(q).map((choice) => ({label:choice.label, description:choice.description})),
-          allowText: !!state.assistant || !q.options.length,
-        })),
-        submit: (message, answers) => {
-          if (!this.sheets(route).includes(state) || !state.displayed || state.resolving) return "问题已失效或正在提交。";
-          if (!this.allowed(state, message)) return "无权提交这组问题。";
-          if (Object.keys(state.answers).length) return "这组问题已开始文字作答，请用 /q 查看并继续。";
-          const result = this.select(state, message, answers);
-          if (typeof result === "string") return result;
-          void result.catch((error) => diagnostic("queue.failed", { route, error }));
-          return undefined;
-        },
-      }) : undefined;
+      const card = !state.displayed
+        ? await this.delivery.sendQuestion(state.target, {
+            ref: state.ref,
+            blocking: !state.selector,
+            context: state.assistant ? questionContext(state.assistant) : undefined,
+            questions: state.request.questions.map((q) => ({
+              title: q.header ? `${q.header} · ${q.question}` : q.question,
+              options: choices(q).map((choice) => ({ label: choice.label, description: choice.description })),
+              allowText: !!state.assistant || !q.options.length,
+            })),
+            submit: (message, answers) => {
+              if (!this.sheets(route).includes(state) || !state.displayed || state.resolving)
+                return "问题已失效或正在提交。";
+              if (!this.allowed(state, message)) return "无权提交这组问题。";
+              if (Object.keys(state.answers).length) return "这组问题已开始文字作答，请用 /q 查看并继续。";
+              const result = this.select(state, message, answers);
+              if (typeof result === "string") return result;
+              void result.catch((error) => diagnostic("queue.failed", { route, error }));
+              return undefined;
+            },
+          })
+        : undefined;
       if (!this.sheets(route).includes(state)) {
         this.delivery.closeQuestion(state.target, state.ref, "expired");
         return;
@@ -213,7 +254,9 @@ export class BridgePendingInputManager {
     if (!state.selector && !state.timer) {
       state.expiresAt = Date.now() + this.timeoutMs;
       state.timer = setTimeout(() => {
-        void this.timeoutRoute(route, state.request.adapterRequestId).catch((error) => diagnostic("queue.failed", {route, error}));
+        void this.timeoutRoute(route, state.request.adapterRequestId).catch((error) =>
+          diagnostic("queue.failed", { route, error }),
+        );
       }, this.timeoutMs);
       state.timer.unref?.();
     }
@@ -226,31 +269,54 @@ export class BridgePendingInputManager {
     const blocking = this.pendingByRoute.get(route);
     const quote = message.quotedMessage?.messageId;
     const quoted = quote ? sheets.find((s) => s.receipts.has(quote)) : undefined;
-    const respond = async (text: string) => { await this.delivery.sendText(target, text); return true; };
+    const respond = async (text: string) => {
+      await this.delivery.sendText(target, text);
+      return true;
+    };
     let command = parseAnswer(input.rawText);
     const text = input.rawText.trim();
-    if (quote && !quoted && (command || /^[1-9]$/.test(text))
-      && (this.closedReceipts.get(JSON.stringify([route, quote])) ?? 0) > Date.now()) {
+    if (
+      quote &&
+      !quoted &&
+      (command || /^[1-9]$/.test(text)) &&
+      (this.closedReceipts.get(JSON.stringify([route, quote])) ?? 0) > Date.now()
+    ) {
       return respond(`${interactionHeader("expired")}\n请用 /q 查看当前待答问题。`);
     }
     if (!command && !message.attachments?.length && /^[1-9]$/.test(text) && !this.options.hasApproval?.(route)) {
       const sheet = quote ? quoted : sheets.length === 1 ? sheets[0] : undefined;
-      if (sheet?.digit && sheet.displayed && (!this.recentlyResolved(route) || quoted) && Number(text) <= sheet.request.questions[0]!.options.length) {
-        command = {type:"one",ref:sheet.ref,selection:{value:Number(text)}};
+      if (
+        sheet?.digit &&
+        sheet.displayed &&
+        (!this.recentlyResolved(route) || quoted) &&
+        Number(text) <= sheet.request.questions[0]!.options.length
+      ) {
+        command = { type: "one", ref: sheet.ref, selection: { value: Number(text) } };
       }
     }
     if (!command) {
       if (!blocking || input.commandName) return false;
-      return respond("Codex 正在等待你的选择。请按上一条提示回复 /a1、/a2，或 /a0 跳过这个问题；如需停止整个任务，请回复 /stop。");
+      return respond(
+        "Codex 正在等待你的选择。请按上一条提示回复 /a1、/a2，或 /a0 跳过这个问题；如需停止整个任务，请回复 /stop。",
+      );
     }
-    if (command.type === "invalid") return respond("当前不支持多选。请单题回复 /a1，整组回复 /a 后按题序输入序号，或回复 /q 重看。");
+    if (command.type === "invalid")
+      return respond("当前不支持多选。请单题回复 /a1，整组回复 /a 后按题序输入序号，或回复 /q 重看。");
     const ref = command.ref;
     if (command.type === "review" && !ref && sheets.length > 1) {
-      return respond(sheets.map((s) => `/q Q${s.ref} · ${s.selector ? "可选问答" : "等待回答"} · ${s.request.questions.length} 题`).join("\n"));
+      return respond(
+        sheets
+          .map((s) => `/q Q${s.ref} · ${s.selector ? "可选问答" : "等待回答"} · ${s.request.questions.length} 题`)
+          .join("\n"),
+      );
     }
-    const pending = ref ? sheets.find((s) => s.ref === ref) : quoted ?? (command.type === "review" ? sheets[0] : blocking);
+    const pending = ref ? sheets.find((s) => s.ref === ref) : (quoted ?? (command.type === "review" ? sheets[0] : blocking));
     if (!pending || (quoted && quoted !== pending)) {
-      return respond(this.recentlyResolved(route) || ref ? `${interactionHeader("expired")}\n这个 Codex 输入请求已处理，当前回复已失效。` : "当前没有等待回答的 Codex 问题。");
+      return respond(
+        this.recentlyResolved(route) || ref
+          ? `${interactionHeader("expired")}\n这个 Codex 输入请求已处理，当前回复已失效。`
+          : "当前没有等待回答的 Codex 问题。",
+      );
     }
     if (!this.allowed(pending, message)) return respond("当前用户无法回答该问题，或会话绑定已变更。");
     if (pending.resolving || !pending.displayed) return respond("当前 Codex 输入请求正在处理，请稍候。");
@@ -262,8 +328,12 @@ export class BridgePendingInputManager {
       return respond(`请使用 /a@Q${pending.ref} 指定题组。`);
     }
     if (message.id && pending.seen.has(message.id)) return true;
-    const result = this.select(pending, message, command.type === "batch" ? command.selections : [command.selection],
-      command.type === "one" ? command.index ?? pending.currentQuestionIndex : undefined);
+    const result = this.select(
+      pending,
+      message,
+      command.type === "batch" ? command.selections : [command.selection],
+      command.type === "one" ? (command.index ?? pending.currentQuestionIndex) : undefined,
+    );
     if (typeof result === "string") return respond(result);
     if (message.id) pending.seen.add(message.id);
     await result;
@@ -272,14 +342,23 @@ export class BridgePendingInputManager {
 
   private allowed(pending: PendingInputState, message: ChannelMessage): boolean {
     const target = pending.target;
-    return message.routeKey === pending.routeKey && message.channelId === target.channelId
-      && message.accountId === target.accountId && message.conversation.id === target.conversation.id
-      && (target.conversation.kind === "group" || target.recipient.id === message.sender.id)
-      && (!pending.owner || pending.owner === message.sender.id)
-      && (this.options.canAnswer?.(message, pending.request.sessionId) ?? true);
+    return (
+      message.routeKey === pending.routeKey &&
+      message.channelId === target.channelId &&
+      message.accountId === target.accountId &&
+      message.conversation.id === target.conversation.id &&
+      (target.conversation.kind === "group" || target.recipient.id === message.sender.id) &&
+      (!pending.owner || pending.owner === message.sender.id) &&
+      (this.options.canAnswer?.(message, pending.request.sessionId) ?? true)
+    );
   }
 
-  private select(pending: PendingInputState, message: ChannelMessage, selections: Selection[], index?: number): Promise<void> | string {
+  private select(
+    pending: PendingInputState,
+    message: ChannelMessage,
+    selections: Selection[],
+    index?: number,
+  ): Promise<void> | string {
     const { questions } = pending.request;
     if (index === undefined && selections.length !== questions.length) return `请按顺序回答全部 ${questions.length} 题。`;
     const answers = new Map<string, string[]>();
@@ -290,7 +369,7 @@ export class BridgePendingInputManager {
       answers.set(questions[i]!.id, answer);
     }
     pending.owner = message.sender.id;
-    for (const [key, answersForKey] of answers) pending.answers[key] = {answers:answersForKey};
+    for (const [key, answersForKey] of answers) pending.answers[key] = { answers: answersForKey };
     const next = questions.findIndex((q) => !Object.hasOwn(pending.answers, q.id));
     if (next < 0) return this.complete(pending);
     pending.currentQuestionIndex = next;
@@ -298,7 +377,9 @@ export class BridgePendingInputManager {
   }
 
   async handleResolved(routeKey: string, requestId: string): Promise<void> {
-    const optional = [...(this.optionalByRoute.get(routeKey)?.values() ?? [])].find((state) => state.request.adapterRequestId === requestId);
+    const optional = [...(this.optionalByRoute.get(routeKey)?.values() ?? [])].find(
+      (state) => state.request.adapterRequestId === requestId,
+    );
     if (optional) {
       this.clearPending(optional);
       this.markRecentlyResolved(routeKey);
@@ -308,7 +389,10 @@ export class BridgePendingInputManager {
     const pending = this.pendingByRoute.get(routeKey);
     if (pending?.request.adapterRequestId === requestId) {
       this.clearPending(pending);
-      await this.delivery.sendText(pending.target, pending.resolving ? "已提交 Codex 输入。" : "Codex 已在 app-server 侧解决该输入请求。");
+      await this.delivery.sendText(
+        pending.target,
+        pending.resolving ? "已提交 Codex 输入。" : "Codex 已在 app-server 侧解决该输入请求。",
+      );
       await this.startNextQueued(routeKey);
       return;
     }
@@ -389,15 +473,17 @@ export class BridgePendingInputManager {
         await this.codex.resolveUserInput!(pending.request.adapterRequestId, response);
       }
     } catch (error) {
-      diagnostic("queue.failed", {route:routeKey, error});
+      diagnostic("queue.failed", { route: routeKey, error });
       this.clearPending(pending, "unknown");
       this.markRecentlyResolved(routeKey);
       await this.delivery.sendText(pending.target, "未能确认回答是否已提交，请先查看任务状态。");
       if (!pending.selector) await this.startNextQueued(routeKey);
       return;
     }
-    const stillPending = pending.selector === undefined ? this.pendingByRoute.get(routeKey) === pending
-      : this.optionalByRoute.get(routeKey)?.get(pending.selector) === pending;
+    const stillPending =
+      pending.selector === undefined
+        ? this.pendingByRoute.get(routeKey) === pending
+        : this.optionalByRoute.get(routeKey)?.get(pending.selector) === pending;
     if (!stillPending) return;
     this.clearPending(pending, "submitted");
     this.markRecentlyResolved(routeKey);
@@ -412,10 +498,10 @@ export class BridgePendingInputManager {
     this.clearPending(pending);
     this.markRecentlyResolved(routeKey);
     await this.codex.resolveUserInput?.(pending.request.adapterRequestId, response);
-    await this.delivery.sendText(pending.target, [
-      "Codex 等待选择已超时，Chat-Codex 已按“未回答”处理。",
-      "不会默认选择推荐项；Codex 会自己决定下一步。",
-    ].join("\n"));
+    await this.delivery.sendText(
+      pending.target,
+      ["Codex 等待选择已超时，Chat-Codex 已按“未回答”处理。", "不会默认选择推荐项；Codex 会自己决定下一步。"].join("\n"),
+    );
     await this.startNextQueued(routeKey);
   }
 
@@ -439,12 +525,19 @@ export class BridgePendingInputManager {
     await this.codex.resolveUserInput?.(request.adapterRequestId, responseWithEmptyAnswers(request, {}));
   }
 
-  private clearPending(pending: PendingInputState, status: "submitted" | "expired" | "unknown" = pending.resolving ? "submitted" : "expired"): void {
+  private clearPending(
+    pending: PendingInputState,
+    status: "submitted" | "expired" | "unknown" = pending.resolving ? "submitted" : "expired",
+  ): void {
     for (const receipt of pending.receipts) {
       this.closedReceipts.set(JSON.stringify([pending.routeKey, receipt]), Date.now() + DEFAULT_TIMEOUT_MS);
       if (this.closedReceipts.size > 512) this.closedReceipts.delete(this.closedReceipts.keys().next().value!);
     }
-    diagnostic("interaction.resolved", {route:pending.routeKey,session:pending.request.sessionId,turn:pending.request.turnId});
+    diagnostic("interaction.resolved", {
+      route: pending.routeKey,
+      session: pending.request.sessionId,
+      turn: pending.request.turnId,
+    });
     this.delivery.closeQuestion(pending.target, pending.ref, status);
     if (pending.timer) clearTimeout(pending.timer);
     if (pending.selector !== undefined) {
@@ -490,14 +583,16 @@ function mcpApprovalCompatibilityRequest(request: CodexUserInputRequest): boolea
     const prompt = question.question.toLowerCase();
     const text = `${id} ${header} ${prompt}`;
     const labels = question.options.map((option) => option.label.toLowerCase());
-    const approvalLabels = labels.some((label) => label === "allow" || label.includes("allow for this session") || label.includes("don't ask me again"))
-      && labels.some((label) => label === "cancel");
-    const appToolContext = text.includes("mcp")
-      || text.includes("app tool")
-      || text.includes("tool call")
-      || text.includes("tool approval");
-    return id.startsWith("mcp_tool_call_approval_")
-      || header.includes("approve app tool call")
-      || (approvalLabels && appToolContext);
+    const approvalLabels =
+      labels.some(
+        (label) => label === "allow" || label.includes("allow for this session") || label.includes("don't ask me again"),
+      ) && labels.some((label) => label === "cancel");
+    const appToolContext =
+      text.includes("mcp") || text.includes("app tool") || text.includes("tool call") || text.includes("tool approval");
+    return (
+      id.startsWith("mcp_tool_call_approval_") ||
+      header.includes("approve app tool call") ||
+      (approvalLabels && appToolContext)
+    );
   });
 }

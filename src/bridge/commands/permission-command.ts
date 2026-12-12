@@ -31,9 +31,9 @@ export async function handlePermissionCommand(
   const rawMode = args[0]?.toLowerCase();
   if (!rawMode) {
     await options.delivery.sendControls(target, "权限设置", options.statusText.permissionText(sessionId), [
-      {label:"手动审批",command:"permission",args:["approval"]},
-      {label:"了解自动审阅",command:"permission",args:["approve-for-me"]},
-      {label:"查看完全权限风险",command:"permission",args:["full"]},
+      { label: "手动审批", command: "permission", args: ["approval"] },
+      { label: "了解自动审阅", command: "permission", args: ["approve-for-me"] },
+      { label: "查看完全权限风险", command: "permission", args: ["full"] },
     ]);
     return;
   }

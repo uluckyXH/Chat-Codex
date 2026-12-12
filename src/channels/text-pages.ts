@@ -13,7 +13,8 @@ export function textPages(text: string, fits: (s: string) => boolean, maxUnits: 
   while (offset < text.length) {
     if (pages.length === 9999) throw new RangeError("消息过长，请在本机查看。");
     const prefix = header(pages.length + 1, 9999);
-    let lo = offset, hi = Math.min(text.length, offset + maxUnits);
+    let lo = offset,
+      hi = Math.min(text.length, offset + maxUnits);
     while (lo < hi) {
       const mid = Math.ceil((lo + hi) / 2);
       if (fits(prefix + text.slice(offset, mid))) lo = mid;

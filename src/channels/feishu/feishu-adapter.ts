@@ -287,9 +287,20 @@ export class FeishuAdapter implements ChannelAdapter {
   }
 
   textPages(target: ChannelTarget, text: string, ref?: string) {
-    return textPages(text, (s) => Buffer.byteLength(JSON.stringify({
-      receive_id: target.conversation.id, content: buildFeishuPostContent(s), msg_type: "post", uuid: "x".repeat(64),
-    })) <= 24_000, 24_000, ref);
+    return textPages(
+      text,
+      (s) =>
+        Buffer.byteLength(
+          JSON.stringify({
+            receive_id: target.conversation.id,
+            content: buildFeishuPostContent(s),
+            msg_type: "post",
+            uuid: "x".repeat(64),
+          }),
+        ) <= 24_000,
+      24_000,
+      ref,
+    );
   }
 
   async sendText(target: ChannelTarget, text: string, options?: SendOptions): Promise<SendResult> {
@@ -302,15 +313,22 @@ export class FeishuAdapter implements ChannelAdapter {
 
   async sendControls(target: ChannelTarget, controls: ChannelControls) {
     if (!this.useQuestionCards || (target.conversation.kind === "group" && !this.groupEnabled)) return false;
-    return this.actionCards.send(target, controls, async (content) =>
-      (await this.sendFeishuMessage(target, "interactive", content)).serverMessageId);
+    return this.actionCards.send(
+      target,
+      controls,
+      async (content) => (await this.sendFeishuMessage(target, "interactive", content)).serverMessageId,
+    );
   }
 
   async sendQuestion(target: ChannelTarget, sheet: ChannelQuestion): Promise<SendResult | undefined> {
     const group = target.conversation.kind === "group";
     if (!this.useQuestionCards || (group && !this.groupEnabled)) return undefined;
     const content = JSON.stringify(buildQuestionCard(sheet, group));
-    if (Buffer.byteLength(JSON.stringify({content, receive_id:target.conversation.id, msg_type:"interactive"})) + 128 > 24_000) return undefined;
+    if (
+      Buffer.byteLength(JSON.stringify({ content, receive_id: target.conversation.id, msg_type: "interactive" })) + 128 >
+      24_000
+    )
+      return undefined;
     const receipt = await this.sendFeishuMessage(target, "interactive", content);
     const response = receipt.raw as FeishuApiResponse<FeishuSentMessageData>;
     if (!response.data?.message_id) return undefined;
@@ -321,9 +339,12 @@ export class FeishuAdapter implements ChannelAdapter {
   closeQuestion(ref: string, status: "submitted" | "expired" | "unknown"): void {
     const id = this.questionCards.remove(ref);
     if (!id || !this.client?.im.message.patch) return;
-    void this.client.im.message.patch({
-      path: {message_id:id}, data: {content: JSON.stringify(questionResult(status))},
-    }).catch((error) => diagnostic("delivery.failed", {channelId:this.id, error}));
+    void this.client.im.message
+      .patch({
+        path: { message_id: id },
+        data: { content: JSON.stringify(questionResult(status)) },
+      })
+      .catch((error) => diagnostic("delivery.failed", { channelId: this.id, error }));
   }
 
   async sendMedia(target: ChannelTarget, media: ChannelMedia, options?: SendOptions): Promise<SendResult> {
@@ -794,8 +815,11 @@ class DefaultFeishuTransportFactory implements FeishuTransportFactory {
 }
 
 function uncertainSend(error: unknown): boolean {
-  return error instanceof Error && /timeout|timed out|ECONNRESET|ETIMEDOUT|socket hang up|ECONNABORTED/i.test(
-    `${(error as NodeJS.ErrnoException).code ?? ""} ${error.message}`,
+  return (
+    error instanceof Error &&
+    /timeout|timed out|ECONNRESET|ETIMEDOUT|socket hang up|ECONNABORTED/i.test(
+      `${(error as NodeJS.ErrnoException).code ?? ""} ${error.message}`,
+    )
   );
 }
 

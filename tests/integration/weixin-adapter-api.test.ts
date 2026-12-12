@@ -1134,55 +1134,91 @@ async function waitFor(predicate: () => Promise<boolean>, timeoutMs = 1000): Pro
 
 test("Weixin keeps timeout and external cancellation active until the response body finishes", async () => {
   const controller = new AbortController();
-  const api = new WeixinApiClient({fetch: async (_url,init) => {
-    const response = jsonResponse({ret:0});
-    response.text = () => new Promise<string>((resolve,reject) => {
-      const timeout = setTimeout(() => resolve("{}"), 300);
-      init!.signal!.addEventListener("abort", () => {clearTimeout(timeout);reject(new DOMException("cancel","AbortError"));},{once:true});
-    });
-    return response;
-  }});
-  await assert.rejects(api.sendMessage({token:"test",body:{},timeoutMs:15}), {name:"AbortError"});
-  const reading = api.getUpdates({token:"test",timeoutMs:500,signal:controller.signal});
+  const api = new WeixinApiClient({
+    fetch: async (_url, init) => {
+      const response = jsonResponse({ ret: 0 });
+      response.text = () =>
+        new Promise<string>((resolve, reject) => {
+          const timeout = setTimeout(() => resolve("{}"), 300);
+          init!.signal!.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timeout);
+              reject(new DOMException("cancel", "AbortError"));
+            },
+            { once: true },
+          );
+        });
+      return response;
+    },
+  });
+  await assert.rejects(api.sendMessage({ token: "test", body: {}, timeoutMs: 15 }), { name: "AbortError" });
+  const reading = api.getUpdates({ token: "test", timeoutMs: 500, signal: controller.signal });
   setTimeout(() => controller.abort(), 10);
-  await assert.rejects(reading, {name:"AbortError"});
+  await assert.rejects(reading, { name: "AbortError" });
 });
 
 function deliveryFixture(t: test.TestContext, fetch: FetchLike) {
   const root = tempStateDir();
-  t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const store = new FileWeixinAccountStore(root);
-  store.saveAccount({accountId:"bot",token:"test",baseUrl:"https://example.invalid",savedAt:new Date().toISOString()});
-  const adapter = new WeixinAdapter({store,pollOnStart:false,outboundMinIntervalMs:0,outboundRetryBaseDelayMs:0,apiOptions:{fetch}});
-  const target = {channelId:"weixin",accountId:"bot",routeKey:"weixin:bot:direct:u",conversation:{id:"u",kind:"direct" as const},
-    recipient:{id:"u"},context:{runId:"one",contextToken:"old",sessionId:"s"}};
-  return {adapter,target};
+  store.saveAccount({
+    accountId: "bot",
+    token: "test",
+    baseUrl: "https://example.invalid",
+    savedAt: new Date().toISOString(),
+  });
+  const adapter = new WeixinAdapter({
+    store,
+    pollOnStart: false,
+    outboundMinIntervalMs: 0,
+    outboundRetryBaseDelayMs: 0,
+    apiOptions: { fetch },
+  });
+  const target = {
+    channelId: "weixin",
+    accountId: "bot",
+    routeKey: "weixin:bot:direct:u",
+    conversation: { id: "u", kind: "direct" as const },
+    recipient: { id: "u" },
+    context: { runId: "one", contextToken: "old", sessionId: "s" },
+  };
+  return { adapter, target };
 }
 
 test("empty Weixin receipts do not replay sends and three failures trip only this run's progress", async (t) => {
-  let calls=0;
-  const {adapter,target}=deliveryFixture(t,async () => ++calls <= 3 ? new Response(calls===1 ? "" : "  ") : jsonResponse({ret:0}));
-  const tool={phase:"start" as const,toolName:"fixture"};
-  const results = await Promise.allSettled(Array.from({length:10},()=>adapter.sendToolProgress(target,tool)));
-  assert.equal(calls,3);
-  assert.ok(results.every(r=>r.status==="rejected"));
-  await adapter.sendText(target,"answer");
-  await adapter.sendToolProgress({...target,context:{...target.context,runId:"two"}},tool);
-  assert.equal(calls,5);
+  let calls = 0;
+  const { adapter, target } = deliveryFixture(t, async () =>
+    ++calls <= 3 ? new Response(calls === 1 ? "" : "  ") : jsonResponse({ ret: 0 }),
+  );
+  const tool = { phase: "start" as const, toolName: "fixture" };
+  const results = await Promise.allSettled(Array.from({ length: 10 }, () => adapter.sendToolProgress(target, tool)));
+  assert.equal(calls, 3);
+  assert.ok(results.every((r) => r.status === "rejected"));
+  await adapter.sendText(target, "answer");
+  await adapter.sendToolProgress({ ...target, context: { ...target.context, runId: "two" } }, tool);
+  assert.equal(calls, 5);
 });
 
 test("Weixin refreshes only the bound peer context and keeps one total retry budget", async (t) => {
-  const tokens: unknown[]=[];
-  const {adapter,target}=deliveryFixture(t,async (_url,init) => {
+  const tokens: unknown[] = [];
+  const { adapter, target } = deliveryFixture(t, async (_url, init) => {
     tokens.push(JSON.parse(String(init?.body)).msg.context_token);
-    return jsonResponse({ret:-2,errmsg:"prepare failed"});
+    return jsonResponse({ ret: -2, errmsg: "prepare failed" });
   });
-  const message = weixinMessageToChannelMessage("weixin","bot",{from_user_id:"u",message_id:"123",context_token:"new"});
-  adapter.acceptContext(message,"s");
-  adapter.acceptContext({...message,routeKey:"other",id:"456",raw:{context_token:"wrong"}},"s");
-  await assert.rejects(adapter.sendText(target,"hello"), /ret=-2/);
-  assert.deepEqual(tokens,["new","new",undefined]);
-  tokens.length=0;
-  await assert.rejects(adapter.sendText({...target,context:{...target.context,sessionId:"other"}},"hello"), /ret=-2/);
-  assert.deepEqual(tokens,["old","old",undefined]);
+  const message = weixinMessageToChannelMessage("weixin", "bot", {
+    from_user_id: "u",
+    message_id: "123",
+    context_token: "new",
+  });
+  adapter.acceptContext(message, "s");
+  adapter.acceptContext({ ...message, routeKey: "other", id: "456", raw: { context_token: "wrong" } }, "s");
+  await assert.rejects(adapter.sendText(target, "hello"), /ret=-2/);
+  assert.deepEqual(tokens, ["new", "new", undefined]);
+  tokens.length = 0;
+  await assert.rejects(
+    adapter.sendText({ ...target, context: { ...target.context, sessionId: "other" } }, "hello"),
+    /ret=-2/,
+  );
+  assert.deepEqual(tokens, ["old", "old", undefined]);
 });

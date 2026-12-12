@@ -1,15 +1,23 @@
 import type { CodexAssistantMessage, CodexUserInputRequest, CodexUserInputResponse } from "./types.js";
 
 export function assistantQuestionRequest(
-  sessionId: string, turnId: string, message: CodexAssistantMessage,
+  sessionId: string,
+  turnId: string,
+  message: CodexAssistantMessage,
 ): CodexUserInputRequest | undefined {
   if (!message.itemId || !message.questions?.length) return undefined;
   return {
     adapterRequestId: JSON.stringify(["async", sessionId, turnId, message.itemId]),
-    itemId: message.itemId, sessionId, turnId, isBlocking: false,
+    itemId: message.itemId,
+    sessionId,
+    turnId,
+    isBlocking: false,
     questions: message.questions.map((q, index) => ({
       id: JSON.stringify(["request_user_input_async", message.itemId, index]),
-      question: q.title, options: q.options.map((label) => ({ label })), isOther: false, isSecret: false,
+      question: q.title,
+      options: q.options.map((label) => ({ label })),
+      isOther: false,
+      isSecret: false,
     })),
   };
 }
@@ -25,13 +33,16 @@ function boundedTitle(title: string): string {
 
 /** Async questions are answered with one ordinary, turn-scoped user input, never an RPC response. */
 export function asyncAnswerText(request: CodexUserInputRequest, result: CodexUserInputResponse): string | undefined {
-  const replies = request.questions.flatMap(({id, question}) => {
+  const replies = request.questions.flatMap(({ id, question }) => {
     const parts = result.answers[id]?.answers ?? [];
     if (!parts.length) return [];
-    return [{
-      questionItemId: id, question: boundedTitle(question),
-      answer: parts.map((part) => part.replace(/^user_note: /, "")).join("\n"),
-    }];
+    return [
+      {
+        questionItemId: id,
+        question: boundedTitle(question),
+        answer: parts.map((part) => part.replace(/^user_note: /, "")).join("\n"),
+      },
+    ];
   });
   if (!replies.length) return undefined;
   if (replies.some((reply) => Buffer.byteLength(reply.questionItemId) > 512)) {
