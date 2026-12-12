@@ -7,7 +7,8 @@ import { spawnSync } from "node:child_process";
 import { APP_SERVER_PROTOCOL_CAPABILITIES } from "../../src/codex/app-server/protocol-capabilities.js";
 
 const fixtures = path.join(process.cwd(), "tests/fixtures/codex-protocol");
-for (const name of ["0.162.1-default", "0.162.1-experimental", "main-bb64b894"]) {
+const current = ["0.177.3-default", "0.177.3-experimental", "main-640a5d9e"];
+for (const name of ["0.162.1-default", "0.162.1-experimental", "main-bb64b894", ...current]) {
   test(`protocol inventory covers pinned ${name} without a reference checkout`, () => {
     const snapshot = JSON.parse(fs.readFileSync(path.join(fixtures, `${name}.json`), "utf8"));
     const keys = APP_SERVER_PROTOCOL_CAPABILITIES.map((entry) => `${entry.direction}:${entry.method}`);
@@ -21,6 +22,13 @@ for (const name of ["0.162.1-default", "0.162.1-experimental", "main-bb64b894"])
     assert.match(snapshot.contracts["v2/ToolRequestUserInputParams"], /isBlocking: boolean/);
     assert.match(snapshot.contracts["v2/ThreadGoalSetParams"], /origin\??:/);
     assert.ok(!snapshot.methods.client_request.includes("thread/rollback"));
+    if (current.includes(name)) {
+      assert.match(snapshot.contracts["v2/ThreadItem.agentMessage"], /moderation:/);
+      assert.match(snapshot.contracts["v2/ThreadItem.imageGeneration"], /fileId:/);
+      assert.match(snapshot.contracts["v2/ThreadItem.imageGeneration"], /result:/);
+      assert.match(snapshot.contracts["v2/Turn"], /clientTurnId:/);
+      assert.match(snapshot.contracts["v2/CommandExecutionApprovalKind"], /humanCommand/);
+    }
   });
 }
 
@@ -31,16 +39,25 @@ test("protocol audit detects added and removed methods and changed fields", () =
       fs.writeFileSync(path.join(root, `${name}.ts`), `export type ${name} = { method: "before"; params: unknown };`);
     }
     fs.writeFileSync(path.join(root, "MessagePhase.ts"), 'export type MessagePhase = "final_answer";');
+    fs.mkdirSync(path.join(root, "v2"));
+    const variant = path.join(root, "v2/ThreadItem.ts");
+    fs.writeFileSync(variant, 'import type { Payload } from "./Payload"; export type ThreadItem = { at?: number } & ({ type: "agentMessage"; text: string } | { type: "imageGeneration" } & Payload);');
+    const payload = path.join(root, "v2/Payload.ts");
+    fs.writeFileSync(payload, 'export type Payload = { result: string } | { fileId: string }');
     const args = ["scripts/audit-codex-protocol.mjs", "--schema", root, "--baseline", path.join(root, "baseline.json")];
     assert.equal(spawnSync(process.execPath, [...args, "--write"], { encoding: "utf8" }).status, 0);
     assert.equal(spawnSync(process.execPath, args, { encoding: "utf8" }).status, 0);
     fs.writeFileSync(path.join(root, "ClientRequest.ts"), 'export type ClientRequest = { "method": "after"; params: unknown };');
     fs.writeFileSync(path.join(root, "MessagePhase.ts"), 'export type MessagePhase = "final_answer" | "partial_answer";');
+    fs.writeFileSync(payload, 'export type Payload = { result: string }');
     const result = spawnSync(process.execPath, args, { encoding: "utf8" });
     assert.equal(result.status, 1);
     assert.match(result.stdout, /added client_request: after/);
     assert.match(result.stdout, /removed client_request: before/);
     assert.match(result.stdout, /changed contract: MessagePhase/);
+    assert.match(result.stdout, /changed contract: v2\/ThreadItem.imageGeneration/);
+    fs.writeFileSync(variant, 'export type ThreadItem = { type: "agentMessage" };');
+    assert.match(spawnSync(process.execPath, [...args, "--write"], { encoding: "utf8" }).stderr, /Missing required variant/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

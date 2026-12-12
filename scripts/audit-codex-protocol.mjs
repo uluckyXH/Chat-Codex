@@ -39,12 +39,48 @@ for (const file of ["MessagePhase", "v2/AgentMessageDelivery", "v2/AsyncUserInpu
   const parsed = declaration(file);
   contracts[file] = parsed?.type ? normalized(parsed.type, parsed.source) : null;
 }
-const item = declaration("v2/ThreadItem");
-for (const kind of ["agentMessage", "imageGeneration"]) {
-  const variant = item?.type && variants(item.type).find((node) => node.members?.some((member) => member.name && nameOf(member.name) === "type" && member.type && ts.isLiteralTypeNode(member.type) && member.type.literal.text === kind));
-  contracts[`v2/ThreadItem.${kind}`] = variant ? normalized(variant, item.source) : null;
+for (const file of [
+  "InitializeCapabilities", "v2/CommandExecutionApprovalKind", "v2/CommandExecutionApprovalDecision",
+  "v2/ToolRequestUserInputQuestion", "v2/ToolRequestUserInputOption", "v2/ToolRequestUserInputResponse",
+  "v2/ToolRequestUserInputAnswer", "v2/ThreadItemEntry", "v2/AgentMessageModeration", "v2/AgentMessageDisplay",
+  "v2/UserInput", "v2/TurnStartParams", "v2/TurnSteerParams", "ImageGenerationItem",
+]) {
+  const parsed = declaration(file);
+  contracts[file] = parsed?.type ? normalized(parsed.type, parsed.source) : null;
 }
-const snapshot = { source: args.includes("--source") ? option("--source") : schemaDir, capturedAt: "2026-10-15", sourceDigest: digest.digest("hex"), methods, contracts };
+
+// Resolve intersections, parenthesized unions and imported payload types.
+// A discriminant can select multiple shapes (e.g. result vs fileId).
+const itemPath = path.resolve(schemaDir, "v2/ThreadItem.ts");
+const program = ts.createProgram([itemPath], {
+  strict: true, skipLibCheck: true, types: [], moduleResolution: ts.ModuleResolutionKind.Bundler,
+  module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext,
+});
+const alias = program.getSourceFile(itemPath)?.statements.find(ts.isTypeAliasDeclaration);
+if (!alias) throw new Error("Missing required schema: v2/ThreadItem");
+const checker = program.getTypeChecker();
+const type = checker.getTypeAtLocation(alias);
+const branches = type.isUnion() ? type.types : [type];
+for (const kind of ["agentMessage", "imageGeneration"]) {
+  const shapes = branches.filter((branch) => {
+    const key = branch.getProperty("type");
+    return key && checker.getTypeOfSymbolAtLocation(key, alias).value === kind;
+  }).map((branch) => {
+    const fields = branch.getProperties().map((field) => {
+      const value = checker.getTypeOfSymbolAtLocation(field, alias);
+      const optional = field.flags & ts.SymbolFlags.Optional ? "?" : "";
+      const valueType = checker.typeToString(value, undefined, ts.TypeFormatFlags.NoTruncation);
+      return `${field.name}${optional}: ${valueType}`;
+    });
+    return `{ ${fields.join("; ")}; }`;
+  });
+  if (!shapes.length) throw new Error(`Missing required variant: v2/ThreadItem.${kind}`);
+  contracts[`v2/ThreadItem.${kind}`] = shapes.sort().join(" | ");
+}
+for (const src of program.getSourceFiles().filter(s => !s.isDeclarationFile).sort((a, b) => a.fileName.localeCompare(b.fileName))) {
+  digest.update(path.relative(schemaDir, src.fileName).split(path.sep).join("/")).update("\0").update(src.text);
+}
+const snapshot = { source: args.includes("--source") ? option("--source") : schemaDir, capturedAt: new Date().toISOString().slice(0, 10), sourceDigest: digest.digest("hex"), methods, contracts };
 if (args.includes("--write")) {
   fs.mkdirSync(path.dirname(baselinePath), { recursive: true });
   fs.writeFileSync(baselinePath, JSON.stringify(snapshot, null, 2) + "\n");
