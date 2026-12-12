@@ -2,7 +2,7 @@ import type { Logger } from "../logging/logger.js";
 import { SilentLogger } from "../logging/logger.js";
 import type { MemoryStateStore } from "../state/memory-state-store.js";
 import type { SessionContextSnapshotObservedBy } from "../state/persistent-state-types.js";
-import type { CodexAdapter } from "../codex/types.js";
+import type { CodexAdapter, CodexSession } from "../codex/types.js";
 import {
   cloneCodexSessionContextFingerprint,
   fingerprintIsNewer,
@@ -39,6 +39,7 @@ export interface SessionContextRefreshManagerOptions {
 export interface BeforeRunContextRefreshInput {
   routeKey: string;
   sessionId: string;
+  freshlyResumed?: CodexSession;
 }
 
 export class SessionContextRefreshManager {
@@ -99,7 +100,7 @@ export class SessionContextRefreshManager {
     }
     try {
       const reloaded = this.codex.reloadSession
-        ? await this.codex.reloadSession(input.sessionId)
+        ? await this.codex.reloadSession(input.sessionId, input.freshlyResumed)
         : { session: await this.codex.resumeSession(input.sessionId), reloadedAt: new Date().toISOString() };
       this.state.setSessionContextSnapshot({
         sessionId: reloaded.session.id,

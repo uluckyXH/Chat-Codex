@@ -25,6 +25,8 @@ type Stage =
   | "queue.start"
   | "queue.failed"
   | "session.ready"
+  | "session.resume_reused"
+  | "session.writer_busy"
   | "codex.spawn"
   | "codex.ready"
   | "rpc.start"

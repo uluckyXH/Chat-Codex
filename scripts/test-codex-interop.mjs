@@ -10,6 +10,8 @@ import { AppServerCodexAdapter } from "../dist/src/codex/app-server-codex-adapte
 import { Bridge } from "../dist/src/bridge/bridge.js";
 import { MockChannelAdapter } from "../dist/src/channels/mock/mock-channel-adapter.js";
 import { SilentLogger } from "../dist/src/logging/logger.js";
+import { startDiagnostics } from "../dist/src/logging/runtime-events.js";
+import { FileStateStore } from "../dist/src/state/file-state-store.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "chat-codex-interop-"));
 const cwd = path.join(root, "workspace");
@@ -88,6 +90,82 @@ function reset(name) {
   counter = 0;
   bodies = [];
   release = undefined;
+}
+
+async function restoredFirstMessage(session) {
+  reset("restored-refresh");
+  const rootDir = path.join(root, "bridge");
+  const routeKey = "mock:mock-account:direct:mock-user";
+  const previous = new FileStateStore({ rootDir });
+  previous.bindSession(routeKey, session);
+  previous.setSessionContextSnapshot({
+    sessionId: session.id,
+    observedBy: "chat-codex-turn",
+    fingerprint: { sessionId: session.id, detectedAt: new Date(0).toISOString(), source: "rollout", updatedAtMs: 1 },
+  });
+  const state = new FileStateStore({ rootDir });
+  assert.equal(state.getBinding(routeKey)?.sessionId, session.id);
+  assert.equal(state.getSession(session.id), undefined);
+  const channel = new MockChannelAdapter();
+  const codex = adapter();
+  const bridge = new Bridge({
+    codex, channel, state, cwd, logger: new SilentLogger(),
+    contextRefresh: { defaultPolicy: { mode: "reload" } },
+  });
+  const logs = path.join(root, "diagnostics");
+  process.env.CHAT_CODEX_LOG_DIR = logs;
+  const finish = startDiagnostics();
+  try {
+    await bridge.start();
+    await channel.emitText("continue after restart");
+    await until(() => channel.sentMessages.some(({ text }) => /done-restored-refresh|失败|未提交/.test(text)), "restored first reply");
+    await bridge.waitForIdle();
+  } finally {
+    await bridge.stop();
+    finish();
+  }
+  const events = fs.readdirSync(logs).flatMap((file) =>
+    fs.readFileSync(path.join(logs, file), "utf8").trim().split("\n").map((line) => JSON.parse(line)));
+  const methods = events.filter((row) => row.event === "rpc.start").map((row) => row.method);
+  const texts = channel.sentMessages.map(({ text }) => text);
+  console.log(scenario, methods.join(" → "), counter, "local requests", texts.some((s) => s.includes("active writer")) ? "writer conflict" : "");
+  assert.equal(methods.filter((m) => m === "initialize").length, 1);
+  assert.equal(methods.filter((m) => m === "thread/resume").length, 1);
+  assert.equal(methods.filter((m) => m === "turn/start").length, 1);
+  assert.equal(counter, 1);
+  assert.ok(texts.some((s) => s.includes("已在发送前重新加载") && s.includes("done-resume")));
+  assert.equal(texts.filter((s) => s === "done-restored-refresh").length, 1);
+  assert.equal(state.getBinding(routeKey)?.sessionId, session.id);
+}
+
+async function writerHandoff(session) {
+  reset("writer-handoff");
+  const owner = adapter();
+  const next = adapter();
+  const logs = path.join(root, "handoff-logs");
+  process.env.CHAT_CODEX_LOG_DIR = logs;
+  const finish = startDiagnostics();
+  try {
+    await owner.resumeSession(session.id);
+    const acquiring = next.resumeSession(session.id);
+    // Wait for a real writer conflict, not a fixed delay that might precede startup.
+    await Promise.race([
+      until(() => fs.readdirSync(logs).some((file) =>
+        fs.readFileSync(path.join(logs, file), "utf8").includes('"session.writer_busy"')), "writer contention"),
+      acquiring.then(() => assert.fail("two app servers acquired the same thread")),
+    ]);
+    assert.equal(counter, 0);
+    await owner.stop();
+    const resumed = await acquiring;
+    assert.equal(resumed.id, session.id);
+    const refreshed = await next.reloadSession(session.id);
+    assert.equal(refreshed.session.id, session.id);
+    assert.equal(counter, 0, "releasing, resuming and refreshing must not start model work");
+    console.log(scenario, "ok", counter, "local requests");
+  } finally {
+    await Promise.all([owner.stop(), next.stop()]);
+    finish();
+  }
 }
 
 async function conversation(name) {
@@ -177,6 +255,8 @@ stream_max_retries = 0
       await codex.stop();
     }
   }
+  await restoredFirstMessage(session);
+  await writerHandoff(session);
   await conversation("rpc");
   await conversation("async");
 } finally {

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { currentTrace, diagnostic, withTrace } from "../logging/runtime-events.js";
 import { formatAssistantMessage } from "./assistant-message.js";
 import { isInvalidCwdError } from "../codex/cwd-diagnostic.js";
-import type { CodexAdapter, CodexCollaborationMode, CodexProgressKind, CodexPromptInput, CodexSessionStatus } from "../codex/types.js";
+import type { CodexAdapter, CodexCollaborationMode, CodexProgressKind, CodexPromptInput, CodexSession, CodexSessionStatus } from "../codex/types.js";
 import { codexInputPlainText, codexInputText, withCodexInputText } from "../codex/input.js";
 import { SilentLogger, type Logger } from "../logging/logger.js";
 import type { TranscriptSink } from "../logging/transcript.js";
@@ -240,8 +240,10 @@ export class BridgeRouteQueue {
     if (this.preparePrompt && this.preparePrompt(message, prompt, sendFile) === undefined) return;
     const refreshMode = this.contextRefresh?.effectivePolicy(message.routeKey).policy.mode;
     const staleBindingsCleared: StaleCodexSessionBindingInfo[] = [];
+    let freshlyResumed: CodexSession | undefined;
     const session = await this.sessionFlow.ensureSession(message, {
       recordResumeSnapshot: !refreshMode || refreshMode === "off",
+      onFreshResume: (loaded) => { freshlyResumed = loaded; },
       onStaleBindingCleared: (info) => {
         staleBindingsCleared.push(info);
       },
@@ -260,7 +262,9 @@ export class BridgeRouteQueue {
     const refreshResult = await this.contextRefresh?.beforeRun({
       routeKey: message.routeKey,
       sessionId: session.id,
+      freshlyResumed,
     });
+    if (signal.aborted) return;
     if (refreshResult?.type === "detect_only" || refreshResult?.type === "reloaded") {
       const refreshNotice = refreshResult.type === "reloaded" && refreshResult.lastAssistantMessage
         ? [
@@ -271,7 +275,7 @@ export class BridgeRouteQueue {
         : refreshResult.notice;
       await this.delivery.sendText(target, refreshNotice);
     } else if (refreshResult?.type === "reload_failed") {
-      await this.delivery.sendText(target, refreshResult.errorText);
+      await this.delivery.sendText(target, refreshResult.errorText + traceHint());
       return;
     }
     const promptText = codexInputText(prompt);

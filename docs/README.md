@@ -2,6 +2,10 @@
 
 这个目录存放 Chat-Codex 的设计和执行依据。后续开发时先读本文档，再进入具体需求或技术设计。
 
+## 2026-12-13 首条消息写锁修复
+
+已修复启动时恢复同一会话两次的问题。详见[自动刷新、写锁交接与复测记录](../reports/tests/2026-12-13-context-reload-writer.md)。
+
 ## 2026-12-12 新版适配
 
 从[开发计划与验收顺序](2026-12-12-adaptation-plan.zh-CN.md)开始。核心交互、卡片、日志及投递恢复已在源码实现。参见[分批测试记录](../reports/tests/2026-12-12-adaptation-implementation.md)和[修复前复现记录](../reports/tests/2026-12-12-adaptation-baseline.md)。设计文档保留原方案，实际范围与未验证项目以开发计划首页为准。

@@ -55,6 +55,7 @@ export interface BridgeSessionFlowOptions {
 
 export interface EnsureSessionOptions {
   recordResumeSnapshot?: boolean;
+  onFreshResume?(session: CodexSession): void;
   onStaleBindingCleared?(info: StaleCodexSessionBindingInfo): void | Promise<void>;
 }
 
@@ -181,7 +182,7 @@ export class BridgeSessionFlow {
       if (stored) return stored.session;
       let session: CodexSession;
       try {
-        session = await this.codex.resumeSession(binding.sessionId);
+        session = await this.codex.resumeSession(binding.sessionId, options.onFreshResume);
       } catch (error) {
         if (!isMissingCodexThreadError(error)) throw error;
         this.state.unbindSession(message.routeKey);
@@ -550,7 +551,7 @@ export class BridgeSessionFlow {
     if (!claim.ok) throw ownerConflictError(sessionId, claim.owner?.ownerRouteKey ?? "unknown");
     let session: CodexSession;
     try {
-      session = await this.codex.resumeSession(sessionId);
+      session = await this.codex.resumeSession(sessionId, options.onFreshResume);
     } catch (error) {
       if ("newlyClaimed" in claim && claim.newlyClaimed) this.state.rollbackSessionOwnerClaim(message.routeKey, sessionId);
       if (isMissingCodexThreadError(error)) {

@@ -61,7 +61,9 @@ import {
   sandboxModeForRunPolicy,
   sandboxPolicyForRunPolicy,
 } from "./app-server/run-policy.js";
-import { AppServerRpcClient } from "./app-server/rpc-client.js";
+import { AppServerRequestError, AppServerRpcClient } from "./app-server/rpc-client.js";
+import { setTimeout as delay } from "node:timers/promises";
+import { diagnostic } from "../logging/runtime-events.js";
 import { AppServerSessionStore } from "./app-server/session-store.js";
 import { collaborationModePayload, truncatePrompt, withContext, withModelPolicy } from "./app-server/session-status.js";
 import { AppServerTurnController } from "./app-server/turn-controller.js";
@@ -168,7 +170,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
       waiter.reject(new Error("codex app-server stopped"));
     }
     this.compactWaiters.clear();
-    this.rpc.stop();
+    await this.rpc.stop();
   }
 
   async startSession(input: StartSessionInput): Promise<CodexSession> {
@@ -214,20 +216,30 @@ export class AppServerCodexAdapter implements CodexAdapter {
     return session;
   }
 
-  async resumeSession(sessionId: string): Promise<CodexSession> {
-    if (this.sessionStore.has(sessionId)) {
+  async resumeSession(sessionId: string, onFreshResume?: (session: CodexSession) => void): Promise<CodexSession> {
+    if (this.loadedSessionIds.has(sessionId) && this.sessionStore.has(sessionId)) {
       await this.ensureSessionLoaded(sessionId);
       const stored = this.sessionStore.get(sessionId);
       if (!stored) throw new Error(`app-server session not found locally: ${sessionId}`);
       return stored.session;
     }
-    return this.resumeOnce(sessionId);
+    const session = await this.resumeOnce(sessionId);
+    onFreshResume?.(session);
+    return session;
   }
 
-  async reloadSession(sessionId: string): Promise<CodexSessionReloadResult> {
-    const routeKey = this.sessionStore.get(sessionId)?.routeKey;
-    this.restartAppServerForReload();
-    const session = await this.loadSessionFromServer(sessionId, true, routeKey);
+  async reloadSession(sessionId: string, freshlyResumed?: CodexSession): Promise<CodexSessionReloadResult> {
+    // A persisted binding can be restored just before the fingerprint check.
+    // Only the exact session loaded in this prompt may satisfy that refresh.
+    const loaded = this.loadedSessionIds.has(sessionId);
+    let session: CodexSession;
+    if (loaded && freshlyResumed && this.sessionStore.get(sessionId)?.session === freshlyResumed) {
+      session = freshlyResumed;
+      diagnostic("session.resume_reused", { session: sessionId });
+    } else {
+      if (loaded) this.restartAppServerForReload();
+      session = await this.resumeOnce(sessionId);
+    }
     const revision = this.historyRevisions.get(sessionId);
     const lastAssistantMessage = await readLastAssistantMessageFromPages(
       (method, params) => this.request<Record<string, unknown>>(method, params),
@@ -255,19 +267,42 @@ export class AppServerCodexAdapter implements CodexAdapter {
     this.turns.closeAll();
     this.loadedSessionIds.clear();
     this.sessionResumePromises.clear();
-    this.sessionStore.clear();
-    this.rpc.stop();
+    // Keep other route identities. The cleared loaded set forces them to
+    // resume lazily on the new connection before their next turn.
+    // start() shares the exit barrier with stop(), including concurrent calls.
+    void this.rpc.stop();
   }
 
-  private async loadSessionFromServer(sessionId: string, forceResume: boolean, routeKey?: string): Promise<CodexSession> {
+  private async resumeThread(sessionId: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const generation = this.rpc.generation;
+    const delays = [100, 250, 500, 1_000];
+    for (let attempt = 0; ; attempt++) {
+      if (this.rpc.generation !== generation) throw new Error("连接已切换，本条消息没有发送。");
+      try {
+        return await this.request<Record<string, unknown>>("thread/resume", params);
+      } catch (error) {
+        // Retry only a definitive rejection before the thread was opened.
+        // Neither transport timeouts nor turn/start can enter this retry path.
+        if (!(error instanceof AppServerRequestError) || error.code !== -32600
+          || error.message !== `thread ${sessionId} already has an active writer`) throw error;
+        diagnostic("session.writer_busy", { session: sessionId, generation, attempt: attempt + 1, code: error.code });
+        const ms = delays[attempt];
+        if (ms === undefined) {
+          throw new Error("当前会话仍被另一个 Codex 进程占用。本条消息未提交，原会话绑定已保留。请等该会话的其他窗口或服务释放后再发送。", { cause: error });
+        }
+        await delay(ms);
+      }
+    }
+  }
+
+  private async loadSessionFromServer(sessionId: string, routeKey?: string): Promise<CodexSession> {
     await this.ensureStarted();
     const stored = this.sessionStore.get(sessionId);
-    if (stored && !forceResume && this.loadedSessionIds.has(sessionId)) return stored.session;
     const discovered = findCodexSessionById(sessionId, { codexHome: this.codexHome });
     const modelPolicy = cloneModelPolicy(this.sessionModelPolicies.get(sessionId) ?? this.defaultModelPolicy);
     const runPolicy = this.runPolicyForSession(sessionId);
     const revision = this.historyRevisions.get(sessionId);
-    const response = await this.request<Record<string, unknown>>("thread/resume", {
+    const response = await this.resumeThread(sessionId, {
       threadId: sessionId,
       excludeTurns: true,
       model: modelPolicy.model,
@@ -695,7 +730,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
     const existing = this.sessionResumePromises.get(sessionId);
     if (existing) return existing;
     const routeKey = this.sessionStore.get(sessionId)?.routeKey;
-    const resume = this.loadSessionFromServer(sessionId, true, routeKey);
+    const resume = this.loadSessionFromServer(sessionId, routeKey);
     this.sessionResumePromises.set(sessionId, resume);
     try {
       return await resume;

@@ -22,6 +22,14 @@ export interface AppServerRpcClientOptions {
 
 const MAX_STDERR_TAIL_CHARS = 8_192;
 const MAX_RECENT_REQUESTS = 8;
+const PROCESS_EXIT_WAIT_MS = 3_000;
+
+/** An explicit rejection from the server, distinct from a lost response. */
+export class AppServerRequestError extends Error {
+  constructor(readonly code: number | undefined, message: string) {
+    super(message);
+  }
+}
 
 export class AppServerRpcClient {
   private readonly codexCommand: CodexCommandResolution;
@@ -37,6 +45,7 @@ export class AppServerRpcClient {
   private child?: ChildProcess;
   private stdoutLines?: ReadlineInterface;
   private initialized?: Promise<void>;
+  private closing?: Promise<void>;
   private stopping = false;
   private processGeneration = 0;
   private fatalGeneration?: number;
@@ -65,6 +74,12 @@ export class AppServerRpcClient {
   private async connect(): Promise<void> {
     const deadline = performance.now() + 45_000;
     for (let attempt = 0; ; attempt++) {
+      if (this.closing) {
+        const before = this.processGeneration;
+        const exited = await this.waitForExit();
+        if (before !== this.processGeneration) throw new Error("codex app-server stopped");
+        if (!exited) throw new Error("previous codex app-server is still closing");
+      }
       const generation = this.processGeneration + 1;
       try {
         const remaining = Math.max(1, deadline - performance.now());
@@ -104,7 +119,9 @@ export class AppServerRpcClient {
     return `rpc-${this.processGeneration}${typeof id === "number" ? "-number" : ""}:${id}`;
   }
 
-  stop(): void {
+  get generation(): number { return this.processGeneration; }
+
+  async stop(): Promise<void> {
     this.handshakeComplete = false;
     this.stopping = true;
     this.processGeneration += 1;
@@ -121,7 +138,35 @@ export class AppServerRpcClient {
     } catch {
       // The reader may already be closed while the child exits.
     }
-    if (child && !child.killed) child.kill("SIGTERM");
+    this.retire(child);
+    await this.waitForExit();
+  }
+
+  // kill() only acknowledges signal delivery. The npm launcher and its native
+  // child may still hold the thread writer until their stdio handles close.
+  private retire(child?: ChildProcess): void {
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+    this.closing = new Promise<void>((resolve) => {
+      child.once("close", () => {
+        this.closing = undefined;
+        resolve();
+      });
+    });
+    child.stdin?.end();
+    if (!child.killed) child.kill("SIGTERM");
+  }
+
+  private async waitForExit(): Promise<boolean> {
+    if (!this.closing) return true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        this.closing.then(() => true),
+        new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), PROCESS_EXIT_WAIT_MS); }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   async request<T = unknown>(
@@ -176,7 +221,10 @@ export class AppServerRpcClient {
       diagnostic("rpc.done", { method, elapsedMs: performance.now() - started });
       return result;
     } catch (error) {
-      diagnostic("rpc.failed", { method, error, elapsedMs: performance.now() - started });
+      diagnostic("rpc.failed", {
+        method, error, elapsedMs: performance.now() - started,
+        code: error instanceof AppServerRequestError ? error.code : undefined,
+      });
       throw error;
     }
   }
@@ -304,7 +352,7 @@ export class AppServerRpcClient {
       this.pendingResponses.delete(String(message.id));
       this.pendingRequestMethods.delete(String(message.id));
       if ("error" in message && message.error) {
-        pending.reject(new Error(message.error.message ?? `JSON-RPC error ${message.error.code ?? ""}`.trim()));
+        pending.reject(new AppServerRequestError(message.error.code, message.error.message ?? `JSON-RPC error ${message.error.code ?? ""}`.trim()));
       } else {
         pending.resolve(message.result);
       }
@@ -343,8 +391,8 @@ export class AppServerRpcClient {
     } catch {
       // The reader may already be closed while the child exits.
     }
+    this.retire(child);
     this.onFatalError(error, transport);
-    if (child && !child.killed) child.kill("SIGTERM");
   }
 
   private rejectPendingResponses(error: Error): void {

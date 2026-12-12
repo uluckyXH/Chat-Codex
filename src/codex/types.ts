@@ -337,8 +337,9 @@ export interface CodexAdapter {
   startSession(input: StartSessionInput): Promise<CodexSession>;
   setSessionTitle?(sessionId: string, title: string): Promise<void>;
   setSessionPreview?(sessionId: string, preview: string): Promise<void>;
-  resumeSession(sessionId: string): Promise<CodexSession>;
-  reloadSession?(sessionId: string): Promise<CodexSessionReloadResult>;
+  /** The optional observer fires only for a fresh load, never a cached session. */
+  resumeSession(sessionId: string, onFreshResume?: (session: CodexSession) => void): Promise<CodexSession>;
+  reloadSession?(sessionId: string, freshlyResumed?: CodexSession): Promise<CodexSessionReloadResult>;
   run(sessionId: string, prompt: CodexPromptInput, options?: CodexRunOptions): AsyncIterable<CodexEvent>;
   steer?(sessionId: string, prompt: CodexPromptInput, expectedTurnId?: string): Promise<void>;
   cancel?(sessionId: string): Promise<void>;

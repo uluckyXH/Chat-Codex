@@ -6,6 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import { AppServerCodexAdapter } from "../../src/codex/app-server-codex-adapter.js";
 import type { CodexEvent, CodexTurnInput } from "../../src/codex/types.js";
+import { Bridge } from "../../src/bridge/bridge.js";
+import { MockChannelAdapter } from "../../src/channels/mock/mock-channel-adapter.js";
+import { FileStateStore } from "../../src/state/file-state-store.js";
+import { SilentLogger } from "../../src/logging/logger.js";
 
 function tempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "app-server-codex-test-"));
@@ -19,6 +23,20 @@ const readline = require("node:readline");
 fs.appendFileSync(${JSON.stringify(path.join(root, "fake-app-server-starts.log"))}, process.pid + "\\n");
 const requestLog = ${JSON.stringify(path.join(root, "fake-app-server-requests.log"))};
 const requestDetailLog = ${JSON.stringify(path.join(root, "fake-app-server-request-details.log"))};
+const writerMode = ${JSON.stringify(path.join(root, "writer-mode"))};
+const writer = ${JSON.stringify(path.join(root, "writer"))};
+const mode = fs.existsSync(writerMode) ? fs.readFileSync(writerMode, "utf8") : "";
+let resumeAttempts = 0;
+if (mode === "slow-exit" && process.platform !== "win32") {
+  if (fs.existsSync(writer)) fs.writeFileSync(writer + ".overlap", "overlap");
+  fs.writeFileSync(writer, String(process.pid));
+  const keepAlive = setInterval(() => {}, 1000);
+  process.once("SIGTERM", () => setTimeout(() => {
+    fs.rmSync(writer, {force:true});
+    clearInterval(keepAlive);
+    process.exit(0);
+  }, 300));
+}
 const paginationUnavailable = fs.existsSync(${JSON.stringify(path.join(root, "pagination-unavailable"))});
 const rl = readline.createInterface({ input: process.stdin });
 let threadId = "thread-app-server-1";
@@ -140,6 +158,12 @@ rl.on("line", (line) => {
     return;
   }
   if (message.method === "thread/resume") {
+    resumeAttempts++;
+    if (mode === "busy" || mode === "wrong-id" || mode === "wrong-code" || (mode === "transient" && resumeAttempts === 1)) {
+      const id = mode === "wrong-id" ? "someone-else" : message.params.threadId;
+      send({id:message.id, error:{code:mode === "wrong-code" ? -32602 : -32600, message:"thread " + id + " already has an active writer"}});
+      return;
+    }
     if (message.params.excludeTurns !== true) {
       send({ id: message.id, error: { code: -32602, message: "excludeTurns must be true" } });
       return;
@@ -835,6 +859,98 @@ test("AppServerCodexAdapter restarts app-server when reloading a session", async
   assert.ok(events.some((event) => event.type === "turn.started"));
   assert.ok(events.some((event) => event.type === "assistant.completed" && event.text === "progress done"));
   assert.ok(events.some((event) => event.type === "turn.completed"));
+});
+
+function restoredBridge(t: test.TestContext, mode: string) {
+  const root = tempDir();
+  const routeKey = "mock:mock-account:direct:mock-user";
+  const sessionId = "thread-app-server-1";
+  const previous = new FileStateStore({ rootDir: root });
+  previous.bindSession(routeKey, { id: sessionId, cwd: root, createdAt: new Date().toISOString() });
+  previous.setSessionContextSnapshot({
+    sessionId, observedBy: "chat-codex-turn",
+    fingerprint: { sessionId, source: "rollout", updatedAtMs: 1, detectedAt: "before" },
+  });
+  const state = new FileStateStore({ rootDir: root });
+  fs.writeFileSync(path.join(root, "writer-mode"), mode);
+  const codex = new AppServerCodexAdapter({ codexBin: fakeCodexBin(root), codexHome: root });
+  const channel = new MockChannelAdapter();
+  const bridge = new Bridge({
+    channel, codex, state, cwd: root, logger: new SilentLogger(),
+    contextRefresh: {
+      defaultPolicy: { mode: "reload" },
+      readFingerprint: () => ({ sessionId, source: "rollout", updatedAtMs: 2, detectedAt: "after" }),
+    },
+  });
+  t.after(async () => {
+    await bridge.stop();
+    fs.rmSync(root, {recursive:true,force:true});
+  });
+  const count = (method: string) => fakeRequestDetails(root).filter((entry) => entry.method === method).length;
+  return { bridge, channel, state, root, sessionId, routeKey, count };
+}
+
+for (const mode of ["normal", "transient"]) {
+  test(`first prompt with a persisted binding and updated context reuses the fresh resume (${mode})`, async (t) => {
+    const f = restoredBridge(t, mode);
+    await f.bridge.start();
+    await f.channel.emitText("progress");
+    await f.bridge.waitForIdle();
+    assert.equal(f.count("initialize"), 1);
+    assert.equal(f.count("thread/resume"), mode === "transient" ? 2 : 1);
+    assert.equal(f.count("turn/start"), 1);
+    assert.equal(f.count("thread/turns/list"), 1);
+    assert.equal(f.count("thread/items/list"), 1);
+    const texts = f.channel.sentMessages.map((message) => message.text);
+    assert.equal(texts.filter((text) => text.includes("终端最新最终回复")).length, 1);
+    assert.equal(texts.filter((text) => text === "progress done").length, 1);
+    assert.equal(f.state.getSessionContextSnapshot(f.sessionId)?.fingerprint.updatedAtMs, 2);
+    assert.equal(f.state.getBinding(f.routeKey)?.sessionId, f.sessionId);
+  });
+}
+
+test("a competing writer cannot trigger a turn, erase the binding or advance the snapshot", async (t) => {
+  const f = restoredBridge(t, "busy");
+  await f.bridge.start();
+  await f.channel.emitText("progress");
+  await f.bridge.waitForIdle();
+  assert.equal(f.count("thread/resume"), 5);
+  assert.equal(f.count("turn/start"), 0);
+  assert.equal(f.count("thread/start"), 0);
+  assert.equal(f.state.getBinding(f.routeKey)?.sessionId, f.sessionId);
+  assert.equal(f.state.getSessionContextSnapshot(f.sessionId)?.fingerprint.updatedAtMs, 1);
+  assert.ok(f.channel.sentMessages.some((m) => m.text.includes("进程占用") && m.text.includes("未提交")));
+});
+
+test("other thread IDs and other RPC errors never qualify for writer retries", async (t) => {
+  for (const mode of ["wrong-id", "wrong-code"]) {
+    const f = restoredBridge(t, mode);
+    await f.bridge.start();
+    await f.channel.emitText("progress");
+    await f.bridge.waitForIdle();
+    assert.equal(f.count("thread/resume"), 1);
+    assert.equal(f.count("turn/start"), 0);
+  }
+});
+
+test("a warm reload waits for the old writer to close and keeps other routes resumable", async (t) => {
+  const root = tempDir();
+  fs.writeFileSync(path.join(root, "writer-mode"), "slow-exit");
+  const adapter = new AppServerCodexAdapter({ codexBin: fakeCodexBin(root), codexHome: root });
+  t.after(async () => {
+    await adapter.stop();
+    fs.rmSync(root, {recursive:true,force:true});
+  });
+  const other = await adapter.resumeSession("other");
+  const first = await adapter.resumeSession("first");
+  await adapter.resumeSession("first", () => assert.fail("a cached session is not a fresh resume"));
+  await adapter.reloadSession(first.id);
+  assert.equal(fakeAppServerStartCount(root), 2);
+  assert.equal(fs.existsSync(path.join(root, "writer.overlap")), false);
+  const events: CodexEvent[] = [];
+  for await (const event of adapter.run(other.id, "progress")) events.push(event);
+  assert.equal(events.at(-1)?.type,"turn.completed");
+  assert.equal(fakeRequestCount(root, "turn/start"), 1);
 });
 
 test("AppServerCodexAdapter fills empty Codex state previews", async (t) => {
