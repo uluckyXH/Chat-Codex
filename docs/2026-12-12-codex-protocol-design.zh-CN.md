@@ -1,6 +1,6 @@
 # Codex CLI 0.177.3 协议与交互设计
 
-2026-12-12 · 设计稿 · [开发计划](2026-12-12-adaptation-plan.zh-CN.md) · [核对方法与样本](../reports/tests/2026-12-12-adaptation-baseline.md)
+2026-12-12 · 原设计与验收依据，实际范围见[实施进度](2026-12-12-adaptation-plan.zh-CN.md#实施进度) · [开发计划](2026-12-12-adaptation-plan.zh-CN.md) · [核对方法与样本](../reports/tests/2026-12-12-adaptation-baseline.md)
 
 ## 适配基线
 

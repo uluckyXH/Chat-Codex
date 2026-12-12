@@ -1,6 +1,6 @@
 # 飞书交互卡片与 Node SDK 升级设计
 
-2026-12-12 · 设计稿 · [开发计划](2026-12-12-adaptation-plan.zh-CN.md) · [共用题组](2026-12-12-question-flow-design.zh-CN.md)
+2026-12-12 · 原设计与验收依据，实际范围见[实施进度](2026-12-12-adaptation-plan.zh-CN.md#实施进度) · [开发计划](2026-12-12-adaptation-plan.zh-CN.md) · [共用题组](2026-12-12-question-flow-design.zh-CN.md)
 
 ## 用户怎么操作
 
@@ -97,7 +97,7 @@
 
 [飞书参考插件](https://www.npmjs.com/package/@larksuite/openclaw-lark) latest 仍为 `2026.7.16`。官方 Git 仓库本次拉取仍为 `dde0be36`。对照 `2026.8.5-beta.0` 的 `src/`，改动集中于 `channel/event-handlers.js` 和 `tools/ask-user-question.js`，重点吸收按钮名与表单名兼容。项目无需安装 OpenClaw。
 
-实际需要升级的是 [@larksuiteoapi/node-sdk](https://www.npmjs.com/package/@larksuiteoapi/node-sdk)。已验证候选包完整性，隔离副本使用 `1.77.0` 编译及飞书相关 94 项测试通过。另用两版 SDK 各验证 4 个合成的 EventDispatcher 样本，均能分派入站消息并保留表单回调字段。真实项目仍为 `1.71.1`，生产长连接和真实客户端回调待验收。
+实际需要升级的是 [@larksuiteoapi/node-sdk](https://www.npmjs.com/package/@larksuiteoapi/node-sdk)。已验证候选包完整性，隔离副本使用 `1.77.0` 编译及飞书相关 94 项测试通过。另用两版 SDK 各验证 4 个合成的 EventDispatcher 样本，均能分派入站消息并保留表单回调字段。项目已升级到 `1.77.0` 并通过独立安装包校验，生产长连接和真实客户端回调待验收。
 
 | 阶段 | 开发与验收 |
 | --- | --- |

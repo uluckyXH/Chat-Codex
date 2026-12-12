@@ -1,6 +1,6 @@
 # 微信单题、多题展示与消息投递适配
 
-2026-12-12 · 设计稿 · [开发计划](2026-12-12-adaptation-plan.zh-CN.md) · [题组与回写](2026-12-12-question-flow-design.zh-CN.md)
+2026-12-12 · 原设计与验收依据，实际范围见[实施进度](2026-12-12-adaptation-plan.zh-CN.md#实施进度) · [开发计划](2026-12-12-adaptation-plan.zh-CN.md) · [题组与回写](2026-12-12-question-flow-design.zh-CN.md)
 
 ## 手机上先看到的内容
 
@@ -83,7 +83,7 @@
 
 ## W1–W2 发送可靠性
 
-在 `src/channels/weixin/weixin-api.ts` 中，`parseJson` 对空串返回空对象，`assertWeixinApiSuccess` 把缺失的两个错误码当 0。本轮注入 HTTP 200 空串得到了成功返回。纯空白却触发 JSON 解析异常。两者都不应作为可靠送达证据。
+修复前，`src/channels/weixin/weixin-api.ts` 中的 `parseJson` 对空串返回空对象，`assertWeixinApiSuccess` 把缺失的两个错误码当 0。本轮注入 HTTP 200 空串得到了成功返回。纯空白却触发 JSON 解析异常。两者都不应作为可靠送达证据。
 
 - 在 `sendmessage` 端区分无响应体、空白、JSON 错误、业务拒绝、超时和合法成功。不确定是否已受理时返回 `unknown`，保留 HTTP 状态、业务数字码和关联号。不能因为缺少服务端 ID 就把所有旧版成功包判失败。轮询正常超时、typing、登录接口分别保留自己的成功条件。
 - `fetchWithTimeout` 目前在收到响应头时清除定时器和外部取消监听，`text()` 和 `arrayBuffer()` 在其后才执行。[本地注入](../reports/tests/2026-12-12-adaptation-baseline.md#微信请求超时与停止)已复现超时失效。把响应读取放入同一取消作用域，读完或失败后再释放。停止时中断本账号的轮询、发送、上传及 typing，取消队列中的未发项。主动停止不触发重试或新一轮轮询，已发出却未读完回执的请求保留未知状态。
@@ -94,7 +94,7 @@
 
 ## W3–W4 入站恢复
 
-当前 `pollLoop` 在遍历 `response.msgs` 前就调用 `saveGetUpdatesBuf`。若此时退出，重启可能跳过整批。设计使用账号隔离的本地收件队列，在同一次事务提交新游标和最小必要待处理数据。首次迁移只读导入现有游标，保留原账号登录。事务失败不推进内存游标，暂停该账号并提示本机。
+修复前 `pollLoop` 在遍历 `response.msgs` 前就调用 `saveGetUpdatesBuf`。若此时退出，重启可能跳过整批。设计使用账号隔离的本地收件队列，在同一次事务提交新游标和最小必要待处理数据。首次迁移只读导入现有游标，保留原账号登录。事务失败不推进内存游标，暂停该账号并提示本机。
 
 | 已保存状态 | 重启处理 |
 | --- | --- |

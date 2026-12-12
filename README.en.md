@@ -210,7 +210,11 @@ Normal messages for the same route are serialized. Different routes can run diff
 
 These commands are sent from Weixin or Feishu private chats. Command messages bypass the normal prompt queue and are handled immediately.
 
-When Codex requests approval in a Feishu private chat, Chat-Codex shows one-time approval, session approval, and deny buttons. The buttons and `/OK`, `/P`, `/NO` use the same approval state machine; text commands remain available if cards or callbacks are unavailable.
+The source build uses the default app-server mode for two-way input. Optional questions let work continue. Reply with a digit only when the prompt explicitly offers that shortcut. For blocking questions, use `/a2` to choose the second option, `/a0` to skip, or `/a 2 1 3` to answer three questions together. Use `/q` to review pending questions. When a question includes a selector, copy the full command from its prompt.
+
+Feishu supports buttons, multi-question forms, plan actions and single-use group approvals. Subscribe to `card.action.trigger` for button callbacks. Set `CHAT_CODEX_FEISHU_QUESTION_CARDS=0` to use text for questions and controls. Mandatory human decisions require fresh approval each time.
+
+Long replies are paginated. Answers over eight parts can be delivered as a Markdown file when permitted. Use `/retry <id>` in the original chat and session to resend unfinished parts. Check for duplicates before confirming an uncertain delivery. Failed replies expire after 30 minutes or a restart. Weixin can recover undispatched ordinary messages from an encrypted local journal when the original trusted session still matches.
 
 | Command | Purpose |
 | --- | --- |
@@ -225,7 +229,7 @@ When Codex requests approval in a Feishu private chat, Chat-Codex shows one-time
 | `/debug` | Show debug state |
 | `/stop` | Stop the running Codex turn for the current route |
 | `/OK` | Approve the latest pending approval for the current route |
-| `/P` | Persist-approve the latest pending approval |
+| `/P` | Approve for this session only when the server allows it in a private chat |
 | `/NO` | Deny the latest pending approval |
 | `/permission` | Show current session permission |
 | `/permission approval` | Switch back to approval mode |

@@ -59,7 +59,7 @@ Chat-Codex 是一个轻量的聊天渠道中间件，用来把微信和飞书里
 - 支持一个 Codex session 只归属一个 route，避免审批、文件和上下文串线。
 - 支持 Codex app-server 作为默认接入方式，并保留 `codex exec --json` 回退适配。
 - 支持聊天内创建/恢复 session、查看状态、停止任务、处理审批、切换权限、切换模型和发送文件。
-- 飞书私聊待审批时提供一次通过、本会话通过和拒绝卡片；文本命令始终可用作回退。
+- 微信使用文字提示框，飞书支持单题按钮、多题表单、审批和计划操作卡片。可以随时用文字命令回答。
 - 支持本地持久化渠道实例、聊天绑定、session owner、session 权限和待生效绑定。
 - 支持运行期 TUI 日志面板，展示入站、出站、进度、媒体和错误日志。
 
@@ -122,6 +122,7 @@ Chat-Codex 对真实微信/飞书聊天默认启用配对保护。第一次从�
 | 上传目录 | `~/.chat-codex/uploads/` | 保存微信/飞书收到的图片和文件，再以本地路径投递给 Codex。 |
 | 运行日志 | `~/.chat-codex/logs/` | 记录启动、任务、渠道回执及异常退出。默认按 7 天、100 MiB 清理旧日志。 |
 | `CHAT_CODEX_LOG_DIR` | 未设置 | 单独覆盖日志目录。 |
+| `CHAT_CODEX_FEISHU_QUESTION_CARDS` | 未设置 | 设为 `0` 并重启可关闭飞书问答和操作卡片，保留审批卡片和文字命令。 |
 | `CHAT_CODEX_BIN` | 未设置 | 覆盖 Codex CLI 可执行文件路径；主要用于 Windows Codex CLI 路径排障。 |
 | `CHAT_CODEX_STATE_DIR` | 未设置 | 覆盖状态根目录；相对路径按启动 `chat-codex` 时的工作目录解析。 |
 | `CHAT_CODEX_UPLOAD_DIR` | 未设置 | 覆盖上传目录；相对路径按启动 `chat-codex` 时的工作目录解析。 |
@@ -174,6 +175,7 @@ TUI 会引导完成 Codex 检查、渠道管理、聊天绑定和启动服务。
 | `npm run test:unit` | 运行单元测试 |
 | `npm run test:integration` | 运行集成测试 |
 | `npm run chat-codex` | 启动开发版 Chat-Codex TUI |
+| `npm run test:codex` | 用实装 Codex CLI、临时用户目录及本机回环模拟服务测试首轮、恢复、阻塞题和异步题。 |
 | `npm run cli:chat-codex` | `chat-codex` 的等价开发入口 |
 | `chat-codex --version` | 查看已安装 Chat-Codex 版本 |
 | `chat-codex version` | 查看 Chat-Codex 和 Node.js 版本 |
@@ -233,13 +235,41 @@ Codex CLI / Codex app-server
 
 这些命令从微信或飞书私聊里发送。命令消息不会进入普通 prompt 队列，会立即处理。
 
+### 回答 Codex 的问题
+
+以下功能适用于包含本轮更新的源码构建，完整双向交互需要默认的 app-server 模式。
+
+```text
+╭─【Chat-Codex 提示】
+│ 可选问答 · 任务继续执行
+╰────────────
+
+你选择哪一种水果？
+1、苹果
+2、香蕉
+3、橙子
+
+直接回复 1、2、3 选择，也可以直接写答案。
+```
+
+- **可选问答**不会暂停任务。只有提示明确允许数字时，直接回复 `3` 才会把第三项关联到当前问题。其他情况下按消息里的完整命令回答，或直接补充文字。
+- **等待回答**表示 Codex 正在等你。逐题回复 `/a2` 选择第二项，`/a0` 跳过当前题。三道选择题可一次回复 `/a 2 1 3`。没有选项时用 `/a1 你的回答`。超时不会默认选择推荐项。
+- **重看和指定题组**可用 `/q` 查看待答列表，`/q Q编号` 查看完整题干。用 `/a@Q编号 2 1 3` 指定整组，用 `/q Q编号 2 文本 2027` 给第二题填数字。用消息中实际显示的编号替换 `Q编号`。
+- 飞书需要订阅 `card.action.trigger` 才能处理点击。按钮失效或未配置回调时，用 `/q` 查看文字题目。群里用文字回答需要 @机器人。审批和普通答题分别处理，强制人工审批仅允许单次决定。
+
+### 长回复和补发
+
+长文自动分段。预计超过八段并且允许发文件时，最终答复改用一个 Markdown 文件。收到失败编号后，原操作者在原聊天和会话中用 `/retry <编号>` 补发未完成部分。送达情况不明时先核对手机上的消息，确实需要再发才用 `/retry <编号> 确认`。补发不会再次执行 Codex。回复只在内存保留最多 30 分钟，每个聊天最多 3 份，重启失效。
+
+微信文件账号使用独立的加密收件记录。重启只恢复可以确认原会话归属、未派发的普通消息。已经交给 Bridge 的任务不会自动重跑，命令、审批、数字答题和缺少稳定消息 ID 的输入需要重新确认。
+
 ### 进度、旁白与微信投递限制
 
 微信渠道不适合持续高频投递 Codex 过程消息。真实使用中，连续投递可能出现 `sendmessage failed: ret=-2 errcode=0`、消息延迟或消息堆积；Chat-Codex 因此默认微信为 `silent`，只公开 `silent/brief`，不开放 `realtime`。飞书支持 `realtime/silent/brief`。
 
 `brief` 会投递 Codex 旁白、计划、搜索和文件变更摘要，但仍不是“每条过程消息都实时到微信”。`/plan` 会默认低频展示 Codex 旁白，方便看到计划协作内容；命令进度和工具细节仍不会因此在微信里刷屏。
 
-飞书私聊收到 Codex 审批时会显示 `通过一次`、`本会话通过`、`拒绝` 卡片按钮。卡片点击和文本 `/OK`、`/P`、`/NO` 使用同一审批状态机；卡片不可用或回调未配置时，直接发送文本命令即可。
+飞书卡片按实际允许的决定显示按钮。卡片与文字命令共用审批状态。群审批按当前权限校验，不提供会话级批准。
 
 `/fff` 是微信专用静默刷新命令：它不会进入 Codex prompt，也不会产生聊天回复。它的作用是让微信侧产生一次新的入站消息，刷新当前 route 的最近消息上下文和 adapter 可用投递上下文；它不是失败消息重发命令，也不能保证修复所有 `ret=-2`。
 
@@ -257,7 +287,7 @@ Codex CLI / Codex app-server
 | `/debug` | 查看调试状态 |
 | `/stop` | 停止当前 route 正在运行的 Codex turn |
 | `/OK` | 批准当前 route 最新 pending approval |
-| `/P` | 持久批准当前 route 最新 pending approval |
+| `/P` | 仅在服务端允许时按本会话批准。群聊、强制人工确认和终端输入不能使用 |
 | `/NO` | 拒绝当前 route 最新 pending approval |
 | `/permission` | 查看当前 session 权限 |
 | `/permission approval` | 切回审批模式 |
@@ -296,6 +326,7 @@ BRIDGE_SEND_FILE: /absolute/path/to/file
 
 ## 文档
 
+- [新版交互、诊断和验证结果](reports/tests/2026-12-12-adaptation-implementation.md)
 - [docs/README.md](docs/README.md)：文档索引和推荐阅读顺序。
 - [docs/requirements.zh-CN.md](docs/requirements.zh-CN.md)：需求、边界和命令要求。
 - [docs/technical-design.zh-CN.md](docs/technical-design.zh-CN.md)：技术设计和架构说明。

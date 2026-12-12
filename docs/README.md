@@ -4,7 +4,7 @@
 
 ## 2026-12-12 新版适配
 
-从[开发计划与验收顺序](2026-12-12-adaptation-plan.zh-CN.md)开始。已完成参考更新与[本地基线复现](../reports/tests/2026-12-12-adaptation-baseline.md)。下列设计中的新命令、卡片、日志和恢复机制尚待开发。
+从[开发计划与验收顺序](2026-12-12-adaptation-plan.zh-CN.md)开始。核心交互、卡片、日志及投递恢复已在源码实现。参见[分批测试记录](../reports/tests/2026-12-12-adaptation-implementation.md)和[修复前复现记录](../reports/tests/2026-12-12-adaptation-baseline.md)。设计文档保留原方案，实际范围与未验证项目以开发计划首页为准。
 
 | 设计 | 主要内容 |
 | --- | --- |

@@ -1,24 +1,24 @@
 # 崩溃后可查的本机运行日志
 
-2026-12-12 · 设计稿 · [开发计划](2026-12-12-adaptation-plan.zh-CN.md) · [首条回复](2026-12-12-first-reply-design.zh-CN.md)
+2026-12-12 · 原设计与验收依据，实际范围见[实施进度](2026-12-12-adaptation-plan.zh-CN.md#实施进度) · [开发计划](2026-12-12-adaptation-plan.zh-CN.md) · [首条回复](2026-12-12-first-reply-design.zh-CN.md)
 
 ## 出问题时怎么查
 
-服务默认将诊断日志写进 **`~/.chat-codex/logs/`**。重新打开终端，无需连接微信、飞书或启动 Codex，即可使用以下拟新增命令。
+服务默认将诊断日志写进 **`~/.chat-codex/logs/`**。重新打开终端，无需连接微信、飞书或启动 Codex，即可使用以下本机命令。
 
 | 命令 | 用途 |
 | --- | --- |
 | `chat-codex logs --path` | 查看实际目录和文件日志是否可用 |
 | `chat-codex logs --last` | 查看最近一次服务运行的版本、退出原因、最后成功阶段及最近错误 |
-| `chat-codex logs --trace R7K4` | 按聊天提示的短编号追踪单条消息，从入站一直查到渠道回执 |
+| `chat-codex logs --trace c0de89a012` | 按聊天提示的短编号追踪单条消息，从入站一直查到渠道回执 |
 | `chat-codex logs --tail 100` | 按时间查看最近 100 条脱敏记录，跨轮转文件读取 |
 
 示例为合成记录。聊天提示用短编号，本机保留完整随机标识。短编号冲突时列出时间和运行号供选择，不拼接不同任务。
 
 ```text
 运行 8f12  Chat-Codex 0.1.7  Codex 0.177.3  app-server
-R7K4  微信  收到消息 → 握手 82 ms → 恢复会话 210 ms
-R7K4  Codex 已完成 → 微信投递结果未知（HTTP 200，响应为空）
+c0de89a012  微信  收到消息 → 握手 82 ms → 恢复会话 210 ms
+c0de89a012  Codex 已完成 → 微信投递结果未知（HTTP 200，响应为空）
 上次服务没有正常结束记录。最后写入阶段为 delivery.unknown。
 ```
 
@@ -59,7 +59,7 @@ R7K4  Codex 已完成 → 微信投递结果未知（HTTP 200，响应为空）
 | `delivery.attempt / accepted / rejected / unknown` | 用途、字节数、段号、尝试号、HTTP 状态、业务数字码、匿名回执、耗时、上下文是否换新 |
 
 ```json
-{"schemaVersion":1,"ts":"2026-12-12T12:00:00.000Z","level":"warn","event":"delivery.unknown","runId":"8f12","seq":31,"traceId":"R7K4","channel":"weixin","purpose":"final","httpStatus":200,"reason":"empty_body","attempt":1,"bytes":276}
+{"schemaVersion":1,"ts":"2026-12-12T12:00:00.000Z","level":"warn","event":"delivery.unknown","runId":"8f12","seq":31,"traceId":"c0de89a012","channel":"weixin","purpose":"final","httpStatus":200,"reason":"empty_body","attempt":1,"bytes":276}
 ```
 
 - route、账号、操作者、会话和平台消息 ID 使用运行期随机密钥做 HMAC 后截取摘要，密钥仅在内存。不同运行之间用随机诊断编号关联，避免从日志还原聊天对象。
