@@ -198,13 +198,15 @@ export class BridgeRouteQueue {
       const queue = this.queues.get(routeKey);
       const task = queue?.shift();
       if (!task) return;
+      const controller = new AbortController();
+      this.abortControllers.set(routeKey, controller);
       try {
         await withTrace(() => {
           diagnostic("queue.start", { route: routeKey, channelId: task.message.channelId });
-          return this.forwardPrompt(task.message, task.target, task.input, queue?.length ?? 0, task.sendFile, task.collaborationMode);
+          return this.forwardPrompt(task.message, task.target, task.input, queue?.length ?? 0, task.sendFile, task.collaborationMode, controller.signal);
         }, task.traceId);
       } catch (error) {
-        if (error instanceof TurnSchedulerAbortError) continue;
+        if (error instanceof TurnSchedulerAbortError || controller.signal.aborted) continue;
         if (error instanceof StaleCodexSessionBindingError) {
           await this.delivery.sendText(task.target, this.staleBindingClearedText(task.message, error));
           continue;
@@ -215,6 +217,8 @@ export class BridgeRouteQueue {
           diagnostic("queue.failed", { route: routeKey, error });
           await this.delivery.sendText(task.target, `Codex 执行失败: ${error instanceof Error ? error.message : String(error)}${traceHint()}`);
         }, task.traceId);
+      } finally {
+        if (this.abortControllers.get(routeKey) === controller) this.abortControllers.delete(routeKey);
       }
     }
   }
@@ -226,6 +230,7 @@ export class BridgeRouteQueue {
     remainingQueued: number,
     sendFile: boolean,
     collaborationMode: CodexCollaborationMode | undefined,
+    signal: AbortSignal,
   ): Promise<void> {
     if (this.preparePrompt && this.preparePrompt(message, prompt, sendFile) === undefined) return;
     const refreshMode = this.contextRefresh?.effectivePolicy(message.routeKey).policy.mode;
@@ -236,6 +241,7 @@ export class BridgeRouteQueue {
         staleBindingsCleared.push(info);
       },
     });
+    if (signal.aborted) return;
     target = { ...target, context: { ...target.context, sessionId: session.id } };
     diagnostic("session.ready", { session: session.id });
     for (const stale of staleBindingsCleared) {
@@ -245,6 +251,7 @@ export class BridgeRouteQueue {
         `新 Session: ${session.id}`,
       ].join("\n"));
     }
+    if (signal.aborted) return;
     const refreshResult = await this.contextRefresh?.beforeRun({
       routeKey: message.routeKey,
       sessionId: session.id,
@@ -263,8 +270,6 @@ export class BridgeRouteQueue {
       return;
     }
     const promptText = codexInputText(prompt);
-    const abortController = new AbortController();
-    this.abortControllers.set(message.routeKey, abortController);
     try {
       await this.turnScheduler.run({
         routeKey: message.routeKey,
@@ -294,7 +299,8 @@ export class BridgeRouteQueue {
               ? withSendFileInstruction(prompt)
               : withCodexInputText(prompt, withSendFileInstruction(codexInputText(prompt)))
             : prompt;
-          for await (const event of this.codex.run(session.id, codexPrompt, collaborationMode ? { collaborationMode } : undefined)) {
+          if (signal.aborted || this.state.getBinding(message.routeKey)?.sessionId !== session.id) return;
+          for await (const event of this.codex.run(session.id, codexPrompt, { collaborationMode, signal })) {
             if (event.type === "turn.started" || event.type === "turn.completed" || event.type === "turn.interrupted" || event.type === "turn.failed") {
               diagnostic(event.type, { turn: event.turnId, session: event.sessionId });
             }
@@ -432,16 +438,13 @@ export class BridgeRouteQueue {
             await this.delivery.sendText(target, lastCommentary.text);
           }
         });
-      }, { signal: abortController.signal });
+      }, { signal });
     } finally {
       await this.contextRefresh?.recordAfterRun(session.id);
       await this.progressDelivery.flushRoute(message.routeKey);
       await this.commentaryDelivery.flushRoute(message.routeKey);
       this.progressDelivery.clearRoute(message.routeKey);
       this.commentaryDelivery.clearRoute(message.routeKey);
-      if (this.abortControllers.get(message.routeKey) === abortController) {
-        this.abortControllers.delete(message.routeKey);
-      }
     }
   }
 

@@ -291,3 +291,40 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1000): Promise<void
   }
   assert.fail("condition not met before timeout");
 }
+
+for (const mode of ["timeout", "reject"]) {
+  test(`failed initialize (${mode}) releases its process and keeps concurrent starts single flight`, async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "chat-codex-init-"));
+    const bin = join(dir, "fixture.mjs");
+    const starts = join(dir, "attempts");
+    await writeFile(bin, `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+import fs from "node:fs";
+const marker = ${JSON.stringify(starts)};
+const first = !fs.existsSync(marker);
+fs.appendFileSync(marker, "x");
+for await (const line of createInterface({input: process.stdin})) {
+  const {method,id} = JSON.parse(line);
+  if (method !== "initialize") continue;
+  if (first && "${mode}" === "timeout") continue;
+  console.log(JSON.stringify(first ? { id, error: {code: -32602, message:"init refused"} } : { id, result:{userAgent:"ready"} }));
+}
+`);
+    await chmod(bin, 0o755);
+    const errors: string[] = [];
+    const client = new AppServerRpcClient({ codexBin: bin, requestTimeoutMs: 1500,
+      onServerRequest() {}, onNotification() {}, onFatalError: (_, info) => { errors.push(info.kind); },
+    });
+    t.after(async () => { client.stop(); await rm(dir, {recursive:true,force:true}); });
+    const first = client.start();
+    assert.equal(client.start(), first);
+    if (mode === "reject") {
+      await assert.rejects(first, /init refused/);
+      assert.equal(client.getProtocolStatus().initialized, false);
+      await client.start();
+    } else await first;
+    assert.equal(client.getProtocolStatus().serverUserAgent, "ready");
+    assert.deepEqual(errors, ["initialize_failed"]);
+    assert.equal(await readFile(starts, "utf8"), "xx");
+  });
+}

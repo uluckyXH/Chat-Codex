@@ -1,4 +1,4 @@
-export type CodexTransportFailureKind = "invalid_json" | "process_error" | "process_exit" | "stdout_closed";
+export type CodexTransportFailureKind = "invalid_json" | "process_error" | "process_exit" | "stdout_closed" | "initialize_failed";
 
 export interface CodexTransportRequestDiagnostic {
   id: string;

@@ -20,6 +20,7 @@ export type CodexCollaborationMode = typeof CODEX_COLLABORATION_MODES[number];
 
 export interface CodexRunOptions {
   collaborationMode?: CodexCollaborationMode;
+  signal?: AbortSignal;
 }
 
 export const CODEX_GOAL_STATUSES = ["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"] as const;
@@ -326,6 +327,7 @@ export interface CodexCompactResult {
 }
 
 export interface CodexAdapter {
+  warmup?(): Promise<void>;
   getProtocolStatus?(): CodexProtocolStatus;
   getSessionListStatus?(): CodexSessionListStatus | undefined;
   getCapabilities?(): CodexAdapterCapabilities;

@@ -65,6 +65,7 @@ import { AppServerRpcClient } from "./app-server/rpc-client.js";
 import { AppServerSessionStore } from "./app-server/session-store.js";
 import { collaborationModePayload, truncatePrompt, withContext, withModelPolicy } from "./app-server/session-status.js";
 import { AppServerTurnController } from "./app-server/turn-controller.js";
+import { TurnStartBuffer } from "./app-server/turn-start-buffer.js";
 import type { JsonRpcNotification, JsonRpcRequest, PendingServerApproval, PendingServerUserInput } from "./app-server/types.js";
 import { AsyncEventQueue } from "./app-server/turn-store.js";
 import { arrayValue, isoFromSeconds, numberValue, objectValue, objectValueOrNull, stringValue } from "./app-server/value-parsers.js";
@@ -107,6 +108,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
   private readonly cwdDiagnostics = new Map<string, CodexCwdDiagnostic>();
   private readonly loadedSessionIds = new Set<string>();
   private readonly sessionResumePromises = new Map<string, Promise<CodexSession>>();
+  private readonly starts = new TurnStartBuffer();
   private lastCwdDiagnostic?: CodexCwdDiagnostic;
   private lastTransportDiagnostic?: CodexTransportDiagnostic;
   private sessionListStatus?: CodexSessionListStatus;
@@ -126,8 +128,8 @@ export class AppServerCodexAdapter implements CodexAdapter {
     this.rpc = new AppServerRpcClient({
       codexBin: this.codexCommand,
       requestTimeoutMs: this.requestTimeoutMs,
-      onServerRequest: (request) => this.handleServerRequest(request),
-      onNotification: (notification) => this.handleNotification(notification),
+      onServerRequest: (request) => this.dispatchFrame(request),
+      onNotification: (notification) => this.dispatchFrame(notification),
       onFatalError: (error, diagnostic) => this.handleFatalAppServerError(error, diagnostic),
     });
   }
@@ -140,11 +142,22 @@ export class AppServerCodexAdapter implements CodexAdapter {
     return this.rpc.getProtocolStatus();
   }
 
+  warmup(): Promise<void> {
+    return this.ensureStarted();
+  }
+
+  private dispatchFrame(frame: JsonRpcNotification | JsonRpcRequest): void {
+    if (this.starts.hold(frame, (id) => !!this.turns.get(id) || this.turns.isClosed(id))) return;
+    if ("id" in frame) this.handleServerRequest(frame);
+    else this.handleNotification(frame);
+  }
+
   getCapabilities(): CodexAdapterCapabilities {
     return { mode: "app-server", interactiveApprovals: true, userInput: true, goals: true, steering: true, modelList: true, messagePhases: true, asyncQuestions: true };
   }
 
   async stop(): Promise<void> {
+    this.starts.clear();
     this.turns.closeAll();
     this.pendingApprovals.clear();
     this.pendingUserInputs.clear();
@@ -172,7 +185,8 @@ export class AppServerCodexAdapter implements CodexAdapter {
       sessionStartSource: "startup",
     });
     const thread = objectValue(response.thread);
-    const threadId = stringValue(thread.id) ?? `app-server-thread-${Date.now()}`;
+    const threadId = stringValue(thread.id);
+    if (!threadId) throw new Error("Codex 未返回新会话 ID，请先核实会话列表。");
     const cwd = stringValue(response.cwd) ?? stringValue(thread.cwd) ?? input.cwd;
     const session: CodexSession = {
       id: threadId,
@@ -207,7 +221,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
       if (!stored) throw new Error(`app-server session not found locally: ${sessionId}`);
       return stored.session;
     }
-    return this.loadSessionFromServer(sessionId, true);
+    return this.resumeOnce(sessionId);
   }
 
   async reloadSession(sessionId: string): Promise<CodexSessionReloadResult> {
@@ -228,7 +242,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
   }
 
   private restartAppServerForReload(): void {
-    if (this.turns.hasActiveTurns()) {
+    if (this.turns.hasActiveTurns() || this.starts.busy || this.sessionResumePromises.size) {
       throw new Error("当前 app-server 仍有运行中的 Codex turn，不能安全重启并刷新上下文。请等待当前任务结束后重试。");
     }
     this.pendingApprovals.clear();
@@ -318,6 +332,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
 
   async *run(sessionId: string, prompt: CodexPromptInput, options: CodexRunOptions = {}): AsyncIterable<CodexEvent> {
     await this.ensureSessionLoaded(sessionId);
+    if (options.signal?.aborted) return;
     const stored = this.sessionStore.get(sessionId);
     if (!stored) throw new Error(`app-server session not found locally: ${sessionId}`);
     const runPolicy = this.runPolicyForSession(sessionId);
@@ -328,15 +343,19 @@ export class AppServerCodexAdapter implements CodexAdapter {
     let turnId = "";
     const registerTurn = (response: unknown): void => {
       const turn = objectValue(objectValue(response).turn);
-      turnId = stringValue(turn.id) ?? `app-server-turn-${Date.now()}`;
+      turnId = stringValue(turn.id) ?? "";
+      if (!turnId || this.turns.isClosed(turnId) || this.turns.get(turnId)) {
+        throw new Error("Codex 未返回有效的新任务 ID，任务可能已执行，请先核实状态。");
+      }
       const startedAt = startedAtFromTurn(turn);
       this.turns.registerTurn(sessionId, turnId, queue, collaborationMode);
       stored.status = withContext(stored, { type: "running", turnId, task: truncatePrompt(promptText), startedAt });
       if (!stored.baseModel) stored.status = withModelPolicy(stored.status, modelPolicy);
       stored.currentTurnId = turnId;
       stored.updatedAt = new Date().toISOString();
+      for (const frame of release()) this.dispatchFrame(frame);
     };
-    await this.request<Record<string, unknown>>("turn/start", {
+    const params = {
       threadId: sessionId,
       input: appServerUserInput(prompt),
       cwd: stored.session.cwd,
@@ -349,9 +368,18 @@ export class AppServerCodexAdapter implements CodexAdapter {
       collaborationMode: collaborationMode
         ? collaborationModePayload(collaborationMode, modelPolicy, stored)
         : undefined,
-    }, {
-      onResult: registerTurn,
-    });
+    };
+    const release = this.starts.begin(sessionId);
+    try {
+      await this.request("turn/start", params, { onResult: registerTurn });
+    } catch (error) {
+      for (const frame of release()) this.dispatchFrame(frame);
+      if (error instanceof Error && (error.message.includes("timed out: turn/start") || this.lastTransportDiagnostic?.error === error.message)) {
+        throw new Error("任务可能已执行，请先查看 /status，暂时不要重发。", { cause: error });
+      }
+      throw error;
+    }
+    if (options.signal?.aborted && stored.currentTurnId === turnId) await this.cancel(sessionId);
     yield { type: "turn.started", sessionId, turnId, startedAt: runningStartedAt(stored.status) };
 
     for await (const event of queue) {
@@ -659,16 +687,17 @@ export class AppServerCodexAdapter implements CodexAdapter {
     this.ensureKnownSession(sessionId);
     await this.ensureStarted();
     if (this.loadedSessionIds.has(sessionId)) return;
+    await this.resumeOnce(sessionId);
+  }
+
+  private async resumeOnce(sessionId: string): Promise<CodexSession> {
     const existing = this.sessionResumePromises.get(sessionId);
-    if (existing) {
-      await existing;
-      return;
-    }
+    if (existing) return existing;
     const routeKey = this.sessionStore.get(sessionId)?.routeKey;
     const resume = this.loadSessionFromServer(sessionId, true, routeKey);
     this.sessionResumePromises.set(sessionId, resume);
     try {
-      await resume;
+      return await resume;
     } finally {
       if (this.sessionResumePromises.get(sessionId) === resume) {
         this.sessionResumePromises.delete(sessionId);
@@ -1054,7 +1083,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
     waiter.reject(error);
   }
 
-  private async handleServerRequest(request: JsonRpcRequest): Promise<void> {
+  private handleServerRequest(request: JsonRpcRequest): void {
     const params = objectValue(request.params);
     if (request.method === "currentTime/read") {
       this.writeMessage(stringValue(params.threadId)
@@ -1173,6 +1202,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
   }
 
   private handleFatalAppServerError(error: Error, diagnostic: CodexTransportDiagnostic): void {
+    this.starts.clear();
     this.lastTransportDiagnostic = diagnostic;
     this.pendingApprovals.clear();
     this.pendingUserInputs.clear();

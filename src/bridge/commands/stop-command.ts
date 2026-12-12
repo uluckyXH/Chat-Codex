@@ -28,8 +28,11 @@ export async function handleStopCommand(
   const clearedMedia = options.pendingMedia.clear(message.routeKey);
   const clearedInputs = options.clearPendingInput?.(message.routeKey) ?? 0;
   if (!binding) {
+    const preparing = options.routeQueue.hasWorker(message.routeKey);
+    options.routeQueue.abortRoute(message.routeKey);
+    options.routeQueue.clearQueued(message.routeKey);
     await options.delivery.sendText(target, [
-      "当前没有活跃 Codex 会话。",
+      preparing ? "已取消正在准备的 Codex 任务。" : "当前没有活跃 Codex 会话。",
       clearedInputs > 0 ? `已清理 ${clearedInputs} 个等待回答的 Codex 输入请求。` : undefined,
       clearedMedia > 0 ? clearedPendingMediaText(clearedMedia) : undefined,
     ].filter(Boolean).join("\n"));

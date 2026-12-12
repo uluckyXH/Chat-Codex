@@ -53,8 +53,32 @@ export class AppServerRpcClient {
   }
 
   start(): Promise<void> {
-    this.initialized ??= this.startProcessAndInitialize();
-    return this.initialized;
+    if (this.initialized) return this.initialized;
+    const pending = this.connect().catch((error) => {
+      if (this.initialized === pending) this.initialized = undefined;
+      throw error;
+    });
+    this.initialized = pending;
+    return pending;
+  }
+
+  private async connect(): Promise<void> {
+    const deadline = performance.now() + 45_000;
+    for (let attempt = 0; ; attempt++) {
+      const generation = this.processGeneration + 1;
+      try {
+        const remaining = Math.max(1, deadline - performance.now());
+        await this.startProcessAndInitialize(Math.min(remaining, this.requestTimeoutMs || remaining));
+        return;
+      } catch (cause) {
+        const error = cause instanceof Error ? cause : new Error(String(cause));
+        if (this.stopping || generation !== this.processGeneration) throw error;
+        this.failTransport(error, generation, { kind: "initialize_failed" });
+        const retry = /timed out: initialize|EPIPE|ECONNRESET/.test(error.message)
+          || this.lastTransportDiagnostic?.kind === "stdout_closed";
+        if (!retry || attempt > 0 || performance.now() >= deadline) throw error;
+      }
+    }
   }
 
   getLastTransportDiagnostic(): CodexTransportDiagnostic | undefined {
@@ -94,7 +118,7 @@ export class AppServerRpcClient {
     params?: unknown,
     options: { timeoutMs?: number; onResult?: (value: unknown) => void } = {},
   ): Promise<T> {
-    await this.ensureChildOpen();
+    this.ensureChildOpen();
     const id = `ccbridge-${++this.requestSequence}`;
     const started = performance.now();
     diagnostic("rpc.start", { method, generation: this.processGeneration });
@@ -153,7 +177,7 @@ export class AppServerRpcClient {
     this.child.stdin.write(`${JSON.stringify(message)}\n`);
   }
 
-  private async startProcessAndInitialize(): Promise<void> {
+  private async startProcessAndInitialize(timeoutMs: number): Promise<void> {
     this.handshakeComplete = false;
     this.serverUserAgent = undefined;
     this.stopping = false;
@@ -200,7 +224,8 @@ export class AppServerRpcClient {
           "item/reasoning/textDelta",
         ],
       },
-    });
+    }, { timeoutMs });
+    if (!this.isCurrentGeneration(generation)) throw new Error("codex app-server stopped during initialization");
     this.writeMessage({ method: "initialized" });
     this.serverUserAgent = typeof response.userAgent === "string" ? response.userAgent : undefined;
     this.handshakeComplete = true;
@@ -217,7 +242,7 @@ export class AppServerRpcClient {
     });
   }
 
-  private async ensureChildOpen(): Promise<void> {
+  private ensureChildOpen(): void {
     if (!this.child?.stdin || this.child.killed) {
       throw new Error("codex app-server is not running");
     }
@@ -239,7 +264,9 @@ export class AppServerRpcClient {
           });
           return;
         }
-        void this.handleMessage(message, generation);
+        void this.handleMessage(message, generation).catch((error) => {
+          this.failTransport(error instanceof Error ? error : new Error(String(error)), generation, { kind: "process_error" });
+        });
       }
       if (!this.stopping) {
         this.failTransport(new Error("codex app-server stdout closed"), generation, { kind: "stdout_closed" });
@@ -295,7 +322,8 @@ export class AppServerRpcClient {
     this.lastTransportDiagnostic = transport;
     this.child = undefined;
     this.stdoutLines = undefined;
-    this.initialized = undefined;
+    if (this.handshakeComplete) this.initialized = undefined;
+    this.handshakeComplete = false;
     this.rejectPendingResponses(error);
     this.stderrTails.delete(generation);
     try {

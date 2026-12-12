@@ -430,7 +430,17 @@ export class Bridge {
       return this.handleMessage(message);
     }));
     this.channels.onApprovalAction((action) => this.handleChannelApprovalAction(action));
-    try { await this.channels.start(); } catch (error) { this.releaseGroupWriter?.(); this.releaseGroupWriter = undefined; throw error; }
+    void this.codex.warmup?.().then(
+      () => this.logger.info("Codex 连接就绪"),
+      () => this.logger.warn("Codex 连接失败，收到消息时会尝试重新连接"),
+    );
+    try { await this.channels.start(); } catch (error) {
+      this.stopBackgroundEvents?.();
+      this.releaseGroupWriter?.();
+      this.releaseGroupWriter = undefined;
+      await this.codex.stop?.().catch(() => undefined);
+      throw error;
+    }
     this.logger.info("bridge started", { channels: this.channels.ids().join(",") });
     diagnostic("runtime.ready", { count: this.channels.ids().length });
   }
