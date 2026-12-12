@@ -7,6 +7,7 @@ import type {
 import { randomBytes } from "node:crypto";
 import type { ChannelMessage, ChannelTarget } from "../protocol/channel.js";
 import type { BridgeDelivery } from "./delivery.js";
+import { interactionHeader } from "./assistant-message.js";
 
 export interface BridgePendingInputOptions {
   codex: CodexAdapter;
@@ -449,6 +450,7 @@ function formatQuestionPrompt(pending: PendingInputState): string {
   const questionCount = pending.request.questions.length;
   const choices = answerChoices(question);
   const lines = [
+    interactionHeader(pending.selector === undefined ? "waiting" : "optional"),
     pending.selector === undefined ? "Codex 暂停了当前任务，需要你确认后继续。" : `Codex 有一个可稍后回答的问题 Q${pending.selector}，任务会继续执行。`,
     "",
   ];

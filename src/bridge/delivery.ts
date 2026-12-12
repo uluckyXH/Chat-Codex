@@ -9,6 +9,7 @@ import type { ChannelMedia, ChannelTarget, ChannelToolProgress } from "../protoc
 import { extractBridgeSendFileRefs } from "./media-extractor.js";
 import { PROGRESS_SEND_FAILURE_COOLDOWN_MS, SEND_FILE_MAX_FILES } from "./bridge-types.js";
 import { sleep } from "./formatters.js";
+import { interactionHeader } from "./assistant-message.js";
 
 export interface BridgeDeliveryOptions {
   authorizeMedia?(target: ChannelTarget): boolean;
@@ -74,7 +75,8 @@ export class BridgeDelivery {
 
   async sendApprovalUntilDelivered(routeKey: string, target: ChannelTarget, pending: PendingApproval): Promise<void> {
     const group = target.conversation.kind === "group" && this.channels.get(target.channelId)?.groupPolicy === "feishu";
-    const text = group ? this.approvals.formatForGroup(pending) : this.approvals.formatForChannel(pending);
+    const body = group ? this.approvals.formatForGroup(pending) : this.approvals.formatForChannel(pending);
+    const text = `${interactionHeader("approval")}\n\n${body}`;
     const approvalRequest = channelApprovalRequestFromPending(pending);
     let failures = 0;
     while (this.isApprovalStillPending(routeKey, pending.approvalKey)) {
