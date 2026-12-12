@@ -203,6 +203,7 @@ export type ChannelApprovalActionHandler = (action: ChannelApprovalAction) => Pr
 
 export interface ChannelAdapter {
   acceptContext?(message: ChannelMessage, sessionId?: string): void;
+  setRecoveryScope?(scope: (message: ChannelMessage) => string | undefined): void;
   readonly groupPolicy?: "feishu";
   /** Called for ordinary prompts only, after admission and command/answer handling. */
   hydrateQuotedMessage?(message: ChannelMessage, authorize: () => boolean): Promise<void>;

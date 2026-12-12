@@ -278,3 +278,26 @@ test("Weixin HTTP receive/send completes three Codex questions with custom text 
   });
   assert.equal(texts().filter((text) => text.includes("问题 ")).length, 3);
 });
+
+test("Weixin file adapter drains an interrupted poll before asking for the next page", async (t) => {
+  const f = makeFixture(t);
+  const { WeixinInbox } = await import("../../src/channels/weixin/weixin-inbox.js");
+  const inbox = new WeixinInbox(f.store.getStateDir(), f.store.loadAccount("bot")!, "wx");
+  inbox.stage("safe-cursor", ["恢复这条消息", "/OK", "/a1", "3"].map((text,i)=>({
+    message_id:String(i+1),from_user_id:"user",item_list:[{type:1,text_item:{text}}],
+  })), () => "s");
+  let polled = false;
+  const adapter = f.create({apiOptions:{fetch:async(url,init)=>{
+    if(String(url).includes("getupdates")) {
+      polled = true;
+      assert.equal(JSON.parse(String(init!.body)).get_updates_buf, "safe-cursor");
+      assert.deepEqual(f.received.map((m)=>m.text), ["恢复这条消息"]);
+      return Response.json({ret:-14});
+    }
+    return f.fetch(url,init);
+  }}});
+  adapter.setRecoveryScope(()=>"s");
+  await adapter.start();
+  await waitFor(()=>polled);
+  assert.equal((await adapter.getStatus()).state,"login_required");
+});

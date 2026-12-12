@@ -435,6 +435,13 @@ export class Bridge {
       return this.handleMessage(message);
     }));
     this.channels.onApprovalAction((action) => this.handleChannelApprovalAction(action));
+    for (const id of this.channels.ids()) {
+      this.channels.get(id)?.setRecoveryScope?.((message) => {
+        if (!this.routeTrustGate.isTrusted(message) || this.pendingInput.has(message.routeKey)
+            || this.approvals.list(message.routeKey).length || this.routeQueue.isRouteBusy(message.routeKey)) return undefined;
+        return this.state.getBinding(message.routeKey)?.sessionId;
+      });
+    }
     void this.codex.warmup?.().then(
       () => this.logger.info("Codex 连接就绪"),
       () => this.logger.warn("Codex 连接失败，收到消息时会尝试重新连接"),

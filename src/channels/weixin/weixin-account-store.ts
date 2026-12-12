@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { weixinQuoteAccountDir } from "./weixin-quote-store.js";
+import { inboxDirectory } from "./weixin-inbox.js";
 
 export interface StoredWeixinAccount {
   accountId: string;
@@ -71,6 +72,7 @@ export class FileWeixinAccountStore implements WeixinAccountStore {
     for (const id of removedIds) {
       fs.rmSync(this.accountPath(id), { force: true });
       fs.rmSync(weixinQuoteAccountDir(this.rootDir, id), { recursive: true, force: true });
+      fs.rmSync(inboxDirectory(this.rootDir, id), { recursive: true, force: true });
     }
     const remainingIds = ids.filter((id) => !removedIds.includes(id));
     fs.mkdirSync(this.rootDir, { recursive: true });

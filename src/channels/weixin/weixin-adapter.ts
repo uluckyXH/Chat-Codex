@@ -24,6 +24,7 @@ import { WeixinApiClient, type WeixinApiClientOptions } from "./weixin-api.js";
 import { weixinMessageId } from "./weixin-json.js";
 import { resolveWeixinQuote, unavailableWeixinQuoteText, weixinInlineQuoteText, weixinItemText, weixinQuoteDiagnostics, weixinReference } from "./weixin-quotes.js";
 import { WeixinQuoteStore, type WeixinQuoteCachePolicy } from "./weixin-quote-store.js";
+import { InboxError, WeixinInbox } from "./weixin-inbox.js";
 import { WeixinNetworkError } from "./weixin-network-error.js";
 import {
   WeixinMessageItemType,
@@ -141,6 +142,11 @@ export class WeixinAdapter implements ChannelAdapter {
   private readonly inboundMediaRootDir?: string;
   private readonly now: () => number;
   private handler?: ChannelMessageHandler;
+  private recoveryScope?: (message: ChannelMessage) => string | undefined;
+
+  setRecoveryScope(scope: (message: ChannelMessage) => string | undefined) {
+    this.recoveryScope = scope;
+  }
   private status: ChannelStatus;
   private activeLogin?: ActiveLogin;
   private abortController = new AbortController();
@@ -567,7 +573,20 @@ export class WeixinAdapter implements ChannelAdapter {
     } catch {
       // notifyStart is useful but not required to begin polling
     }
-    let getUpdatesBuf = account.getUpdatesBuf ?? "";
+    const scope = (raw: WeixinMessage) => this.recoveryScope?.(weixinMessageToChannelMessage(this.id, account.accountId, raw));
+    const consume = (raw: WeixinMessage, claim: () => void) => this.handleInbound(account, raw, claim);
+    let inbox: WeixinInbox | undefined;
+    try {
+      if (this.store instanceof FileWeixinAccountStore) {
+        inbox = new WeixinInbox(this.store.getStateDir(), account, this.id, this.now);
+        if (inbox.interrupted) diagnostic("queue.failed", {channelId:this.id});
+        await inbox.dispatch(true, signal, scope, consume);
+      }
+    } catch (error) {
+      this.pauseInbox(error);
+      return;
+    }
+    let getUpdatesBuf = inbox?.cursor ?? account.getUpdatesBuf ?? "";
     let longPollTimeoutMs = this.longPollTimeoutMs;
     while (!signal.aborted) {
       try {
@@ -591,24 +610,38 @@ export class WeixinAdapter implements ChannelAdapter {
         if ((response.ret ?? 0) !== 0 || (response.errcode ?? 0) !== 0) {
           throw new Error(`getupdates failed: ret=${response.ret ?? 0} errcode=${response.errcode ?? 0} ${response.errmsg ?? ""}`);
         }
-        if (response.get_updates_buf) {
-          getUpdatesBuf = response.get_updates_buf;
-          this.store.saveGetUpdatesBuf(account.accountId, getUpdatesBuf);
+        if (signal.aborted) return;
+        const next = response.get_updates_buf || getUpdatesBuf;
+        if (inbox) {
+          inbox.stage(next, response.msgs ?? [], scope);
+          try { await inbox.dispatch(false, signal, scope, consume); }
+          catch (error) { throw new InboxError(error); }
+        } else {
+          for (const raw of response.msgs ?? []) {
+            if (signal.aborted) return;
+            await this.handleInbound(account, raw);
+          }
+          if (next !== getUpdatesBuf) this.store.saveGetUpdatesBuf(account.accountId, next);
         }
-        for (const raw of response.msgs ?? []) {
-          await this.handleInbound(account, raw);
-        }
+        getUpdatesBuf = next;
       } catch (error) {
         if (signal.aborted) return;
+        if (error instanceof InboxError) { this.pauseInbox(error); return; }
         const message = error instanceof Error ? error.message : String(error);
         this.status = { ...this.status, state: "degraded", lastError: message,
           details: { ...this.status.details, ...(error instanceof WeixinNetworkError ? { networkFailure: error.failure } : {}) } };
-        await sleep(2000);
+        await delay(2000, undefined, {signal}).catch(() => undefined);
       }
     }
   }
 
-  private async handleInbound(account: StoredWeixinAccount, raw: WeixinMessage): Promise<void> {
+  private pauseInbox(error: unknown) {
+    diagnostic("queue.failed", {channelId:this.id,error});
+    this.status = { ...this.status, state:"degraded", details:this.statusDetails("inbox-paused"),
+      lastError: error instanceof InboxError ? error.message : "微信收件恢复中断，请核实上次任务状态。" };
+  }
+
+  private async handleInbound(account: StoredWeixinAccount, raw: WeixinMessage, claim?: () => void): Promise<void> {
     if (!this.handler) return;
     const message = weixinMessageToChannelMessage(this.id, account.accountId, raw);
     await this.downloadInboundAttachments(message, account);
@@ -655,6 +688,8 @@ export class WeixinAdapter implements ChannelAdapter {
       lastError: undefined,
       details: { ...this.status.details, networkFailure: undefined },
     };
+    if (this.abortController.signal.aborted) return;
+    claim?.();
     await this.handler(message);
   }
 
