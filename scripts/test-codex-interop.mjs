@@ -1,0 +1,150 @@
+// Optional integration check. Requires an installed Codex CLI. Never contacts a chat channel.
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { AppServerCodexAdapter } from "../dist/src/codex/app-server-codex-adapter.js";
+import { Bridge } from "../dist/src/bridge/bridge.js";
+import { MockChannelAdapter } from "../dist/src/channels/mock/mock-channel-adapter.js";
+import { SilentLogger } from "../dist/src/logging/logger.js";
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "chat-codex-interop-"));
+const cwd = path.join(root, "workspace");
+const home = path.join(root, "home");
+for (const dir of [cwd, home]) fs.mkdirSync(dir);
+for (const key of Object.keys(process.env)) {
+  if (!/^(PATH|SYSTEMROOT|COMSPEC|PATHEXT|WINDIR|TMPDIR|TMP|TEMP|CHAT_CODEX_BIN)$/i.test(key)) delete process.env[key];
+}
+Object.assign(process.env, { HOME:home, USERPROFILE:home, CODEX_HOME:home, NO_PROXY:"127.0.0.1" });
+process.chdir(cwd);
+
+const questions = ["scope","format","delivery"].map((id,i) => ({
+  id, header:id, question:`Question ${i+1}?`, options:[1,2,3].map((v) => ({label:`${id}-${v}`,description:`choice ${v}`})),
+}));
+const fruit = { title: "你选择哪一种水果？", options:["1、苹果","2、香蕉","3、橙子"] };
+let scenario, counter, bodies, release;
+const server = http.createServer(async (req,res) => {
+  if (req.method !== "POST" || !req.url.endsWith("/responses")) return res.writeHead(404).end();
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  bodies.push(Buffer.concat(chunks).toString());
+  const n = ++counter;
+  if (scenario === "async" && n === 2) await new Promise((resolve) => { release = resolve; });
+  const id = `resp-${n}`;
+  let item = { type:"message",role:"assistant",phase:"final_answer",id:`msg-${n}`, content:[{type:"output_text",text:`done-${scenario}`}] };
+  if (n === 1 && (scenario === "rpc" || scenario === "async")) {
+    item = {
+      type:"function_call",call_id:`ask-${scenario}`,
+      name:scenario === "rpc" ? "request_user_input" : "request_user_input_async",
+      arguments:JSON.stringify({questions:scenario === "rpc" ? questions : [fruit]}),
+    };
+  }
+  res.writeHead(200,{"Content-Type":"text/event-stream"});
+  res.end([
+    {type:"response.created",response:{id}},
+    {type:"response.output_item.done",item},
+    {type:"response.completed",response:{id,usage:{input_tokens:0,output_tokens:0,total_tokens:0}}},
+  ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+});
+
+function adapter() {
+  return new AppServerCodexAdapter({codexHome:home,requestTimeoutMs:10_000,runPolicy:{permissionMode:"approval",sandbox:"read-only"}});
+}
+
+async function until(predicate, label) {
+  const deadline = Date.now()+12_000;
+  while (!predicate()) {
+    if (Date.now()>deadline) throw new Error(`Timed out: ${label}`);
+    await wait(10);
+  }
+}
+
+function reset(name) {
+  scenario = name;
+  counter = 0;
+  bodies = [];
+  release = undefined;
+}
+
+async function conversation(name) {
+  reset(name);
+  const codex = adapter();
+  const channel = new MockChannelAdapter();
+  const bridge = new Bridge({codex,channel,cwd,logger:new SilentLogger()});
+  const texts = () => channel.sentMessages.map((m)=>m.text);
+  try {
+    await bridge.start();
+    await channel.emitText(name === "rpc" ? "/plan test" : "test");
+    const title = name === "rpc" ? "Question 1?" : fruit.title;
+    await until(()=>texts().some((text)=>text.includes(title)),name+" question");
+    const prompt = texts().find((text)=>text.includes(title));
+    assert.equal(prompt.split(title).length,2);
+    if (name === "rpc") {
+      for (const q of questions) for (const item of q.options) assert.ok(prompt.includes(item.label));
+      await channel.emitText("/a 2 1 3");
+      await until(()=>counter>=2,"RPC response");
+      const outputs = JSON.parse(bodies[1]).input.filter((i)=>i.type==="function_call_output");
+      const result = JSON.stringify(outputs);
+      for (const label of ["scope-2","format-1","delivery-3"]) assert.ok(result.includes(label),label);
+    } else {
+      assert.equal(prompt.split("橙子").length,2);
+      assert.ok(prompt.includes("直接回复 1、2、3"));
+      await until(()=>!!release,"continuing turn");
+      await channel.emitText("3");
+      await until(()=>texts().some((s)=>s.includes("已提交 Codex 输入")), "async submission");
+      release();
+    }
+    await until(()=>texts().some((s)=>s === "done-"+name),name+" result");
+    await bridge.waitForIdle();
+    assert.equal(texts().filter((s)=>s === "done-"+name).length,1);
+    if (name === "async") {
+      const history = bodies.slice(2).join("\n");
+      assert.ok(history.includes("send_user_message_question_reply") && history.includes("3、橙子"), "turn must consume structured steer");
+    }
+    console.log(name, "ok", counter, "local requests");
+  } finally { release?.(); await bridge.stop(); }
+}
+
+try {
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  const {port} = server.address();
+  fs.writeFileSync(path.join(home,"config.toml"),`model_provider = "offline"
+model = "gpt-6.3-astra"
+[model_providers.offline]
+name = "Local Test Fixture"
+base_url = "http://127.0.0.1:${port}/v1"
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false
+request_max_retries = 0
+stream_max_retries = 0
+`);
+  let session;
+  for (const name of ["cold","resume"]) {
+    reset(name);
+    const codex = adapter();
+    try {
+      const [,opened] = await Promise.all([codex.warmup(),session ? codex.resumeSession(session.id):codex.startSession({cwd,routeKey:"mock:r"})]);
+      session = opened;
+      let last;
+      const timer = setTimeout(()=>void codex.stop(),15_000);
+      try {
+        for await (const e of codex.run(session.id,"fixture")) last = e.type;
+      } finally { clearTimeout(timer); }
+      assert.equal(last,"turn.completed");
+      assert.equal(counter,1);
+      console.log(name,"ok",counter,"local request");
+    } finally { await codex.stop(); }
+  }
+  await conversation("rpc");
+  await conversation("async");
+} finally {
+  server.closeAllConnections();
+  server.close();
+  process.chdir(os.tmpdir());
+  fs.rmSync(root,{recursive:true,force:true,maxRetries:3,retryDelay:250});
+}

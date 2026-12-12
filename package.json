@@ -43,6 +43,7 @@
     "test:unit": "npm run build && node --test dist/tests/unit/*.test.js",
     "test:integration": "npm run build && node --test dist/tests/integration/*.test.js",
     "test:package": "node scripts/test-release-package.mjs",
+    "test:codex": "npm run build && node scripts/test-codex-interop.mjs",
     "chat-codex": "npm run build && node dist/src/cli.js",
     "cli:chat-codex": "npm run build && node dist/src/cli.js",
     "cli:mock": "npm run build && node dist/src/cli.js test",
