@@ -12,7 +12,7 @@ import { GroupAccessService } from "../../src/group-access/service.js";
 import { RuntimeLogStore, RuntimeTuiTranscriptSink } from "../../src/cli/tui/runtime-log.js";
 import { MemoryStateStore } from "../../src/state/memory-state-store.js";
 import type { ChannelMessage } from "../../src/protocol/channel.js";
-import { FakeFeishuTransportFactory, sampleFeishuTextEvent } from "../helpers/feishu-fakes.js";
+import { FakeFeishuTransportFactory, sampleFeishuCardActionEvent, sampleFeishuTextEvent } from "../helpers/feishu-fakes.js";
 
 async function fixture(t: TestContext, options: {
   group?: boolean;
@@ -205,7 +205,9 @@ for (const group of [false, true]) {
     await f.emit("开始提问");
     const answers = ["/a1", "/a2 加上回归测试", "/a1 优先处理引用"];
     for (const [index, answer] of answers.entries()) {
-      await waitFor(() => f.factory.client.sentTexts().some((text) => text.includes(`问题 ${index + 1}/3`)));
+      await waitFor(() => index === 0
+        ? f.factory.client.replyPayloads.some((p) => p.data.msg_type === "interactive" && p.data.content.includes("问题 1/3"))
+        : f.factory.client.sentTexts().some((text) => text.includes(`问题 ${index + 1}/3`)));
       await f.emit(answer, "om_bot_question");
     }
     await f.bridge.waitForIdle();
@@ -224,4 +226,45 @@ async function waitFor(predicate: () => boolean): Promise<void> {
     if (Date.now() >= deadline) throw new Error("Feishu question was not delivered");
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
+}
+
+for (const group of [false,true]) {
+  test(`Feishu ${group ? "group" : "private"} submits three fields once via form_name and rejects the wrong actor`, async (t) => {
+    class CardCodex extends MockCodexAdapter {
+      responses: CodexUserInputResponse[] = [];
+      release?: () => void;
+      override async *run(sessionId: string): AsyncIterable<CodexEvent> {
+        const turnId = "form";
+        const answered = new Promise<void>((resolve) => { this.release = resolve; });
+        yield { type: "turn.started",sessionId,turnId };
+        yield { type:"input.requested",sessionId,turnId,request:{adapterRequestId:"sheet",sessionId,turnId,questions:
+          ["a","b","c"].map(id=>({id,question:"选项"+id,isOther:false,isSecret:false,options:["甲","乙","丙"].map(label=>({label}))}))} };
+        await answered;
+        yield {type:"turn.completed",sessionId,turnId};
+      }
+      async resolveUserInput(_id:string,response:CodexUserInputResponse) { this.responses.push(response); this.release?.(); }
+      async stop() {this.release?.();}
+    }
+    const codex = new CardCodex();
+    const f = await fixture(t,{group,codex});
+    await f.emit("三道题");
+    const get = () => f.factory.client.replyPayloads.find((p)=>p.data.msg_type==="interactive");
+    await waitFor(()=>!!get());
+    const card = JSON.parse(get()!.data.content);
+    const form = card.body.elements.find((el:{tag:string})=>el.tag==="form");
+    assert.equal(card.schema,"2.0");
+    assert.equal(form.elements.filter((el:{tag:string})=>el.tag==="select_static").length,3);
+    const submit = (actor:string, q1:string) => f.factory.dispatcher.emitCardAction(sampleFeishuCardActionEvent({
+      app_id:"cli_test",operator:{open_id:actor},context:{open_chat_id:f.conversationId},
+      action:{name:undefined,value:undefined,form_name:form.name,form_value:{q0:"o2",q1,q2:"o3"}},
+    }));
+    await submit("ou_intruder","o1");
+    await submit("ou_member","o9");
+    assert.equal(codex.responses.length,0);
+    await Promise.all([submit("ou_member","o1"),submit("ou_member","o1")]);
+    await f.bridge.waitForIdle();
+    assert.deepEqual(codex.responses,[{answers:{a:{answers:["乙"]},b:{answers:["甲"]},c:{answers:["丙"]}}}]);
+    await submit("ou_member","o1");
+    assert.equal(codex.responses.length,1);
+  });
 }

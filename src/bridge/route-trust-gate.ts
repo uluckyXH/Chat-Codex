@@ -86,6 +86,10 @@ export class RouteTrustGate {
     return { action: "handled", reason: "challenge_created" };
   }
 
+  isTrusted(message: ChannelMessage): boolean {
+    return !this.shouldRequirePairing(message) || this.state.isRouteTrusted(message.routeKey);
+  }
+
   private shouldRequirePairing(message: ChannelMessage): boolean {
     if (message.groupPolicy === "feishu" && message.conversation.kind === "group") return true;
     if (this.mode === "disabled") return false;

@@ -15,6 +15,7 @@ import type {
   ChannelMedia,
   ChannelMessage,
   ChannelMessageHandler,
+  ChannelQuestion,
   ChannelStatus,
   ChannelTarget,
   SendOptions,
@@ -36,6 +37,8 @@ import {
   normalizeFeishuCredentials,
 } from "./feishu-message.js";
 import { FeishuApprovalCardController } from "./feishu-approval-card-controller.js";
+import { buildQuestionCard, FeishuQuestionCards, questionResult } from "./feishu-question-card.js";
+import { diagnostic } from "../../logging/runtime-events.js";
 import { hydrateFeishuQuote } from "./feishu-quotes.js";
 import { FEISHU_GROUP_RECEIVE_PUBLICLY_ENABLED } from "./feishu-feature-flags.js";
 import {
@@ -107,6 +110,8 @@ export class FeishuAdapter implements ChannelAdapter {
   private readonly inboundMediaRootDir?: string;
   private handler?: ChannelMessageHandler;
   private readonly approvalCards: FeishuApprovalCardController;
+  private readonly questionCards = new FeishuQuestionCards();
+  private readonly useQuestionCards: boolean;
   private status: ChannelStatus;
   private client?: FeishuSdkClient;
   private dispatcher?: FeishuEventDispatcher;
@@ -118,6 +123,7 @@ export class FeishuAdapter implements ChannelAdapter {
 
   constructor(options: FeishuAdapterOptions = {}) {
     this.id = options.id ?? FEISHU_CHANNEL_ID;
+    this.useQuestionCards = options.questionCards ?? process.env.CHAT_CODEX_FEISHU_QUESTION_CARDS !== "0";
     this.credentials = normalizeFeishuCredentials(options);
     this.sourceVersion = options.sourceVersion ?? DEFAULT_SOURCE_VERSION;
     this.quoteRequestTimeoutMs = options.quoteRequestTimeoutMs;
@@ -201,6 +207,7 @@ export class FeishuAdapter implements ChannelAdapter {
     this.dispatcher = undefined;
     this.typingReactions.clear();
     this.approvalCards.clear();
+    this.questionCards.clear();
     this.status = {
       ...this.status,
       state: "stopped",
@@ -277,6 +284,26 @@ export class FeishuAdapter implements ChannelAdapter {
 
   async sendApprovalRequest(target: ChannelTarget, approval: ChannelApprovalRequest): Promise<SendResult> {
     return this.approvalCards.send(target, approval);
+  }
+
+  async sendQuestion(target: ChannelTarget, sheet: ChannelQuestion): Promise<SendResult | undefined> {
+    const group = target.conversation.kind === "group";
+    if (!this.useQuestionCards || (group && !this.groupEnabled)) return undefined;
+    const content = JSON.stringify(buildQuestionCard(sheet, group));
+    if (Buffer.byteLength(JSON.stringify({content, receive_id:target.conversation.id, msg_type:"interactive"})) + 128 > 24_000) return undefined;
+    const receipt = await this.sendFeishuMessage(target, "interactive", content);
+    const response = receipt.raw as FeishuApiResponse<FeishuSentMessageData>;
+    if (!response.data?.message_id) return undefined;
+    this.questionCards.register(response.data.message_id, target, sheet);
+    return receipt;
+  }
+
+  closeQuestion(ref: string, status: "submitted" | "expired" | "unknown"): void {
+    const id = this.questionCards.remove(ref);
+    if (!id || !this.client?.im.message.patch) return;
+    void this.client.im.message.patch({
+      path: {message_id:id}, data: {content: JSON.stringify(questionResult(status))},
+    }).catch((error) => diagnostic("delivery.failed", {channelId:this.id, error}));
   }
 
   async sendMedia(target: ChannelTarget, media: ChannelMedia, options?: SendOptions): Promise<SendResult> {
@@ -387,7 +414,11 @@ export class FeishuAdapter implements ChannelAdapter {
   private eventHandlers(): FeishuEventHandlers {
     return {
       "im.message.receive_v1": (event) => this.handleIncomingEvent(event as FeishuMessageReceiveEvent),
-      "card.action.trigger": (event) => this.handleApprovalCardAction(event as FeishuCardActionTriggerEvent),
+      "card.action.trigger": (event) => {
+        const action = event as FeishuCardActionTriggerEvent;
+        return this.questionCards.handle(action, this.credentials.appId, this.groupEnabled)
+          ?? this.handleApprovalCardAction(action);
+      },
     };
   }
 

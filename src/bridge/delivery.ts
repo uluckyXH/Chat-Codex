@@ -5,7 +5,7 @@ import type { Logger } from "../logging/logger.js";
 import type { TranscriptSink } from "../logging/transcript.js";
 import type { ChannelRegistry } from "../channels/registry.js";
 import type { CodexEvent } from "../codex/types.js";
-import type { ChannelMedia, ChannelTarget, ChannelToolProgress } from "../protocol/channel.js";
+import type { ChannelMedia, ChannelQuestion, ChannelTarget, ChannelToolProgress } from "../protocol/channel.js";
 import { extractBridgeSendFileRefs } from "./media-extractor.js";
 import { PROGRESS_SEND_FAILURE_COOLDOWN_MS, SEND_FILE_MAX_FILES } from "./bridge-types.js";
 import { sleep } from "./formatters.js";
@@ -56,6 +56,19 @@ export class BridgeDelivery {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  async sendQuestion(target: ChannelTarget, question: ChannelQuestion) {
+    try {
+      return await this.channels.get?.(target.channelId)?.sendQuestion?.(target, question);
+    } catch (error) {
+      diagnostic("delivery.failed", { route: target.routeKey, channelId: target.channelId, error });
+      return undefined;
+    }
+  }
+
+  closeQuestion(target: ChannelTarget, ref: string, status: "submitted" | "expired" | "unknown") {
+    this.channels.get?.(target.channelId)?.closeQuestion?.(ref, status);
   }
 
   async deliverText(target: ChannelTarget, text: string) {

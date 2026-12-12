@@ -927,3 +927,34 @@ test("FeishuAdapter typing reaction failure does not degrade channel", async () 
   assert.equal(status.lastError, undefined);
   assert.match(String(status.details?.lastTypingError), /reaction permission denied/);
 });
+
+test("Feishu shows each async fruit option once and rejects cross-chat or mismatched actions", async () => {
+  const factory = new FakeFeishuTransportFactory();
+  const adapter = new FeishuAdapter({...credentials,transportFactory:factory});
+  await adapter.start();
+  const submitted: unknown[] = [];
+  const question = {
+    ref:"ab1234", blocking:false,
+    questions:[{title:"水果？",options:["1、苹果","2、香蕉","3、橙子"].map(label=>({label})),allowText:true}],
+    submit: (_message:unknown, choices:unknown) => {submitted.push(choices);return undefined;},
+  };
+  await adapter.sendQuestion(approvalTarget(),question);
+  const content = factory.client.replyPayloads.at(-1)!.data.content;
+  assert.equal(content.split("苹果").length,2);
+  const card = JSON.parse(content);
+  const choice = card.body.elements.find((el:{text?:{content?:string}})=>el.text?.content==="3、橙子").behaviors[0].value;
+  const click = (chat:string,ref:string) => factory.dispatcher.emitCardAction(sampleFeishuCardActionEvent({
+    context:{open_chat_id:chat}, action:{name:undefined,value:JSON.stringify({...choice,ref})},
+  }));
+  await click("oc_other",question.ref);
+  await click("oc_user","different");
+  assert.equal(submitted.length,0);
+  await click("oc_user",question.ref);
+  assert.deepEqual(submitted,[[{value:3}]]);
+  adapter.closeQuestion(question.ref,"submitted");
+  await click("oc_user",question.ref);
+  assert.equal(submitted.length,1);
+  factory.client.replyResponse = {code:0,data:{}};
+  assert.equal(await adapter.sendQuestion(approvalTarget(),question),undefined);
+  await adapter.stop();
+});

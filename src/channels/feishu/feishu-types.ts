@@ -18,6 +18,7 @@ export interface FeishuAdapterOptions extends FeishuCredentials {
   staleMessageMs?: number;
   dedupTtlMs?: number;
   groupEnabled?: boolean;
+  questionCards?: boolean;
   transportFactory?: FeishuTransportFactory;
   now?: () => number;
   inboundMediaRootDir?: string;
@@ -78,6 +79,7 @@ export interface FeishuResourceDownload {
 export interface FeishuSdkClient {
   im: {
     message: {
+      patch?(payload: { path: { message_id: string }; data: { content: string } }): Promise<FeishuApiResponse>;
       get(payload: {
         path: { message_id: string };
         params?: { user_id_type?: "open_id" };
@@ -258,6 +260,8 @@ export interface FeishuCardActionTriggerEvent {
   action?: {
     tag?: string;
     name?: string;
+    form_name?: string;
+    form_value?: unknown;
     value?: unknown;
   };
 }

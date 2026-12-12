@@ -9,7 +9,7 @@ import type { ChannelMessage, ChannelTarget } from "../protocol/channel.js";
 import type { BridgeDelivery } from "./delivery.js";
 import { asyncAnswerText, assistantQuestionRequest } from "../codex/async-questions.js";
 import { answerFor, canUseDigit, choices, parseAnswer, questionText, type QuestionSheet, type Selection } from "./question-sheet.js";
-import { formatAssistantMessage, interactionHeader } from "./assistant-message.js";
+import { formatAssistantMessage, interactionHeader, questionContext } from "./assistant-message.js";
 import { diagnostic } from "../logging/runtime-events.js";
 
 export interface BridgePendingInputOptions {
@@ -162,7 +162,29 @@ export class BridgePendingInputManager {
     state.digit = canUseDigit(state) && this.sheets(route).length === 1 && !this.options.hasApproval?.(route) && !this.recentlyResolved(route);
     const text = questionText(state, all, state.digit);
     try {
-      const receipt = await this.delivery.deliverText(state.target, text);
+      const card = !state.displayed ? await this.delivery.sendQuestion(state.target, {
+        ref: state.ref, blocking: !state.selector,
+        context: state.assistant ? questionContext(state.assistant) : undefined,
+        questions: state.request.questions.map((q) => ({
+          title: q.header ? `${q.header} · ${q.question}` : q.question,
+          options: choices(q).map((choice) => ({label:choice.label, description:choice.description})),
+          allowText: !!state.assistant || !q.options.length,
+        })),
+        submit: (message, answers) => {
+          if (!this.sheets(route).includes(state) || !state.displayed || state.resolving) return "问题已失效或正在提交。";
+          if (!this.allowed(state, message)) return "无权提交这组问题。";
+          if (Object.keys(state.answers).length) return "这组问题已开始文字作答，请用 /q 查看并继续。";
+          const result = this.select(state, message, answers);
+          if (typeof result === "string") return result;
+          void result.catch((error) => diagnostic("queue.failed", { route, error }));
+          return undefined;
+        },
+      }) : undefined;
+      if (!this.sheets(route).includes(state)) {
+        this.delivery.closeQuestion(state.target, state.ref, "expired");
+        return;
+      }
+      const receipt = card ?? await this.delivery.deliverText(state.target, text);
       state.receipts.add(receipt.serverMessageId ?? receipt.messageId);
     } catch {
       // A failed follow-up must not invalidate the already delivered full sheet.
@@ -285,8 +307,10 @@ export class BridgePendingInputManager {
 
   clearRoute(routeKey: string): number {
     let cleared = 0;
-    cleared += this.optionalByRoute.get(routeKey)?.size ?? 0;
-    this.optionalByRoute.delete(routeKey);
+    for (const optional of this.optionalByRoute.get(routeKey)?.values() ?? []) {
+      this.clearPending(optional);
+      cleared++;
+    }
     const pending = this.pendingByRoute.get(routeKey);
     if (pending) {
       this.clearPending(pending);
@@ -327,9 +351,7 @@ export class BridgePendingInputManager {
   }
 
   clearAll(): void {
-    for (const pending of this.pendingByRoute.values()) {
-      if (pending.timer) clearTimeout(pending.timer);
-    }
+    for (const key of new Set([...this.pendingByRoute.keys(), ...this.optionalByRoute.keys()])) this.clearRoute(key);
     this.pendingByRoute.clear();
     this.optionalByRoute.clear();
     this.queuedByRoute.clear();
@@ -350,7 +372,7 @@ export class BridgePendingInputManager {
       }
     } catch (error) {
       diagnostic("queue.failed", {route:routeKey, error});
-      this.clearPending(pending);
+      this.clearPending(pending, "unknown");
       this.markRecentlyResolved(routeKey);
       await this.delivery.sendText(pending.target, "未能确认回答是否已提交，请先查看任务状态。");
       if (!pending.selector) await this.startNextQueued(routeKey);
@@ -359,7 +381,7 @@ export class BridgePendingInputManager {
     const stillPending = pending.selector === undefined ? this.pendingByRoute.get(routeKey) === pending
       : this.optionalByRoute.get(routeKey)?.get(pending.selector) === pending;
     if (!stillPending) return;
-    this.clearPending(pending);
+    this.clearPending(pending, "submitted");
     this.markRecentlyResolved(routeKey);
     await this.delivery.sendText(pending.target, "已提交 Codex 输入。");
     if (pending.selector === undefined) await this.startNextQueued(routeKey);
@@ -399,7 +421,8 @@ export class BridgePendingInputManager {
     await this.codex.resolveUserInput?.(request.adapterRequestId, responseWithEmptyAnswers(request, {}));
   }
 
-  private clearPending(pending: PendingInputState): void {
+  private clearPending(pending: PendingInputState, status: "submitted" | "expired" | "unknown" = pending.resolving ? "submitted" : "expired"): void {
+    this.delivery.closeQuestion(pending.target, pending.ref, status);
     if (pending.timer) clearTimeout(pending.timer);
     if (pending.selector !== undefined) {
       const optional = this.optionalByRoute.get(pending.routeKey);
