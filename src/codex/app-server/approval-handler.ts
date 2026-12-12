@@ -5,7 +5,9 @@ import { supportedPermissionProfile } from "./permission-profile.js";
 
 export function approvalKindForMethod(method: string, params: Record<string, unknown> = {}): ApprovalKind | undefined {
   if (method === "item/commandExecution/requestApproval") {
-    return stringValue(params.kind) === "writeStdin" ? "terminal_input" : "command";
+    if (params.kind === "humanCommand") return "human_command";
+    if (params.kind === "writeStdin") return "terminal_input";
+    return params.kind == null || params.kind === "command" ? "command" : undefined;
   }
   if (method === "execCommandApproval") return "command";
   if (method === "item/fileChange/requestApproval" || method === "applyPatchApproval") return "file_change";
@@ -14,6 +16,9 @@ export function approvalKindForMethod(method: string, params: Record<string, unk
 }
 
 export function responseForApprovalDecision(method: string, params: Record<string, unknown>, decision: ApprovalDecision): Record<string, unknown> {
+  if (params.kind === "humanCommand" && decision === "approve-session") {
+    throw new Error("本次操作必须由用户单独确认。");
+  }
   if (method === "item/permissions/requestApproval") {
     const scope = decision === "approve-session" ? "session" : "turn";
     const permissions = decision === "approve" || decision === "approve-session" ? grantedPermissionsFromRequest(params) : {};
@@ -81,6 +86,10 @@ function availableDecisionsFromParams(
   const fromServer = arrayValue(params.availableDecisions)
     .map(approvalDecisionFromServer)
     .filter((decision): decision is ApprovalDecision => Boolean(decision));
+  if (kind === "human_command") {
+    const allowed: ApprovalDecision[] = ["approve", "deny", "cancel"];
+    return params.availableDecisions == null ? allowed : allowed.filter((d) => fromServer.includes(d));
+  }
   if (params.availableDecisions != null) return [...new Set(fromServer)];
   return kind === "terminal_input"
     ? ["approve", "cancel"]

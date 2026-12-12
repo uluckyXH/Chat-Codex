@@ -218,16 +218,23 @@ function approvalDecisionTemplate(decision: ChannelApprovalDecision): string {
 }
 
 function approvalCardTitle(request: ChannelApprovalRequest): string {
+  if (request.kind === "human_command") return "【Chat-Codex 提示】需本人单次确认";
   return request.kind === "terminal_input" ? "Codex 请求终端输入审批" : "Codex 请求审批";
 }
 
 function approvalTextCommandHint(request: ChannelApprovalRequest): string {
+  if (request.kind === "human_command") {
+    const commands = [request.availableDecisions.includes("approve") ? "/OK" : "",
+      request.availableDecisions.some((d) => d === "deny" || d === "cancel") ? "/NO" : ""].filter(Boolean);
+    return `仅本次生效。也可发送 ${commands.join(" 或 ")}。`;
+  }
   return request.kind === "terminal_input"
     ? "也可直接发送 /OK 或 /NO。"
     : "也可直接发送 /OK、/P 或 /NO。";
 }
 
 function approvalKindForCard(request: ChannelApprovalRequest): string {
+  if (request.kind === "human_command") return "人工确认（仅本次）";
   return request.kind === "terminal_input" ? "终端输入（不会启动新命令）" : request.kind;
 }
 

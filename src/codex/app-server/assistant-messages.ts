@@ -6,8 +6,17 @@ export function isIntermediateMessage(message: CodexAssistantMessage): boolean {
   return message.phase === "partial_answer" || message.delivery === "async" || Boolean(message.questions?.length);
 }
 
+export function canShowAssistantItem(item: Record<string, unknown>): boolean {
+  if (item.moderation == null) return true;
+  const moderation = objectValue(item.moderation);
+  if (moderation.display == null) return moderation.moderated === false;
+  const display = objectValue(moderation.display);
+  return display.version === 1 && display.mode === "show";
+}
+
 export function isFinalAssistantItem(item: Record<string, unknown>): boolean {
   return item.type === "agentMessage"
+    && canShowAssistantItem(item)
     && (item.phase == null || item.phase === "final_answer")
     && item.delivery !== "async"
     && arrayValue(item.questions).length === 0;
@@ -17,11 +26,18 @@ export function isFinalAssistantItem(item: Record<string, unknown>): boolean {
 export class AssistantMessages {
   private readonly items = new Map<string, CodexAssistantMessage>();
   private readonly completed = new Set<string>();
+  private readonly restricted = new Set<string>();
 
   record(item: Record<string, unknown>): CodexAssistantMessage {
     const itemId = stringValue(item.id);
     const key = itemId ?? "__legacy__";
     const previous = this.items.get(key);
+    if (!canShowAssistantItem(item)) this.restricted.add(key);
+    if (this.restricted.has(key)) {
+      const message: CodexAssistantMessage = { itemId, phase: "final_answer", text: "此条回复受显示限制，请在本机 Codex 中查看。" };
+      this.items.set(key, message);
+      return message;
+    }
     if (this.completed.has(key) && previous) return previous;
     const phase = messagePhaseValue(item.phase) ?? previous?.phase;
     const delivery = item.delivery === "async" ? "async" : previous?.delivery;
@@ -41,6 +57,7 @@ export class AssistantMessages {
   }
 
   append(itemId: string | undefined, delta: string): CodexAssistantMessage | undefined {
+    if (this.restricted.has(itemId ?? "__legacy__")) return undefined;
     if (itemId && this.completed.has(itemId)) return undefined;
     const previous = this.items.get(itemId ?? "__legacy__");
     return this.record({ id: itemId, text: (previous?.text ?? "") + delta });

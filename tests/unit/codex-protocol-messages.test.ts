@@ -110,3 +110,20 @@ test("willRetry is authoritative and preserves the running turn until a real ter
   fatal.notify("error", { willRetry: false, error: { message: "Reconnecting... 1/5" } });
   assert.equal((await collect(fatal.queue)).at(-1)?.type, "turn.failed");
 });
+
+test("restricted completions replace buffered text and never expose question options or history", async () => {
+  for (const display of [{version:1,mode:"hide"}, {version:1,mode:"block"}, {version:2,mode:"show"}, null]) {
+    const {queue,notify} = fixture();
+    const item = { type:"agentMessage", id:"r", phase:"final_answer", delivery:"async", moderation:{ moderated:true, display },
+      text:"private-body", questions:[{title:"private-question",options:["private-choice"]}] };
+    notify("item/agentMessage/delta", { itemId: "r", delta: "draft" });
+    notify("item/completed", { item });
+    notify("turn/completed", { turn: { status:"completed" } });
+    const events = await collect(queue);
+    assert.doesNotMatch(JSON.stringify(events), /private-/);
+    assert.match(JSON.stringify(events.at(-2)), /显示限制/);
+    const result = await readLastAssistantMessageFromPages(async (method) => method === "thread/turns/list"
+      ? {data:[{id:"t"}]} : {data:[{item:{...item,delivery:null,questions:null}}]}, "s");
+    assert.equal(result, undefined);
+  }
+});

@@ -13,6 +13,7 @@ export function channelApprovalRequestFromPending(pending: PendingApproval): Cha
   const allowed = new Set(availableApprovalDecisions(pending));
   const supported = pending.kind === "terminal_input"
     ? TERMINAL_INPUT_CHANNEL_APPROVAL_DECISIONS
+    : pending.kind === "human_command" ? (["approve", "deny", "cancel"] as ChannelApprovalDecision[])
     : LEGACY_CHANNEL_APPROVAL_DECISIONS;
   const availableDecisions = supported.filter((decision) => allowed.has(decision));
   return {

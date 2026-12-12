@@ -90,7 +90,7 @@ export class AppServerRpcClient {
   }
 
   serverRequestKey(id: string | number): string {
-    return `rpc-${this.processGeneration}:${id}`;
+    return `rpc-${this.processGeneration}${typeof id === "number" ? "-number" : ""}:${id}`;
   }
 
   stop(): void {
@@ -218,6 +218,7 @@ export class AppServerRpcClient {
       },
       capabilities: {
         experimentalApi: true,
+        requiredHumanApproval: true,
         requestAttestation: false,
         optOutNotificationMethods: [
           "command/exec/outputDelta",

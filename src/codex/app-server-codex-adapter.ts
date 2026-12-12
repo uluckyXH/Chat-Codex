@@ -802,10 +802,8 @@ export class AppServerCodexAdapter implements CodexAdapter {
   private handleServerRequestResolvedNotification(notification: JsonRpcNotification): void {
     if (notification.method !== "serverRequest/resolved") return;
     const params = objectValue(notification.params);
-    const rawId = params.requestId !== undefined && params.requestId !== null
-      ? String(params.requestId)
-      : stringValue(params.id);
-    if (!rawId) return;
+    const rawId = params.requestId ?? params.id;
+    if (typeof rawId !== "number" && typeof rawId !== "string") return;
     const requestId = this.rpc.serverRequestKey(rawId);
     const pending = this.pendingApprovals.get(requestId);
     const pendingInput = this.pendingUserInputs.get(requestId);
@@ -1085,6 +1083,8 @@ export class AppServerCodexAdapter implements CodexAdapter {
 
   private handleServerRequest(request: JsonRpcRequest): void {
     const params = objectValue(request.params);
+    const key = this.rpc.serverRequestKey(request.id);
+    if (this.pendingApprovals.has(key) || this.pendingUserInputs.has(key)) return;
     if (request.method === "currentTime/read") {
       this.writeMessage(stringValue(params.threadId)
         ? { id: request.id, result: { currentTimeAt: Math.floor(Date.now() / 1000) } }
@@ -1110,6 +1110,11 @@ export class AppServerCodexAdapter implements CodexAdapter {
     approval.adapterApprovalId = adapterApprovalId;
     const turnId = approval.turnId;
     const sessionId = this.sessionStore.resolveThreadSession(approval.sessionId);
+    if (this.turns.isClosed(turnId) || (approval.kind === "human_command"
+      && (!this.sessionStore.has(sessionId) || !approval.command?.trim() || turnId === "unknown-turn"))) {
+      this.writeMessage({ id: request.id, error: { code: -32602, message: "approval has no active or displayable target" } });
+      return;
+    }
     if (approval.availableDecisions?.length === 0) {
       this.writeMessage({ id: request.id, error: { code: -32602, message: "approval has no supported decisions" } });
       this.emitCodexNotification({ method: request.method, sessionId, turnId, kind: "warning", text: "Codex 审批没有可支持的选项，已拒绝处理；请在本机 Codex 检查该请求。", dedupeWindowMs: 0 });

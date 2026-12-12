@@ -13,6 +13,10 @@ type ApprovalDecisionSource = Pick<ApprovalRequest, "kind" | "availableDecisions
 
 export function availableApprovalDecisions(approval: ApprovalDecisionSource): ApprovalDecision[] {
   const configured = approval.availableDecisions;
+  if (approval.kind === "human_command") {
+    const once: ApprovalDecision[] = ["approve", "deny", "cancel"];
+    return configured ? once.filter((decision) => configured.includes(decision)) : once;
+  }
   if (configured !== undefined) return [...new Set(configured)];
   if (approval.kind === "terminal_input") return [...TERMINAL_INPUT_APPROVAL_DECISIONS];
   return [...DEFAULT_APPROVAL_DECISIONS];
@@ -24,7 +28,7 @@ export function normalizeApprovalDecision(
 ): ApprovalDecision | undefined {
   const available = availableApprovalDecisions(approval);
   if (available.includes(requested)) return requested;
-  if (approval.kind === "terminal_input" && requested === "deny" && available.includes("cancel")) {
+  if (requested === "deny" && available.includes("cancel")) {
     return "cancel";
   }
   return undefined;

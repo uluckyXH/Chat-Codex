@@ -207,3 +207,23 @@ test("model discovery retains metadata, nulls, and future effort names without d
   const empty = modelsFromListResponse({ data: [{ id: "empty", model: "empty", modelSpecialty: null, multiAgentVersion: null, availableAccessPrograms: null }] })[0]!;
   assert.equal(empty.availableAccessPrograms, null);
 });
+
+test("humanCommand only accepts a fresh allowed decision, even under a session grant", async () => {
+  const method = "item/commandExecution/requestApproval";
+  const params = { threadId: "s", turnId: "t", itemId: "i", kind: "humanCommand", command: "pwd" };
+  const approval = approvalFromServerRequest(method, "h", params)!;
+  assert.equal(approval.kind, "human_command");
+  assert.deepEqual(availableApprovalDecisions(approval), ["approve", "deny", "cancel"]);
+  assert.deepEqual(approvalFromServerRequest(method, "h", { ...params, availableDecisions: ["acceptForSession", "decline"] })?.availableDecisions, ["deny"]);
+  assert.equal(approvalFromServerRequest(method, "h", { ...params, kind: "future" }), undefined);
+  assert.throws(() => responseForApprovalDecision(method, params, "approve-session"));
+  const f = fixture();
+  f.internal.handleServerRequest({ id: "h", method, params });
+  f.internal.handleServerRequest({ id: "h", method, params });
+  await assert.rejects(f.adapter.resolveApproval("rpc-0:h", "approve-session"));
+  await f.adapter.resolveApproval("rpc-0:h", "approve");
+  await assert.rejects(f.adapter.resolveApproval("rpc-0:h", "approve"));
+  assert.deepEqual(f.writes, [{ id: "h", result: { decision: "accept" } }]);
+  assert.notEqual(f.internal.rpc.serverRequestKey(1), f.internal.rpc.serverRequestKey("1"));
+  await f.adapter.stop();
+});

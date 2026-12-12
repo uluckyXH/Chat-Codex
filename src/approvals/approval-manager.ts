@@ -161,7 +161,7 @@ export class ApprovalManager {
     }
     const lines = [
       "Codex 请求审批",
-      `类型: ${pending.kind}`,
+      pending.kind === "human_command" ? "本次操作必须由你单独确认，仅本次生效。" : `类型: ${pending.kind}`,
     ];
     if (pending.environmentId) lines.push(`执行环境: ${pending.environmentId}`);
     if (pending.reason) lines.push(`原因: ${pending.reason}`);
