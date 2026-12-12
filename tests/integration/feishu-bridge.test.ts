@@ -117,7 +117,12 @@ test("Feishu private chat uses Bridge commands and default progress delivery", a
   assert.ok(texts.some((text) => text.includes("正在分析飞书私聊消息。")));
   assert.equal(texts.some((text) => text.includes("Codex 进度:")), false);
   assert.ok(texts.some((text) => text.includes("完成: 请处理这个任务")));
-  assert.ok(texts.some((text) => text.includes("**Codex 状态**") && text.includes("- 渠道: `feishu`")));
+  const status = factory.client.replyPayloads.find((p) => p.path.message_id === "om_status");
+  assert.equal(status?.data.msg_type, "interactive");
+  const rendered = JSON.parse(status!.data.content);
+  assert.ok(rendered.body.elements[0].text.content.includes("**Codex 状态**"));
+  assert.ok(rendered.body.elements[0].text.content.includes("- 渠道: `feishu`"));
+  assert.equal(rendered.body.elements[1].text.content, "刷新状态");
   assert.deepEqual(factory.client.reactionCreatePayloads.map((payload) => payload.path.message_id), ["om_prompt"]);
   assert.equal(factory.client.reactionCreatePayloads[0].data.reaction_type.emoji_type, "Typing");
   assert.deepEqual(factory.client.reactionDeletePayloads.map((payload) => payload.path), [{
@@ -410,3 +415,51 @@ function feishuInbound(text: string, messageId: string) {
     },
   });
 }
+
+test("Feishu plan actions use locally bound commands once, with chat and operator checks", async (t) => {
+  class PlanCodex extends MockCodexAdapter {
+    executed: string[] = [];
+    override async *run(sessionId: string, prompt: string): AsyncIterable<CodexEvent> {
+      this.executed.push(prompt);
+      const turnId = "plan" + this.executed.length;
+      yield { type:"turn.started",sessionId,turnId };
+      if (this.executed.length === 1) yield {type:"assistant.plan",sessionId,turnId,text:"先做回归测试"};
+      else yield {type:"assistant.completed",sessionId,turnId,text:"已执行"};
+      yield { type:"turn.completed",sessionId,turnId };
+    }
+  }
+  const factory = new FakeFeishuTransportFactory();
+  const channel = new FeishuAdapter({...credentials,transportFactory:factory});
+  const codex = new PlanCodex();
+  const bridge = new Bridge({channel,codex,logger:new SilentLogger()});
+  await bridge.start();
+  t.after(()=>bridge.stop());
+  await factory.dispatcher.emitReceive(feishuInbound("/plan 整理计划", "om_plan"));
+  await bridge.waitForIdle();
+  const payload = factory.client.replyPayloads.find((p)=>p.data.msg_type==="interactive")!;
+  const card = JSON.parse(payload.data.content);
+  assert.match(card.header.title.content,/计划确认/);
+  assert.equal(card.body.elements[0].text.content,"先做回归测试");
+  const value = card.body.elements[1].behaviors[0].value;
+  const click = (open_id:string) => factory.dispatcher.emitCardAction(sampleFeishuCardActionEvent({
+    app_id:credentials.appId,operator:{open_id},context:{open_chat_id:"oc_private"},action:{value:{...value,command:"/permission full confirm"}},
+  }));
+  await click("ou_other");
+  assert.equal(codex.executed.length,1);
+  await Promise.all([click("ou_user"),click("ou_user")]);
+  await new Promise(resolve=>setTimeout(resolve,20));
+  await bridge.waitForIdle();
+  assert.deepEqual(codex.executed,["整理计划","请按刚才确认的计划执行。"]);
+  assert.equal(codex.getCollaborationMode("mock-codex-1"),"default");
+});
+
+test("Feishu can fall back to ordinary text for control cards", async (t) => {
+  const factory = new FakeFeishuTransportFactory();
+  const channel = new FeishuAdapter({...credentials,transportFactory:factory,questionCards:false});
+  const bridge = new Bridge({channel,codex:new MockCodexAdapter(),logger:new SilentLogger()});
+  await bridge.start();
+  t.after(()=>bridge.stop());
+  await factory.dispatcher.emitReceive(feishuInbound("/status","om_text"));
+  assert.ok(factory.client.sentTexts().some(text=>text.includes("**Codex 状态**")));
+  assert.ok(factory.client.replyPayloads.every(p=>p.data.msg_type!=="interactive"));
+});

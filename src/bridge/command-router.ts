@@ -102,9 +102,14 @@ export class BridgeCommandRouter {
       case "new":
         await this.handlers.createNewSession(message, target, args, rawText);
         return;
-      case "status":
-        await this.delivery.sendText(target, await this.handlers.status(message));
+      case "status": {
+        const busy = await this.isRouteExecutionBusy(message.routeKey);
+        await this.delivery.sendControls(target, "任务状态", await this.handlers.status(message), [
+          {label:"刷新状态",command:"status"},
+          ...(busy ? [{label:"停止当前任务",command:"stop" as const}] : []),
+        ]);
         return;
+      }
       case "session":
       case "sessions":
         if (args[0]?.toLowerCase() === "cwd") {

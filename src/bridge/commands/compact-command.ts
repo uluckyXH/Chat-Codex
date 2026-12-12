@@ -63,7 +63,9 @@ export async function handleCompactCommand(
       routeKey: message.routeKey,
       sessionId: binding.sessionId,
     });
-    await options.delivery.sendText(target, compactConfirmationText(binding.sessionId, status?.context));
+    await options.delivery.sendControls(target, "确认压缩上下文", compactConfirmationText(binding.sessionId, status?.context), [
+      {label:"确认压缩",command:"compact",args:["confirm"]}, {label:"取消",command:"cancel"},
+    ]);
     return;
   }
 

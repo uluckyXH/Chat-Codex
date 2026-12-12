@@ -301,7 +301,7 @@ export class BridgeSessionFlow {
     if (action) {
       selection.page += action === "next" ? 1 : -1;
       selection.createdAt = Date.now();
-      await this.delivery.sendText(target, this.sessionSelectionText(selection));
+      await this.showSessionSelection(target, selection);
       return;
     }
     const choiceIndex = pageNumberFromText(text);
@@ -649,7 +649,18 @@ export class BridgeSessionFlow {
     };
     this.cwdSelections.delete(message.routeKey);
     this.selections.set(message.routeKey, selection);
-    await this.delivery.sendText(target, this.sessionSelectionText(selection, intro));
+    await this.showSessionSelection(target, selection, intro);
+  }
+
+  private async showSessionSelection(target: ChannelTarget, selection: SessionSelectionState, intro?: string) {
+    const body = this.sessionSelectionText(selection, intro);
+    const page = paginateSessionList(selection.items, "selectable", selection.page, selection.pageSize);
+    await this.delivery.sendControls(target, "选择会话", body, [
+      ...page.items.map((item, i) => ({label:`${i + 1} · ${(item.title || item.id).slice(0, 24)}`,command:"resume" as const,args:[item.id]})),
+      ...(page.page > 1 ? [{label:"上一页",command:"page" as const,args:["prev"]}] : []),
+      ...(page.page < page.totalPages ? [{label:"下一页",command:"page" as const,args:["next"]}] : []),
+      {label:"取消切换",command:"cancel"},
+    ]);
   }
 
   private async selectableSessionItemsForRoute(routeKey: string): Promise<SessionListItem[]> {

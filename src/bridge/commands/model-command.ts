@@ -69,7 +69,9 @@ export async function handleModelCommand(
   const status = binding ? await options.codex.getStatus(binding.sessionId).catch(() => undefined) : undefined;
 
   if (parsed.type === "list") {
-    await options.delivery.sendText(target, options.statusText.modelText(models, policy, status?.model, sessionId, includeHidden));
+    const body = options.statusText.modelText(models, policy, status?.model, sessionId, includeHidden);
+    await options.delivery.sendControls(target, "切换模型", body, models.filter((m) => /^[\w./:-]+$/.test(m.model))
+      .slice(0, 10).map((m) => ({label:m.model,command:"model",args:[m.model]})));
     return;
   }
 

@@ -431,7 +431,14 @@ export class BridgeRouteQueue {
           const composedFinalText = composeFinalAnswer(finalPlanText, finalText);
           if (!turnFailed && composedFinalText) {
             const visibleText = sendFile ? stripBridgeSendFileRefs(composedFinalText) : composedFinalText;
-            if (visibleText) await this.delivery.sendFinal(target, visibleText);
+            if (visibleText && finalPlanText && collaborationMode === "plan") {
+              const offered = await this.delivery.offerControls(target, "计划确认", visibleText, [
+                {label:"在当前会话执行计划",command:"code",args:["请按刚才确认的计划执行。"]},
+                {label:"继续修改",command:"plan"},
+                {label:"保留计划",command:"keep"},
+              ]);
+              if (!offered) await this.delivery.sendFinal(target, visibleText + "\n\n【Chat-Codex 提示】继续回复可修改计划。确认执行请发 /code 按计划执行");
+            } else if (visibleText) await this.delivery.sendFinal(target, visibleText);
             if (sendFile) {
               await this.delivery.sendRequestedFiles(target, composedFinalText, session.cwd);
             }

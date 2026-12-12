@@ -41,7 +41,12 @@ export async function handleGoalCommand(
         ].join("\n"));
         return;
       }
-      await options.delivery.sendText(target, goalText(await options.codex.getGoal(binding.sessionId)));
+      const goal = await options.codex.getGoal(binding.sessionId);
+      await options.delivery.sendControls(target, "目标状态", goalText(goal), [
+        {label:"刷新目标",command:"goal"},
+        ...(goal && (goal.status === "active" || goal.status === "paused")
+          ? [{label:goal.status === "active" ? "暂停目标" : "恢复目标",command:"goal" as const,args:[goal.status === "active" ? "pause" : "resume"]}] : []),
+      ]);
       return;
     }
     if (action === "clear") {

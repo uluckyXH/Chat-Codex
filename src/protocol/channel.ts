@@ -114,6 +114,13 @@ export interface ChannelQuestion {
   submit(message: ChannelMessage, answers: Array<{ value: number; note?: string }>): string | undefined;
 }
 
+export interface ChannelControls {
+  title: string;
+  body: string;
+  labels: string[];
+  invoke(index: number): string | undefined;
+}
+
 export type ChannelApprovalActionResult =
   | {
     status: "resolved";
@@ -202,6 +209,7 @@ export type ChannelMessageHandler = (message: ChannelMessage) => Promise<void>;
 export type ChannelApprovalActionHandler = (action: ChannelApprovalAction) => Promise<ChannelApprovalActionResult>;
 
 export interface ChannelAdapter {
+  sendControls?(target: ChannelTarget, controls: ChannelControls): Promise<boolean>;
   textPages?(target: ChannelTarget, text: string, questionRef?: string): string[];
   acceptContext?(message: ChannelMessage, sessionId?: string): void;
   setRecoveryScope?(scope: (message: ChannelMessage) => string | undefined): void;

@@ -157,6 +157,7 @@ export class Bridge {
     });
     this.groupAccess = new GroupAccessService({ state: this.state });
     this.delivery = new BridgeDelivery({
+      bindControl: (target) => this.bindControl(target),
       channels: this.channels,
       approvals: this.approvals,
       logger: this.logger,
@@ -613,6 +614,41 @@ export class Bridge {
     const input = withGroupConversationPromptPrefix(message, rawInput, groupPrefixMode);
     if (await this.routeSteering.tryEnqueue(message, target, input)) return;
     await this.routeQueue.enqueuePrompt(message, target, input);
+  }
+
+  private bindControl(target: ChannelTarget) {
+    const key = target.routeKey;
+    const session = this.state.getBinding(key)?.sessionId;
+    const incoming = this.routeMessages.get(key);
+    const status = session && this.state.getSession(session)?.status;
+    const turn = status && "turnId" in status ? status.turnId : undefined;
+    return (control: import("./delivery.js").Control): string | undefined => {
+      if (this.stopping || !incoming || incoming.sender.id !== target.recipient.id
+        || this.routeMessages.get(key) !== incoming || session !== this.state.getBinding(key)?.sessionId
+        || !this.routeTrustGate.isTrusted(incoming)) return "聊天已更新，请重新发起操作。";
+      if (isFeishuGroupMessage(incoming) && (this.groupAccess.error() || this.groupAccess.isSenderBlocked(incoming)
+        || !this.isFeishuGroupMemberRegistered(incoming) || !this.channels.getCapabilities(target.channelId).group)) return "群权限已变化。";
+      const {command, args = []} = control;
+      if (command === "keep") return;
+      const current = session && this.state.getSession(session)?.status;
+      if (command === "stop" && (!turn || !current || !("turnId" in current) || current.turnId !== turn)) {
+        return "原任务已结束，请重新查看状态。";
+      }
+      if (this.isCompactRunning(key) && command !== "status") return COMPACT_RUNNING_MESSAGE_REJECT_TEXT;
+      const targetNow = replyTargetFromMessage(incoming);
+      const run = async () => {
+        if (command === "page") {
+          if (incoming.conversation.kind === "direct") await this.sessionFlow.handleSessionSelectionReply(incoming, targetNow, args[0] ?? "");
+          return;
+        }
+        await this.commandRouter.handle(incoming, targetNow, command, args, [`/${command}`, ...args].join(" "));
+      };
+      void withTrace(run).catch((error) => {
+        diagnostic("queue.failed", {route:key,error});
+        return this.delivery.sendText(targetNow, "操作失败，请在本机查看日志。");
+      });
+      return undefined;
+    };
   }
 
   private isManagedGroupTarget(target: ChannelTarget): boolean {

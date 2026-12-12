@@ -17,7 +17,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 
+export interface Control {
+  label: string;
+  command: "status" | "stop" | "goal" | "compact" | "cancel" | "model" | "permission" | "code" | "plan" | "keep" | "resume" | "page";
+  args?: string[];
+}
+
 export interface BridgeDeliveryOptions {
+  bindControl?(target: ChannelTarget): (control: Control) => string | undefined;
   authorizeMedia?(target: ChannelTarget): boolean;
   auditMedia?(target: ChannelTarget, media: ChannelMedia, outcome: "allowed" | "denied" | "failed", messageId?: string): void;
   channels: ChannelRegistry;
@@ -43,7 +50,7 @@ export class BridgeDelivery {
   private readonly toolProgressSendSuppressedUntil = new Map<string, number>();
   private readonly toolProgressSendSuppressionReason = new Map<string, string>();
 
-  constructor(options: BridgeDeliveryOptions) {
+  constructor(private readonly options: BridgeDeliveryOptions) {
     this.channels = options.channels;
     this.authorizeMedia = options.authorizeMedia;
     this.auditMedia = options.auditMedia;
@@ -65,6 +72,25 @@ export class BridgeDelivery {
   }
 
   clearFailedReplies() { this.failed.clear(); }
+
+  async offerControls(target: ChannelTarget, title: string, body: string, actions: Control[]): Promise<boolean> {
+    const adapter = this.channels.get?.(target.channelId);
+    if (!adapter?.sendControls || !this.options.bindControl || !actions.length) return false;
+    const invoke = this.options.bindControl(target);
+    try {
+      return await adapter.sendControls(target, {
+        title, body, labels:actions.map((a) => a.label),
+        invoke: (i) => actions[i] ? invoke(actions[i]) : "操作已失效。",
+      });
+    } catch (error) {
+      diagnostic("delivery.failed", { channelId:target.channelId, error });
+      return false;
+    }
+  }
+
+  async sendControls(target: ChannelTarget, title: string, body: string, actions: Control[]) {
+    if (!await this.offerControls(target, title, body, actions)) await this.sendText(target, body);
+  }
 
   pages(target: ChannelTarget, text: string, ref?: string): string[] {
     return this.channels.get?.(target.channelId)?.textPages?.(target, text, ref) ?? [text];

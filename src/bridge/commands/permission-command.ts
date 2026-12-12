@@ -30,7 +30,11 @@ export async function handlePermissionCommand(
   const sessionId = binding?.sessionId;
   const rawMode = args[0]?.toLowerCase();
   if (!rawMode) {
-    await options.delivery.sendText(target, options.statusText.permissionText(sessionId));
+    await options.delivery.sendControls(target, "权限设置", options.statusText.permissionText(sessionId), [
+      {label:"手动审批",command:"permission",args:["approval"]},
+      {label:"了解自动审阅",command:"permission",args:["approve-for-me"]},
+      {label:"查看完全权限风险",command:"permission",args:["full"]},
+    ]);
     return;
   }
   if (rawMode === "approval" || rawMode === "approve" || rawMode === "safe" || rawMode === "审批") {
