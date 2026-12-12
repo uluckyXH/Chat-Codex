@@ -926,6 +926,7 @@ export class WeixinAdapter implements ChannelAdapter {
         timeoutMs: this.mediaRequestTimeoutMs,
         signal: this.abortController.signal,
       });
+      this.abortController.signal.throwIfAborted();
       const saved = await saveInboundMedia({
         message,
         attachment: {
@@ -945,6 +946,7 @@ export class WeixinAdapter implements ChannelAdapter {
         error: undefined,
       };
     } catch (error) {
+      if (this.abortController.signal.aborted) throw error;
       return {
         ...attachment,
         downloadState: "failed",

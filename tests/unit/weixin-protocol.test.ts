@@ -79,3 +79,25 @@ test("Weixin external cancellation remains AbortError and new metadata identifie
   assert.equal(body?.base_info.bot_agent, `Chat-Codex/${chatCodexVersion()}`);
   assert.equal(headers?.get("iLink-App-ClientVersion"), "132106");
 });
+
+test("Weixin binary downloads cancel stalled bodies and preserve ordered nonempty chunks", async () => {
+  let cancelled = false;
+  const api = new WeixinApiClient({mediaIdleTimeoutMs:20,fetch:async(url)=>{
+    const stalled = String(url).endsWith("/stalled");
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(Uint8Array.from([1,2]));
+        controller.enqueue(new Uint8Array());
+        if (!stalled) {
+          controller.enqueue(Uint8Array.from([3,4]));
+          controller.close();
+        }
+      },
+      cancel(){ cancelled=true; },
+    }));
+  }});
+  const good = await api.fetchBinary({url:"https://example.invalid/good"});
+  assert.deepEqual([...good.body],[1,2,3,4]);
+  await assert.rejects(api.fetchBinary({url:"https://example.invalid/stalled"}),/长时间没有收到数据/);
+  assert.equal(cancelled,true);
+});

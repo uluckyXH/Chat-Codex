@@ -20,6 +20,7 @@ import type {
 export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>;
 
 export interface WeixinApiClientOptions {
+  mediaIdleTimeoutMs?: number;
   baseUrl?: string;
   fetch?: FetchLike;
   channelVersion?: string;
@@ -28,6 +29,7 @@ export interface WeixinApiClientOptions {
 }
 
 export class WeixinApiClient {
+  private readonly mediaIdleTimeoutMs: number;
   private readonly baseUrl: string;
   private readonly fetchImpl: FetchLike;
   private readonly channelVersion: string;
@@ -35,6 +37,7 @@ export class WeixinApiClient {
   private readonly appId: string;
 
   constructor(options: WeixinApiClientOptions = {}) {
+    this.mediaIdleTimeoutMs = options.mediaIdleTimeoutMs ?? 30_000;
     this.baseUrl = options.baseUrl ?? "https://ilinkai.weixin.qq.com";
     this.fetchImpl = options.fetch ?? fetch;
     this.channelVersion = options.channelVersion ?? WEIXIN_PROTOCOL_VERSION;
@@ -208,7 +211,7 @@ export class WeixinApiClient {
     return this.fetchWithTimeout(params.url, { method: "GET" }, params.timeoutMs, async (response) => {
       if (!response.ok) throw new Error(`fetch binary ${response.status}: ${await response.text()}`);
       return {
-        body: Buffer.from(await response.arrayBuffer()),
+        body: await readMediaBody(response, this.mediaIdleTimeoutMs),
         contentType: response.headers.get("content-type") ?? undefined,
       };
     }, params.signal);
@@ -322,6 +325,30 @@ export class WeixinApiClient {
       "iLink-App-Id": this.appId,
       "iLink-App-ClientVersion": String(buildClientVersion(this.channelVersion)),
     };
+  }
+}
+
+async function readMediaBody(response: Response, idleMs: number): Promise<Buffer> {
+  if (!response.body || idleMs <= 0) return Buffer.from(await response.arrayBuffer());
+  const reader = response.body.getReader();
+  const parts: Buffer[] = [];
+  let stalled = false;
+  const timer = setTimeout(() => {
+    stalled = true;
+    void reader.cancel().catch(() => undefined);
+  }, idleMs);
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (stalled) throw new Error("微信媒体下载长时间没有收到数据。");
+      if (done) return Buffer.concat(parts);
+      if (!value.byteLength) continue;
+      parts.push(Buffer.from(value));
+      timer.refresh();
+    }
+  } finally {
+    clearTimeout(timer);
+    reader.releaseLock();
   }
 }
 
