@@ -478,6 +478,7 @@ export class Bridge {
 
   async stop(): Promise<void> {
     this.stopping = true;
+    this.routeQueue.abortAll();
     this.routeSteering.clearAll();
     this.pendingMedia.clearAll();
     this.pendingInput.clearAll();

@@ -40,11 +40,23 @@ export class AssistantMessages {
     }
     if (this.completed.has(key) && previous) return previous;
     const phase = messagePhaseValue(item.phase) ?? previous?.phase;
-    const delivery = item.delivery === "async" ? "async" : previous?.delivery;
-    const questions = Array.isArray(item.questions) ? item.questions.map((value) => {
-      const question = objectValue(value);
-      return { title: stringValue(question.title) ?? "", options: arrayValue(question.options).filter((value): value is string => typeof value === "string") };
-    }).filter((question) => question.title) : previous?.questions;
+    let delivery: CodexAssistantMessage["delivery"] = item.delivery === "async" ? "async" : previous?.delivery;
+    let questions = previous?.questions;
+    if (Array.isArray(item.questions)) {
+      questions = [];
+      for (const value of item.questions) {
+        const q = objectValue(value);
+        const title = stringValue(q.title);
+        const options = q.options ?? [];
+        if (!title?.trim() || !Array.isArray(options) || options.some((label) => typeof label !== "string" || !label.trim())) {
+          // Never shift the positional identity of a later question or option.
+          questions = undefined;
+          delivery = "async";
+          break;
+        }
+        questions.push({title, options});
+      }
+    }
     const message: CodexAssistantMessage = {
       ...(itemId ? { itemId } : {}),
       text: typeof item.text === "string" ? item.text : previous?.text ?? "",

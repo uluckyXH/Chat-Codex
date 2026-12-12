@@ -1,6 +1,7 @@
 export interface CodexProtocolStatus {
   mode: "app-server";
   initialized: boolean;
+  connection?: "idle" | "connecting" | "ready" | "failed";
   serverUserAgent?: string;
   schemaBaseline: string;
   /** Handshake success is not a model or channel delivery test. */

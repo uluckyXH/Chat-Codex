@@ -86,7 +86,12 @@ export class AppServerRpcClient {
   }
 
   getProtocolStatus(): CodexProtocolStatus {
-    return protocolStatus(this.serverUserAgent, this.handshakeComplete && Boolean(this.child));
+    const ready = this.handshakeComplete && Boolean(this.child);
+    return {
+      ...protocolStatus(this.serverUserAgent, ready),
+      connection: ready ? "ready" : this.initialized ? "connecting"
+        : !this.stopping && this.lastTransportDiagnostic ? "failed" : "idle",
+    };
   }
 
   serverRequestKey(id: string | number): string {

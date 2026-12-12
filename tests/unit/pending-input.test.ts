@@ -234,3 +234,20 @@ test("explicit free input can be numeric and the first responder owns the draft"
   await manager.handleMessage({...input,rawText:"/a1",message:{...input.message,id:"c"}});
   assert.deepEqual(codex.answers[0]?.response.answers.free?.answers,["user_note: 2027"]);
 });
+
+test("a reply quoting an expired question cannot consume the new question",async()=>{
+  const codex=new InputCapableCodexAdapter();
+  const sent=delivery();
+  let n=0;
+  sent.deliverText=async()=>({channelId:"mock",messageId:"r"+(++n),deliveredAt:"now"});
+  const manager=new BridgePendingInputManager({codex,delivery:sent});
+  const first=startInput("r","s","t","first");
+  await manager.start(first);
+  await manager.handleMessage({...first,rawText:"/a1"});
+  const second=startInput("r","s","new","next");
+  await manager.start(second);
+  await manager.handleMessage({...second,rawText:"/a1",message:{...second.message,quotedMessage:{messageId:"r1",text:"old prompt"}}});
+  assert.equal(codex.answers.length,1);
+  assert.equal(manager.has("r"),true);
+  manager.clearAll();
+});

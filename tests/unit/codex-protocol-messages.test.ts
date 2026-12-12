@@ -145,3 +145,14 @@ test("deferred history reads only the exact item in the requested turn",async()=
   assert.equal(message,"complete");
   assert.deepEqual(calls,["thread/turns/list","thread/items/list","thread/items/read"]);
 });
+
+test("malformed async options cannot silently renumber a selection", async () => {
+  const {queue,notify} = fixture();
+  notify("item/completed",{item:{type:"agentMessage",id:"m",text:"plain fallback",delivery:"async",
+    questions:[{title:"which?",options:["A",null,"C"]}]}});
+  notify("turn/completed",{turn:{status:"completed"}});
+  const events=await collect(queue);
+  const item=events.find(e=>e.type==="assistant.message")!;
+  assert.equal(item.message.text,"plain fallback");
+  assert.equal(item.message.questions,undefined);
+});

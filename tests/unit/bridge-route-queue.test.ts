@@ -621,3 +621,20 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1000): Promise<void
   }
   throw new Error("timed out waiting for condition");
 }
+
+test("stopping a route while a session is opening cancels it without affecting a second route", async () => {
+  const f = routeQueueFixture({});
+  let release!: () => void;
+  const delay = new Promise<void>((resolve) => { release = resolve; });
+  const start = f.codex.startSession.bind(f.codex);
+  f.codex.startSession = async (input) => {
+    if (input.routeKey === "a") await delay;
+    return start(input);
+  };
+  await f.queue.enqueuePrompt(message("a","first"),target("a"),"first");
+  await f.queue.enqueuePrompt(message("b","second"),target("b"),"second");
+  f.queue.abortRoute("a");
+  release();
+  await f.queue.waitForWorkers();
+  assert.deepEqual(f.codex.runs.map((r) => r.prompt),["second"]);
+});

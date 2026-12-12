@@ -187,6 +187,11 @@ export class BridgeRouteQueue {
     this.abortControllers.get(routeKey)?.abort();
   }
 
+  abortAll(): void {
+    for (const controller of this.abortControllers.values()) controller.abort();
+    for (const queue of this.queues.values()) queue.length = 0;
+  }
+
   async waitForWorkers(): Promise<void> {
     if (this.workers.size > 0) {
       await Promise.all([...this.workers.values()]);

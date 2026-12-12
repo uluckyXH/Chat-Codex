@@ -707,7 +707,9 @@ export class AppServerCodexAdapter implements CodexAdapter {
   }
 
   private ensureStarted(): Promise<void> {
-    return this.rpc.start();
+    return this.rpc.start().catch((cause) => {
+      throw new Error("Codex 连接失败，本次任务尚未提交。请检查本机日志后重试。", {cause});
+    });
   }
 
   private async request<T = unknown>(

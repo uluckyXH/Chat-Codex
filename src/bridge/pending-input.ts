@@ -72,6 +72,7 @@ export class BridgePendingInputManager {
   private readonly optionalByRoute = new Map<string, Map<string, PendingInputState>>();
 
   private readonly recentlyResolvedByRoute = new Map<string, RecentlyResolvedInput>();
+  private readonly closedReceipts = new Map<string, number>();
 
   constructor(private readonly options: BridgePendingInputOptions) {
     this.codex = options.codex;
@@ -228,6 +229,10 @@ export class BridgePendingInputManager {
     const respond = async (text: string) => { await this.delivery.sendText(target, text); return true; };
     let command = parseAnswer(input.rawText);
     const text = input.rawText.trim();
+    if (quote && !quoted && (command || /^[1-9]$/.test(text))
+      && (this.closedReceipts.get(JSON.stringify([route, quote])) ?? 0) > Date.now()) {
+      return respond(`${interactionHeader("expired")}\n请用 /q 查看当前待答问题。`);
+    }
     if (!command && !message.attachments?.length && /^[1-9]$/.test(text) && !this.options.hasApproval?.(route)) {
       const sheet = quote ? quoted : sheets.length === 1 ? sheets[0] : undefined;
       if (sheet?.digit && sheet.displayed && (!this.recentlyResolved(route) || quoted) && Number(text) <= sheet.request.questions[0]!.options.length) {
@@ -368,6 +373,7 @@ export class BridgePendingInputManager {
     this.optionalByRoute.clear();
     this.queuedByRoute.clear();
     this.recentlyResolvedByRoute.clear();
+    this.closedReceipts.clear();
   }
 
   private async complete(pending: PendingInputState): Promise<void> {
@@ -434,6 +440,11 @@ export class BridgePendingInputManager {
   }
 
   private clearPending(pending: PendingInputState, status: "submitted" | "expired" | "unknown" = pending.resolving ? "submitted" : "expired"): void {
+    for (const receipt of pending.receipts) {
+      this.closedReceipts.set(JSON.stringify([pending.routeKey, receipt]), Date.now() + DEFAULT_TIMEOUT_MS);
+      if (this.closedReceipts.size > 512) this.closedReceipts.delete(this.closedReceipts.keys().next().value!);
+    }
+    diagnostic("interaction.resolved", {route:pending.routeKey,session:pending.request.sessionId,turn:pending.request.turnId});
     this.delivery.closeQuestion(pending.target, pending.ref, status);
     if (pending.timer) clearTimeout(pending.timer);
     if (pending.selector !== undefined) {
