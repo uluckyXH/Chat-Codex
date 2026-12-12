@@ -35,8 +35,16 @@ export async function resolveApproval(
     if (current.routeKey !== input.routeKey) throw new Error(`审批请求 ${input.approvalKey} 不属于当前会话`);
     const decision = normalizeApprovalDecision(current, input.decision);
     if (!decision) throw new Error(unsupportedApprovalDecisionText(current, input.decision));
-    const pending = options.approvals.decide(input.approvalKey, input.routeKey, decision);
-    await options.codex.resolveApproval?.(pending.adapterApprovalId ?? pending.approvalKey, decision);
+    if (!options.codex.resolveApproval) return { ok:false, text:"当前 Codex 不支持审批回写。" };
+    const pending = options.approvals.beginResolution(input.approvalKey, input.routeKey, decision, current.requestedBy);
+    try {
+      await options.codex.resolveApproval(pending.adapterApprovalId ?? pending.approvalKey, decision);
+      options.approvals.finishResolution(input.approvalKey, "resolved");
+    } catch (error) {
+      const unsent = (error as { definitelyNotSent?: boolean })?.definitelyNotSent === true;
+      options.approvals.finishResolution(input.approvalKey, unsent ? "pending" : "uncertain");
+      return {ok:false,text:unsent ? "审批尚未发出，可重新尝试。" : "审批回写结果待核实，请在本机检查，暂不重复提交。"};
+    }
     return {
       ok: true,
       text: approvalResolutionText(pending, decision),

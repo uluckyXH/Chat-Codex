@@ -2219,6 +2219,18 @@ test("Bridge retries approval notifications until one is delivered", async () =>
   assert.ok(deliveredApprovals[0].text.includes("/OK 通过当前审批"));
 });
 
+test("permanently undeliverable approvals fail closed after a bounded number of attempts", async () => {
+  const channel = new ApprovalFlakyChannelAdapter(Number.POSITIVE_INFINITY);
+  const codex = new MockCodexAdapter();
+  const bridge = new Bridge({channel,codex,cwd:process.cwd(),approvalSendRetryDelayMs:1});
+  await bridge.start();
+  await channel.emitText("approval");
+  await bridge.waitForIdle();
+  assert.equal(channel.approvalAttempts, 3);
+  assert.deepEqual(codex.resolvedApprovals.map(a=>a.decision), ["deny"]);
+  await bridge.stop();
+});
+
 test("Bridge stops retrying approval notification after approval is resolved", async () => {
   const channel = new ApprovalFlakyChannelAdapter(Number.POSITIVE_INFINITY);
   const codex = new MockCodexAdapter();

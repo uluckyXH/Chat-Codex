@@ -209,6 +209,7 @@ export type ChannelMessageHandler = (message: ChannelMessage) => Promise<void>;
 export type ChannelApprovalActionHandler = (action: ChannelApprovalAction) => Promise<ChannelApprovalActionResult>;
 
 export interface ChannelAdapter {
+  readonly retriesTextInternally?: boolean;
   sendControls?(target: ChannelTarget, controls: ChannelControls): Promise<boolean>;
   textPages?(target: ChannelTarget, text: string, questionRef?: string): string[];
   acceptContext?(message: ChannelMessage, sessionId?: string): void;

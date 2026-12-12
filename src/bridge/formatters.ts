@@ -643,6 +643,7 @@ export function formatPendingApprovalStatus(approval: PendingApproval | undefine
 export function formatApprovalKindForUser(kind: string): string {
   switch (kind) {
     case "command": return "命令执行";
+    case "human_command": return "人工单次确认";
     case "terminal_input": return "终端输入";
     case "file_change": return "文件变更";
     case "permissions": return "权限变更";

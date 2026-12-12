@@ -121,6 +121,7 @@ const WEIXIN_DELIVERY_POLICY: ChannelDeliveryPolicy = {
 };
 
 export class WeixinAdapter implements ChannelAdapter {
+  readonly retriesTextInternally = true;
   readonly id: string;
   readonly label = "Weixin Adapter";
   private readonly sourceVersion: string;

@@ -5,6 +5,7 @@ import { groupSenderRole } from "../group-access/policy.js";
 import { withCodexInputText } from "../codex/input.js";
 import { textWithQuotedMessage } from "./quoted-message.js";
 import { ApprovalManager } from "../approvals/approval-manager.js";
+import { normalizeApprovalDecision } from "../approvals/approval-policy.js";
 import type { ApprovalDecision } from "../approvals/types.js";
 import type { CodexRunPolicyStatus } from "../codex/codex-cli.js";
 import type { CodexAdapter, CodexCollaborationMode, CodexProgressKind, CodexPromptInput } from "../codex/types.js";
@@ -157,6 +158,23 @@ export class Bridge {
     });
     this.groupAccess = new GroupAccessService({ state: this.state });
     this.delivery = new BridgeDelivery({
+      declineUndelivered: async (pending) => {
+        const decision = normalizeApprovalDecision(pending, "deny");
+        if (!decision || !this.codex.resolveApproval) {
+          await this.codex.cancel?.(pending.sessionId);
+          this.approvals.cancelTurn(pending.routeKey, pending.sessionId, pending.turnId, "审批提示无法投递");
+          return;
+        }
+        const key = pending.approvalKey;
+        this.approvals.beginResolution(key, pending.routeKey, decision, "bridge");
+        try {
+          await this.codex.resolveApproval(pending.adapterApprovalId ?? key, decision);
+          this.approvals.finishResolution(key, "resolved");
+        } catch (error) {
+          this.approvals.finishResolution(key, "uncertain");
+          diagnostic("queue.failed", {route:pending.routeKey,error});
+        }
+      },
       bindControl: (target) => this.bindControl(target),
       channels: this.channels,
       approvals: this.approvals,

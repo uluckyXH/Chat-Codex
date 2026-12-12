@@ -24,6 +24,7 @@ export interface Control {
 }
 
 export interface BridgeDeliveryOptions {
+  declineUndelivered?(pending: PendingApproval): Promise<void>;
   bindControl?(target: ChannelTarget): (control: Control) => string | undefined;
   authorizeMedia?(target: ChannelTarget): boolean;
   auditMedia?(target: ChannelTarget, media: ChannelMedia, outcome: "allowed" | "denied" | "failed", messageId?: string): void;
@@ -181,64 +182,45 @@ export class BridgeDelivery {
     const text = `${interactionHeader("approval")}\n\n${body}`;
     const approvalRequest = channelApprovalRequestFromPending(pending);
     if (group) approvalRequest.availableDecisions = approvalRequest.availableDecisions.filter((d) => d !== "approve-session");
-    let failures = 0;
-    while (this.isApprovalStillPending(routeKey, pending.approvalKey)) {
-      const cardCapable = Boolean(
-        approvalRequest.availableDecisions.length > 0
-        && this.channels.get?.(target.channelId)?.sendApprovalRequest,
-      );
+    const adapter = this.channels.get?.(target.channelId);
+    const active = () => this.isApprovalStillPending(routeKey, pending.approvalKey);
+    if (active() && approvalRequest.availableDecisions.length && adapter?.sendApprovalRequest) {
       try {
-        if (cardCapable) {
-          const cardResult = await this.channels.sendApprovalRequest?.(target, approvalRequest);
-          if (cardResult) {
-            try { this.transcript?.outbound(target, text, cardResult); }
-            catch { this.logger.warn("channel approval transcript unavailable"); }
-            return;
-          }
+        const result = await this.channels.sendApprovalRequest?.(target, approvalRequest);
+        if (result) {
+          try { this.transcript?.outbound(target, text, result); }
+          catch { this.logger.warn("channel approval transcript unavailable"); }
+          return;
         }
-        await this.deliverText(target, text);
-        return;
       } catch (error) {
-        const errorText = error instanceof Error ? error.message : String(error);
         if (error instanceof ChannelDeliveryUnknownError) {
           this.logger.warn("审批消息送达结果未知，请在本机核实。");
           return;
         }
-        if (cardCapable) {
-          this.logger.warn("approval card send failed; falling back to text", {
-            ...deliveryLogMeta(target),
-            approvalKey: pending.approvalKey,
-            error: errorText,
-          });
-          try {
-            await this.deliverText(target, text);
-            return;
-          } catch (fallbackError) {
-            if (fallbackError instanceof ChannelDeliveryUnknownError) return;
-            failures += 1;
-            this.logger.warn("approval message send failed", {
-              ...deliveryLogMeta(target),
-              approvalKey: pending.approvalKey,
-              failures,
-              retryInMs: this.approvalSendRetryDelayMs,
-              error: fallbackError instanceof Error ? fallbackError.message : String(fallbackError),
-            });
-          }
-          if (!this.isApprovalStillPending(routeKey, pending.approvalKey)) return;
-          await sleep(this.approvalSendRetryDelayMs);
-          continue;
-        }
-        failures += 1;
-        this.logger.warn("approval message send failed", {
-          ...deliveryLogMeta(target),
-          approvalKey: pending.approvalKey,
-          failures,
-          retryInMs: this.approvalSendRetryDelayMs,
-          error: error instanceof Error ? error.message : String(error),
-        });
+        this.logger.warn("approval card send failed; falling back to text", { ...deliveryLogMeta(target), approvalKey:pending.approvalKey });
       }
-      if (!this.isApprovalStillPending(routeKey, pending.approvalKey)) return;
-      await sleep(this.approvalSendRetryDelayMs);
+    }
+    // Never restart a completed page or stack a second retry loop on the adapter's budget.
+    const attempts = adapter?.retriesTextInternally ? 1 : 3;
+    for (const page of this.pages(target, text)) {
+      for (let attempt = 1; attempt <= attempts; attempt++) {
+        if (!active()) return;
+        try {
+          await this.deliverText(target, page);
+          break;
+        } catch (error) {
+          if (error instanceof ChannelDeliveryUnknownError) {
+            this.logger.warn("审批消息送达结果未知，请在本机核实。");
+            return;
+          }
+          this.logger.warn("approval message send failed", { ...deliveryLogMeta(target), approvalKey:pending.approvalKey, attempt });
+          if (attempt === attempts) {
+            if (active()) await this.options.declineUndelivered?.(pending);
+            return;
+          }
+          await sleep(this.approvalSendRetryDelayMs);
+        }
+      }
     }
   }
 
