@@ -2,6 +2,19 @@
 
 这个目录存放 Chat-Codex 的设计和执行依据。后续开发时先读本文档，再进入具体需求或技术设计。
 
+## 2026-12-12 新版适配
+
+从[开发计划与验收顺序](2026-12-12-adaptation-plan.zh-CN.md)开始。已完成参考更新与[本地基线复现](../reports/tests/2026-12-12-adaptation-baseline.md)。下列设计中的新命令、卡片、日志和恢复机制尚待开发。
+
+| 设计 | 主要内容 |
+| --- | --- |
+| [Codex CLI 0.177.3 协议](2026-12-12-codex-protocol-design.zh-CN.md) | 默认与实验协议、人工审批、异步消息、计划和历史 |
+| [启动后的第一条回复](2026-12-12-first-reply-design.zh-CN.md) | 握手恢复、乱序通知、任务去重、渠道回执与补发 |
+| [本机日志与崩溃诊断](2026-12-12-runtime-logs-design.zh-CN.md) | `~/.chat-codex/logs/`、按编号查找、隐私和轮转 |
+| [共用问答流程](2026-12-12-question-flow-design.zh-CN.md) | [消息类型与操作引导](2026-12-12-question-flow-design.zh-CN.md#消息类型与操作引导)、水果题重复与双重编号、动态题数、整组和逐题作答 |
+| [微信适配](2026-12-12-weixin-design.zh-CN.md) | [微信提示框](2026-12-12-weixin-design.zh-CN.md#微信提示框)、稳定版与 beta 差异、空响应、超时、游标和附件恢复 |
+| [飞书交互卡片与 SDK](2026-12-12-feishu-design.zh-CN.md) | 表单、审批、群权限、回调兼容和独立打包 |
+
 ## 文档用途
 
 - `releases/v0.1.7.zh-CN.md`

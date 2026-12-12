@@ -10,17 +10,31 @@
 - `openclaw-weixin-npm/` 和 `openclaw-lark-npm/` 被 Git 忽略。
 - 不下载完整 OpenClaw 源码；只下载需要参考的通讯渠道插件源码或插件 npm 包。
 
+## 2026-12-12 复核
+
+本轮[开发计划](../docs/2026-12-12-adaptation-plan.zh-CN.md)和[核验报告](../reports/tests/2026-12-12-adaptation-baseline.md)区分参考版本、已安装依赖和功能验收。下表各包均已将本地 tarball 的 SHA-512 与该版本 npm `dist.integrity` 对照。稳定插件复用已下载的包，预发布插件及候选 SDK 仅作隔离对比。
+
+| npm 包 | 版本与用途 | 本地解包路径 | tarball SHA-256 |
+| --- | --- | --- | --- |
+| [@tencent-weixin/openclaw-weixin](https://registry.npmjs.org/@tencent-weixin/openclaw-weixin/2.4.10) | 2.4.10，latest | `openclaw-weixin-npm/extracted/openclaw-weixin-2.4.10/` | `69dd18af16a992edbe3700d244f9591ab52f5f58abfe976a9f1250bd8eacdbbb` |
+| [微信 beta](https://registry.npmjs.org/@tencent-weixin/openclaw-weixin/3.0.0-beta-1) | 3.0.0-beta-1 | `openclaw-weixin-npm/extracted/openclaw-weixin-3.0.0-beta-1/` | `8768bbcbd41fd29e5adee2cb1e7c9ec46de368bfa3d1d245a65d3d8fb164064d` |
+| [@larksuite/openclaw-lark](https://registry.npmjs.org/@larksuite/openclaw-lark/2026.7.16) | 2026.7.16，latest | `openclaw-lark-npm/extracted/openclaw-lark-2026.7.16/` | `1d69f11ede0af19cef48e1f80abb98e35b7f34e8f9df7942527551c8824a61fa` |
+| [飞书 beta](https://registry.npmjs.org/@larksuite/openclaw-lark/2026.8.5-beta.0) | 2026.8.5-beta.0 | `openclaw-lark-npm/extracted/openclaw-lark-2026.8.5-beta.0/` | `a2d30633e248b1181fe864eea71d2acf6178cc466947ca25ca9288485db9cef4` |
+| [@larksuiteoapi/node-sdk](https://registry.npmjs.org/@larksuiteoapi/node-sdk/1.77.0) | 1.77.0，latest | `openclaw-lark-npm/extracted/node-sdk-1.77.0/` | `c5e0ea043bf16d42d93d3af0e6fd07d1fcb3158713e9433682e9fa06c71b0ae1` |
+
+复核时用 `npm view <包名> dist-tags --json --registry=https://registry.npmjs.org` 区分 latest 和 beta。按下文的 `npm pack --ignore-scripts` 方式固定版本，解包到独立目录。微信重点对照 `CHANGELOG.zh_CN.md` 和 `src/api/api.ts`，飞书重点对照 `src/tools/ask-user-question.js` 和 `src/channel/event-handlers.js`。实际服务继续使用项目自己的 adapter。
+
 ## 微信插件源码
 
 本项目只参考 `@tencent-weixin/openclaw-weixin` 这个 npm 包里的微信通讯能力，不需要下载完整 OpenClaw 源码，也不依赖 OpenClaw CLI、gateway、host runtime 或 channel runtime。
 
 - 包名：`@tencent-weixin/openclaw-weixin`
 - 当前源码协议基线及默认上报 `channel_version`：`2.4.10`；已安装／运行中的旧程序须重新构建和重启才生效
-- 最新已审阅稳定包：`2.4.10`（2026-10-15 再次查询 npm `latest`）；ID／回执／引用／收发实现与测试见[实施文档](../docs/2026-10-15-weixin-2.4.10-protocol-implementation.zh-CN.md)
-- npm `beta`：`2.4.9-beta.0`（同日查询，版本低于当前 stable）
+- 2026-12-12 复核 npm latest 仍为 `2.4.10`。ID、回执、引用和收发测试见[实施文档](../docs/2026-10-15-weixin-2.4.10-protocol-implementation.zh-CN.md)
+- npm beta 已从 10 月的 `2.4.9-beta.0` 变为 `3.0.0-beta-1`，选择性跟进见[微信适配设计](../docs/2026-12-12-weixin-design.zh-CN.md)
 - 本地临时目录：`openclaw-weixin-npm/`
-- 最新解包源码：`openclaw-weixin-npm/extracted/openclaw-weixin-2.4.10/`；保留 `2.4.6/` 供对照
-- 本轮评估：[2026-10-15 微信发送失败排查与方案](../docs/2026-10-15-weixin-prepare-failed-analysis.zh-CN.md)
+- 稳定包解压至 `openclaw-weixin-npm/extracted/openclaw-weixin-2.4.10/`，保留旧版供对照
+- 历史评估见[2026-10-15 微信发送失败排查与方案](../docs/2026-10-15-weixin-prepare-failed-analysis.zh-CN.md)
 - 后续设计：[微信／飞书长文本投递与新版适配](../docs/2026-10-15-channel-long-text-delivery-design.zh-CN.md)，长文本／通用发送恢复仍待实施；微信新版协议工作单独验收
 - 摘要链路补充：[OpenClaw 中途摘要到微信](../docs/2026-10-15-openclaw-weixin-commentary-analysis.zh-CN.md)。仅定向读取宿主 main `72cc53bfce336777f23fbe941af10ad9abe4d8ae` 的事件转换与分发文件，未下载完整仓库，也不引入宿主依赖。
 
@@ -61,17 +75,17 @@ shasum -a 256 openclaw-weixin-npm/tencent-weixin-openclaw-weixin-2.4.10.tgz
 - 源码仓库：`https://github.com/larksuite/openclaw-lark`
 - npm 包名：`@larksuite/openclaw-lark`
 - npm 包页面：`https://www.npmjs.com/package/@larksuite/openclaw-lark`
-- 当前已审阅 npm latest：`2026.7.16`（2026-10-15 查询）
-- npm beta：`2026.8.5-beta.0`（仅记录，不作为稳定版基线）
+- 2026-12-12 复核 npm latest 仍为 `2026.7.16`
+- npm beta `2026.8.5-beta.0` 已做表单回调源码对比，稳定版基线保持不变
 - 当前 npm tarball：`https://registry.npmjs.org/@larksuite/openclaw-lark/-/openclaw-lark-2026.7.16.tgz`
 - 本地临时源码目录：`references/openclaw-lark/`
-- 2026-10-15 Git 更新：`6d95621526c37fb8952953bfb9264ac185cedcdb` → `dde0be3680d6fd5443cab426c8f4b3216266346a`，与本次 fetch 的 `origin/main` 一致
+- 2026-12-12 执行快进拉取后，HEAD 仍为 `dde0be3680d6fd5443cab426c8f4b3216266346a`，与此次 `origin/main` 一致。10 月由 `6d95621526c37fb8952953bfb9264ac185cedcdb` 更新到此提交
 - 注意：该 Git HEAD 的 `package.json` 仍为 `2026.7.9`；发布版比较使用 npm 包，不能混用版本号
 - 本地 npm 解包目录：`openclaw-lark-npm/extracted/openclaw-lark-2026.7.16/`；旧版目录保留
 - 本地 tarball 文件名：`larksuite-openclaw-lark-2026.7.16.tgz`
 - 当前 tarball SHA-256：`1d69f11ede0af19cef48e1f80abb98e35b7f34e8f9df7942527551c8824a61fa`
 - Chat-Codex 当前仍直接使用 `@larksuiteoapi/node-sdk@1.71.1`，本次仅更新参考资料
-- 2026-10-15 查询 SDK npm latest 为 `1.75.0`；仅核实元数据，尚未升级、下载审计或验证兼容性，计划见[长文本与新版适配设计](../docs/2026-10-15-channel-long-text-delivery-design.zh-CN.md)
+- SDK npm latest 从 10 月的 `1.75.0` 变为 `1.77.0`。本轮已下载核验并在隔离副本中测试，升级与发布验证见[飞书卡片与 SDK 设计](../docs/2026-12-12-feishu-design.zh-CN.md)
 
 在项目根目录执行：
 
@@ -120,7 +134,11 @@ git -C references/openai-codex pull --ff-only
 git -C references/openai-codex log -1 --format='%H %cI %s'
 ```
 
-2026-10-15 已从 `92bc601ad60542c92bf0bb1e7a2eb70b84ac49d2` 更新到 `bb64b894fd67158be0f874872e6d7bfe717e7368`（提交时间：2026-10-15 11:48:33，北京时间），与本次 fetch 的 `origin/main` 一致。此操作只更新参考仓库，不升级实际运行的 Codex CLI，也不表示完成所有新版协议适配。
+**2026-12-12** 在干净的 main 上执行 `git pull --ff-only --no-rebase`，从 `bb64b894fd67158be0f874872e6d7bfe717e7368` 更新到 [`640a5d9e2442628656617620ff45059c2c2aacc2`](https://github.com/openai/codex/commit/640a5d9e2442628656617620ff45059c2c2aacc2)（提交时间为北京时间 2026-12-12 16:40:08）。HEAD 与本次拉取的 `origin/main` 一致，工作区干净。本机 shell CLI 与 npm latest 均为 `0.177.3`，alpha 为 `0.178.0-alpha.3`。默认和实验导出与主线分别核对，详见[本轮协议设计](../docs/2026-12-12-codex-protocol-design.zh-CN.md)。更新参考不会升级运行中的 CLI。
+
+### 2026-10-15 历史基线
+
+当日从 `92bc601ad60542c92bf0bb1e7a2eb70b84ac49d2` 更新到 `bb64b894fd67158be0f874872e6d7bfe717e7368`（提交时间为北京时间 2026-10-15 11:48:33）。
 
 同日后续重新 fetch，HEAD 与 origin/main 仍一致，参考工作区干净。本机 shell CLI 为 `0.162.1`，当次 npm latest 同为 `0.162.1`、alpha 为 `0.163.0-alpha.11`。已从本机 CLI 导出默认和 experimental TypeScript schema；本项目启用了 experimentalApi。原审计见[能力审计](../docs/2026-10-15-codex-cli-compatibility-audit.zh-CN.md)，本批中间件适配及真实 CLI 只读验证已完成，见[实施进度](../docs/2026-10-15-codex-cli-protocol-implementation.zh-CN.md)。真实模型／渠道场景单列验收。
 
