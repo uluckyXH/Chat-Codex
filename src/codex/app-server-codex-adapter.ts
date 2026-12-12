@@ -387,14 +387,15 @@ export class AppServerCodexAdapter implements CodexAdapter {
     }
   }
 
-  async steer(sessionId: string, prompt: CodexPromptInput): Promise<void> {
+  async steer(sessionId: string, prompt: CodexPromptInput, expectedTurnId?: string): Promise<void> {
     let stored = this.sessionStore.get(sessionId);
     if (!stored) throw new Error(`app-server session not found locally: ${sessionId}`);
     const turnId = stored.currentTurnId;
     if (!turnId) throw new Error("no active turn to steer");
+    if (expectedTurnId !== undefined && expectedTurnId !== turnId) throw new Error("question turn is no longer active");
     await this.ensureSessionLoaded(sessionId);
     stored = this.sessionStore.get(sessionId);
-    if (!stored?.currentTurnId) throw new Error("no active turn to steer");
+    if (stored?.currentTurnId !== turnId) throw new Error("no active turn to steer");
     const response = await this.request<Record<string, unknown>>("turn/steer", {
       threadId: sessionId,
       input: appServerUserInput(prompt),

@@ -180,7 +180,8 @@ export class BridgeBackgroundTurns {
     } else if (event.type === "assistant.plan") {
       state.finalPlanText = event.text;
     } else if (event.type === "assistant.message") {
-      await this.delivery.sendText(state.target, formatAssistantMessage(event.message));
+      if (this.pendingInput) await this.pendingInput.presentAssistant(state.target, state.message, event.sessionId, event.turnId, event.message);
+      else await this.delivery.sendText(state.target, formatAssistantMessage(event.message));
     } else if (event.type === "assistant.delta") {
       state.finalText = event.snapshot ?? (state.finalText + event.text);
     } else if (event.type === "assistant.completed") {

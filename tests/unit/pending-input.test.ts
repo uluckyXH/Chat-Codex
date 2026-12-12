@@ -166,3 +166,71 @@ function startInput(routeKey: string, sessionId: string, turnId: string, adapter
   };
   return { routeKey, target, message, request };
 }
+
+test("three questions are visible together and an invalid batch cannot partially commit", async () => {
+  const input = startInput("r", "s", "t", "rpc");
+  input.request.questions = [1,2,3].map((i) => ({...input.request.questions[0]!, id: "q" + i,
+    question: "问题" + i, options: [1,2,3].map((j) => ({label:"选项" + i + "-" + j}))}));
+  const codex = new InputCapableCodexAdapter();
+  const sent: string[] = [];
+  const manager = new BridgePendingInputManager({ codex, delivery:delivery(sent) });
+  await manager.start(input);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.match(/选项\d-\d/g)?.length, 9);
+  assert.match(sent[0]!, /等待回答 · 任务已暂停/);
+  await manager.handleMessage({...input, rawText:"/a 2 9 1"});
+  assert.match(sent.at(-1)!, /第 2 题/);
+  await manager.handleMessage({...input, rawText:"/q"});
+  assert.doesNotMatch(sent.at(-1)!, /（已答）/);
+  await Promise.all(["/a 2 1 3", "/a 1 1 1"].map((rawText) => manager.handleMessage({...input,rawText})));
+  assert.deepEqual(codex.answers, [{id:"rpc",response:{answers:{
+    q1:{answers:["选项1-2"]},q2:{answers:["选项2-1"]},q3:{answers:["选项3-3"]},
+  }}}]);
+});
+
+test("async number replies preserve original labels, item identity and expected turn", async () => {
+  const input = startInput("r", "s", "t", "rpc");
+  const calls: unknown[][] = [];
+  const codex = Object.assign(new InputCapableCodexAdapter(), { async steer(...args: unknown[]) {calls.push(args);} });
+  const texts: string[] = [];
+  const manager = new BridgePendingInputManager({ codex, delivery:delivery(texts) });
+  await manager.presentAssistant(input.target, input.message, "s", "t", {itemId:"m", delivery:"async",
+    text:"水果？\n- 1、苹果\n- 2、香蕉\n- 3、橙子", questions:[{title:"水果？",options:["1、苹果","2、香蕉","3、橙子"]}]});
+  assert.equal(manager.has("r"),false);
+  assert.match(texts[0]!, /直接回复 1、2、3/);
+  assert.equal(await manager.handleMessage({...input,rawText:"9"}),false);
+  await manager.handleMessage({...input,rawText:"3"});
+  assert.equal(calls.length,1);
+  assert.equal(calls[0]?.[2],"t");
+  assert.deepEqual(JSON.parse(String(calls[0]?.[1]).split("\n")[1]!),[
+    {questionItemId:JSON.stringify(["request_user_input_async","m",0]),question:"水果？",answer:"3、橙子"},
+  ]);
+  assert.equal(codex.answers.length,0);
+  assert.equal(await manager.handleMessage({...input,rawText:"3"}),false);
+});
+
+test("a failed first prompt releases the RPC without selecting an answer", async () => {
+  const codex = new InputCapableCodexAdapter();
+  const broken = delivery();
+  broken.deliverText = async () => {throw new Error("rejected");};
+  const manager = new BridgePendingInputManager({codex,delivery:broken});
+  await manager.start(startInput("r","s","t","rpc"));
+  assert.equal(manager.has("r"),false);
+  assert.deepEqual(codex.answers[0]?.response.answers.choice?.answers,[]);
+});
+
+test("explicit free input can be numeric and the first responder owns the draft", async () => {
+  const input = startInput("r","s","t","rpc");
+  input.target.conversation.kind = "group";
+  input.request.questions.push({...input.request.questions[0]!,id:"free",options:[]});
+  const codex = new InputCapableCodexAdapter();
+  const texts: string[] = [];
+  const manager = new BridgePendingInputManager({codex,delivery:delivery(texts)});
+  await manager.start(input);
+  const ref = questionSelector(texts[0]);
+  await manager.handleMessage({...input,rawText:"/q Q"+ref+" 2 文本 2027"});
+  await manager.handleMessage({...input,rawText:"/a1",message:{...input.message,id:"b",sender:{id:"other"}}});
+  assert.equal(codex.answers.length,0);
+  await manager.handleMessage({...input,rawText:"/a1",message:{...input.message,id:"c"}});
+  assert.deepEqual(codex.answers[0]?.response.answers.free?.answers,["user_note: 2027"]);
+});

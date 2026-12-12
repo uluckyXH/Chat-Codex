@@ -371,7 +371,8 @@ export class BridgeRouteQueue {
             } else if (event.type === "assistant.plan") {
               finalPlanText = event.text;
             } else if (event.type === "assistant.message") {
-              await this.delivery.sendText(target, formatAssistantMessage(event.message));
+              if (this.pendingInput) await this.pendingInput.presentAssistant(target, message, event.sessionId, event.turnId, event.message);
+              else await this.delivery.sendText(target, formatAssistantMessage(event.message));
             } else if (event.type === "assistant.delta") {
               finalText = event.snapshot ?? (finalText + event.text);
             } else if (event.type === "assistant.completed") {

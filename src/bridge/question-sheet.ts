@@ -1,0 +1,118 @@
+import type { CodexAssistantMessage, CodexUserInputQuestion, CodexUserInputRequest, CodexUserInputResponse } from "../codex/types.js";
+import type { ChannelTarget } from "../protocol/channel.js";
+import { formatAssistantMessage, interactionHeader, numberedOptions, optionNumbering } from "./assistant-message.js";
+
+export interface QuestionSheet {
+  ref: string;
+  target: ChannelTarget;
+  request: CodexUserInputRequest;
+  assistant?: CodexAssistantMessage;
+  answers: CodexUserInputResponse["answers"];
+  currentQuestionIndex: number;
+  expiresAt: number;
+}
+
+export interface Selection { value: number; note?: string }
+
+export function choices(q: CodexUserInputQuestion) {
+  const items = q.options.map(({ label, description }) => ({
+    label, answer: label, description, freeform: /^(none of the above|other)$|其他|其它|自定义|补充说明|补充建议|other suggestion/i.test(label.trim()),
+  }));
+  if (q.isOther && items.length > 0 && !items.some((item) => item.freeform)) {
+    items.push({ label: "其他", answer: "None of the above", description: "可以写自己的建议。", freeform: true });
+  }
+  return items;
+}
+
+export function answerFor(sheet: QuestionSheet, index: number, selection: Selection): string[] | string {
+  const question = sheet.request.questions[index];
+  if (!question) return "题号无效。";
+  const { value } = selection;
+  const note = selection.note?.trim();
+  if (value === 0) return note ? "跳过时请不要附带文字。" : [];
+  const options = choices(question);
+  if (!options.length || (sheet.assistant && value === -1)) {
+    if (value !== 1 && value !== -1) return "这个问题没有预设选项。";
+    if (!note) return "这个问题需要文字说明。";
+    return [`user_note: ${note}`];
+  }
+  const selected = options[value - 1];
+  if (!selected) return `没有 /a${value} 这个选项。`;
+  if (selected.freeform && !note && !sheet.assistant && question.isOther) return "请选择其他时附加你的建议。";
+  return [selected.answer, ...(note ? [`user_note: ${note}`] : [])];
+}
+
+export function canUseDigit(sheet: QuestionSheet): boolean {
+  const [q] = sheet.request.questions;
+  return !!sheet.assistant && sheet.target.conversation.kind === "direct" && sheet.request.questions.length === 1
+    && !!q?.options.length && q.options.length <= 9 && optionNumbering(q.options.map((o) => o.label)) !== "mixed";
+}
+
+export function questionText(sheet: QuestionSheet, all: boolean, digit: boolean): string {
+  const { questions, isBlocking } = sheet.request;
+  const group = sheet.target.conversation.kind === "group";
+  const optional = isBlocking === false;
+  const suffix = optional || group ? `@Q${sheet.ref}` : "";
+  const current = sheet.currentQuestionIndex;
+  const n = questions.length;
+  const batch = n > 1 && questions.every((q) => q.options.length)
+    ? `按题序回复 /a${suffix} ${questions.map((q, i) => Math.min(i + 1, q.options.length)).join(" ")}` : "";
+  const command = `/a1${suffix}`;
+  const review = `/q Q${sheet.ref} 重看`;
+  if (sheet.assistant && all) {
+    const hint = digit ? `直接回复 ${questions[0]!.options.map((_, i) => i + 1).join("、")} 选择，也可以直接写答案。`
+      : questions[0]!.options.length ? `用 ${command} 选择当前题第一项，或回复选项内容。` : `用 ${command} 你的回答 补充文字。`;
+    return formatAssistantMessage(sheet.assistant, [group ? "群聊请 @机器人 回复。" : "", batch, hint, review].filter(Boolean).join("\n"));
+  }
+
+  const lines = [
+    interactionHeader(optional ? "optional" : "waiting"),
+    optional ? `问题组 Q${sheet.ref}` : `Codex 暂停了当前任务，需要你确认后继续。Q${sheet.ref}`,
+  ];
+  if (group) lines.push("群聊中成员先回复者生效；飞书群聊请 @机器人 回复命令。");
+  if (n === 1 && questions[0]!.options.length) lines.push("直接回复下面一条命令：");
+  for (const [i, q] of questions.entries()) {
+    if (!all && i !== current) continue;
+    lines.push("", `问题 ${i + 1}/${n}${q.header ? ` · ${q.header}` : ""}${Object.hasOwn(sheet.answers, q.id) ? "（已答）" : ""}`, q.question);
+    const options = choices(q);
+    if (!options.length) {
+      lines.push(`这个问题没有预设选项。请回复 ${i === current ? command : `/q Q${sheet.ref} ${i + 1} 文本`} 你的回答。`);
+    }
+    const labels = numberedOptions(options.map((o) => o.label));
+    options.forEach((choice, j) => {
+      const prefix = n === 1 || !all ? `/a${j + 1}${suffix} ${choice.label}` : labels[j]!;
+      lines.push(`${prefix}${choice.freeform ? "：你的建议" : ""}${choice.description ? ` · ${choice.description}` : ""}`);
+    });
+  }
+  lines.push("");
+  if (all && batch) lines.push(batch);
+  if (n > 1 && questions[current]?.options.length) lines.push(`逐题回复 ${command} 选当前第 ${current + 1} 题的第一项，命令后可补充文字。`);
+  lines.push(`/a0${suffix} 跳过这个问题`, review);
+  if (!optional) lines.push(`${Math.max(1, Math.ceil((sheet.expiresAt - Date.now()) / 60000))} 分钟内未回复会按 /a0 处理。不会默认选择推荐项，Codex 会自己决定下一步。`, "要停止整个任务，请回复 /stop。");
+  return lines.join("\n");
+}
+
+export type AnswerAction =
+  | { type: "review"; ref?: string }
+  | { type: "batch"; ref?: string; selections: Selection[] }
+  | { type: "one"; ref?: string; index?: number; selection: Selection }
+  | { type: "invalid" };
+
+export function parseAnswer(text: string): AnswerAction | undefined {
+  const body = text.trim();
+  if (/^\/q$/i.test(body)) return { type: "review" };
+  const question = body.match(/^\/q\s+q([a-z0-9_-]+)(?:\s+(\d+)\s+(\d+|文本)(?:\s+([\s\S]+))?)?$/i);
+  if (question) {
+    const ref = question[1]!.toLowerCase();
+    if (!question[2]) return { type: "review", ref };
+    return { type: "one", ref, index: Number(question[2]) - 1,
+      selection: { value: question[3] === "文本" ? -1 : Number(question[3]), note: question[4] } };
+  }
+  const batch = body.match(/^\/a(?:@q([a-z0-9_-]+))?\s+(\d+(?:\s+\d+)*)$/i);
+  if (batch) return { type: "batch", ref: batch[1]?.toLowerCase(), selections: batch[2]!.split(/\s+/).map((v) => ({value:Number(v)})) };
+  const one = body.match(/^\/a(\d+)(?:@q([a-z0-9_-]+))?(?:\s+([\s\S]*))?$/i);
+  if (one && !/^(?:[,，]|\d+(?:\s|,|，|$))/.test(one[3] ?? "")) {
+    return { type: "one", ref: one[2]?.toLowerCase(), selection: {value:Number(one[1]),note:one[3]} };
+  }
+  return /^\/(?:a(?:\d|@|\s|$)|q(?:\s|$))/i.test(body) ? {type:"invalid"} : undefined;
+}

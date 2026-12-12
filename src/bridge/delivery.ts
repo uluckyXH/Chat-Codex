@@ -58,7 +58,7 @@ export class BridgeDelivery {
     }
   }
 
-  async deliverText(target: ChannelTarget, text: string): Promise<void> {
+  async deliverText(target: ChannelTarget, text: string) {
     const meta = { channelId: target.channelId, route: target.routeKey, bytes: Buffer.byteLength(text) };
     diagnostic("delivery.attempt", meta);
     const result = await this.channels.sendText(target, text).catch((error) => {
@@ -68,6 +68,7 @@ export class BridgeDelivery {
     diagnostic("delivery.accepted", meta);
     try { this.transcript?.outbound(target, text, result); }
     catch { this.logger.warn("channel transcript unavailable"); }
+    return result;
   }
 
   logLocalNotification(target: ChannelTarget, event: Extract<CodexEvent, { type: "codex.notification" }>): void {

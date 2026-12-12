@@ -96,10 +96,18 @@ export function userInputRequestFromServerRequest(
 ): CodexUserInputRequest | undefined {
   const turnId = stringValue(params.turnId);
   if (!sessionId || !turnId) return undefined;
+  const ids = new Set<string>();
+  for (const value of arrayValue(params.questions)) {
+    const q = objectValue(value);
+    const id = stringValue(q.id);
+    if (!id?.trim() || ids.has(id)) return undefined;
+    ids.add(id);
+    if (q.options != null && (!Array.isArray(q.options) || q.options.some((o) => !stringValue(objectValue(o).label)?.trim()))) return undefined;
+  }
   const questions = arrayValue(params.questions)
     .map((entry) => objectValue(entry))
     .map((question, index) => {
-      const id = stringValue(question.id) ?? `question_${index + 1}`;
+      const id = stringValue(question.id)!;
       const header = stringValue(question.header);
       const text = stringValue(question.question) ?? header ?? `问题 ${index + 1}`;
       const options = arrayValue(question.options)

@@ -339,7 +339,7 @@ export interface CodexAdapter {
   resumeSession(sessionId: string): Promise<CodexSession>;
   reloadSession?(sessionId: string): Promise<CodexSessionReloadResult>;
   run(sessionId: string, prompt: CodexPromptInput, options?: CodexRunOptions): AsyncIterable<CodexEvent>;
-  steer?(sessionId: string, prompt: CodexPromptInput): Promise<void>;
+  steer?(sessionId: string, prompt: CodexPromptInput, expectedTurnId?: string): Promise<void>;
   cancel?(sessionId: string): Promise<void>;
   getStatus(sessionId: string): Promise<CodexSessionStatus>;
   getCwdDiagnostic?(sessionId?: string): CodexCwdDiagnostic | undefined;

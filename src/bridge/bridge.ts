@@ -212,6 +212,10 @@ export class Bridge {
     this.pendingInput = new BridgePendingInputManager({
       codex: this.codex,
       delivery: this.delivery,
+      hasApproval: (route) => this.approvals.list(route).length > 0,
+      canAnswer: (message, sessionId) => !this.stopping && this.state.getBinding(message.routeKey)?.sessionId === sessionId
+        && (!isFeishuGroupMessage(message) || (!this.groupAccess.error() && this.state.isRouteTrusted(message.routeKey)
+          && !this.groupAccess.isSenderBlocked(message) && this.isFeishuGroupMemberRegistered(message))),
       timeoutMs: options.requestUserInputTimeoutMs,
     });
     this.sessionFlow = new BridgeSessionFlow({
