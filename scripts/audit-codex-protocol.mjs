@@ -44,6 +44,7 @@ for (const file of [
   "v2/ToolRequestUserInputQuestion", "v2/ToolRequestUserInputOption", "v2/ToolRequestUserInputResponse",
   "v2/ToolRequestUserInputAnswer", "v2/ThreadItemEntry", "v2/AgentMessageModeration", "v2/AgentMessageDisplay",
   "v2/UserInput", "v2/TurnStartParams", "v2/TurnSteerParams", "ImageGenerationItem",
+  "v2/ThreadEnvironment", "v2/ThreadItemsReadParams", "v2/ThreadItemsReadResponse", "SleepItem", "v2/SubAgentActivityKind",
 ]) {
   const parsed = declaration(file);
   contracts[file] = parsed?.type ? normalized(parsed.type, parsed.source) : null;

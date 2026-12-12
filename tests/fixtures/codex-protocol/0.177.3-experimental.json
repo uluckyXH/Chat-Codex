@@ -1,7 +1,7 @@
 {
   "source": "codex-cli 0.177.3 generate-ts experimental",
   "capturedAt": "2026-12-12",
-  "sourceDigest": "1f99108b8f5ef97695ad8e4988ef707ac85007b9451309888a2d49e53afb8fde",
+  "sourceDigest": "dfb40d60020140311ea82327dec85deb27b944760abc05139f4ee417b568fc7f",
   "methods": {
     "client_request": [
       "account/bedrock/checkGovCloudRequirements",
@@ -338,6 +338,11 @@
     "v2/TurnStartParams": "{ threadId: string; disabledPluginIds?: Array<string> | null; clientUserMessageId?: string | null; input: Array<UserInput>; turnTrigger?: string | null; parentTurnId?: string | null; rootTurnId?: string | null; toolOutput?: TurnToolOutput | null; responsesapiClientMetadata?: { [key in string]?: string; } | null; responsesapiClientMetadataPatch?: { [key in string]?: string; } | null; additionalContext?: { [key in string]?: AdditionalContextEntry; } | null; environments?: Array<TurnEnvironmentParams> | null; cwd?: string | null; runtimeWorkspaceRoots?: Array<AbsolutePathBuf> | null; approvalPolicy?: AskForApproval | null; approvalsReviewer?: ApprovalsReviewer | null; sandboxPolicy?: SandboxPolicy | null; permissions?: string | null; model?: string | null; serviceTier?: string | null | null; serviceTierForTurn?: string | null; effort?: ReasoningEffort | null; summary?: ReasoningSummary | null; personality?: Personality | null; outputSchema?: JsonValue | null; collaborationMode?: CollaborationMode | null; multiAgentMode?: MultiAgentMode | null; cyberAccessProgram?: CyberAccessProgram | null; }",
     "v2/TurnSteerParams": "{ threadId: string; clientUserMessageId?: string | null; input: Array<UserInput>; responsesapiClientMetadata?: { [key in string]?: string; } | null; responsesapiClientMetadataPatch?: { [key in string]?: string; } | null; additionalContext?: { [key in string]?: AdditionalContextEntry; } | null; expectedTurnId: string; }",
     "ImageGenerationItem": "{ id: string; status: string; revisedPrompt: string | null; transparentBackground?: boolean; failure: ImageGenerationFailure | null; savedPath?: AbsolutePathBuf; inputImages?: Array<ImageGenerationInputImage>; generationId: string | null; imageMetadata?: { [key in string]?: JsonValue; }; } & ({ fileId: string; } | { result: string; })",
+    "v2/ThreadEnvironment": "{ environmentId: string; cwd: LegacyAppPathString; runtimeWorkspaceRoots: Array<LegacyAppPathString>; }",
+    "v2/ThreadItemsReadParams": "{ threadId: string; turnId: string; itemIds: Array<string>; }",
+    "v2/ThreadItemsReadResponse": "{ data: Array<ThreadItemEntry>; }",
+    "SleepItem": "{ id: string; durationMs: number; }",
+    "v2/SubAgentActivityKind": "\"started\" | \"interacted\" | \"interrupted\" | \"completed\"",
     "v2/ThreadItem.agentMessage": "{ startedAtMs?: number | null | undefined; completedAtMs?: number | null | undefined; type: \"agentMessage\"; moderation: AgentMessageModeration | null; id: string; text: string; phase: MessagePhase | null; memoryCitation: MemoryCitation | null; delivery: \"async\" | null; questions: AsyncUserInputQuestion[] | null; }",
     "v2/ThreadItem.imageGeneration": "{ startedAtMs?: number | null | undefined; completedAtMs?: number | null | undefined; type: \"imageGeneration\"; id: string; status: string; revisedPrompt: string | null; transparentBackground?: boolean | undefined; failure: ImageGenerationFailure | null; savedPath?: string | undefined; inputImages?: ImageGenerationInputImage[] | undefined; generationId: string | null; imageMetadata?: { [x: string]: JsonValue | undefined; } | undefined; fileId: string; } | { startedAtMs?: number | null | undefined; completedAtMs?: number | null | undefined; type: \"imageGeneration\"; id: string; status: string; revisedPrompt: string | null; transparentBackground?: boolean | undefined; failure: ImageGenerationFailure | null; savedPath?: string | undefined; inputImages?: ImageGenerationInputImage[] | undefined; generationId: string | null; imageMetadata?: { [x: string]: JsonValue | undefined; } | undefined; result: string; }"
   }

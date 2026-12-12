@@ -227,3 +227,16 @@ test("humanCommand only accepts a fresh allowed decision, even under a session g
   assert.notEqual(f.internal.rpc.serverRequestKey(1), f.internal.rpc.serverRequestKey("1"));
   await f.adapter.stop();
 });
+
+test("thread environment settings distinguish no selection from unavailable and absent", async () => {
+  const f=fixture();
+  const update=(threadSettings:Record<string,unknown>)=>{
+    f.internal.handleNotification({method:"thread/settings/updated",params:{threadId:"s",threadSettings}});
+    return f.internal.sessionStore.getStatus("s").effectiveSettings?.environmentIds;
+  };
+  assert.deepEqual(update({environments:[{environmentId:"local"},{environmentId:"remote"}]}),["local","remote"]);
+  assert.deepEqual(update({model:"x"}),["local","remote"]);
+  assert.deepEqual(update({environments:[]}),[]);
+  assert.equal(update({environments:null}),null);
+  await f.adapter.stop();
+});

@@ -149,6 +149,7 @@ export type CodexSessionStatus = CodexSessionBaseStatus & {
 };
 
 export interface CodexEffectiveSettings {
+  environmentIds?: string[] | null;
   runtimeWorkspaceRoots?: string[];
   approvalPolicy?: unknown;
   approvalsReviewer?: string | null;

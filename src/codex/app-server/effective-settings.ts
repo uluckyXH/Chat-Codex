@@ -6,6 +6,10 @@ import { objectValue, stringValue } from "./value-parsers.js";
 export function applyEffectiveSettings(record: AppServerSessionRecord, value: Record<string, unknown>): void {
   const settings: CodexEffectiveSettings = { ...record.status.effectiveSettings };
   const has = (key: string) => Object.prototype.hasOwnProperty.call(value, key);
+  if (value.environments === null) settings.environmentIds = null;
+  if (Array.isArray(value.environments)) {
+    settings.environmentIds = value.environments.flatMap((entry) => stringValue(objectValue(entry).environmentId) ?? []);
+  }
   if (Array.isArray(value.runtimeWorkspaceRoots)) settings.runtimeWorkspaceRoots = value.runtimeWorkspaceRoots.filter((root): root is string => typeof root === "string");
   if (has("approvalPolicy")) settings.approvalPolicy = value.approvalPolicy;
   if (has("approvalsReviewer")) settings.approvalsReviewer = stringValue(value.approvalsReviewer) ?? null;

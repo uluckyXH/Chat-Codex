@@ -127,3 +127,21 @@ test("restricted completions replace buffered text and never expose question opt
     assert.equal(result, undefined);
   }
 });
+
+test("deferred history reads only the exact item in the requested turn",async()=>{
+  const item={type:"agentMessage",id:"i",phase:"final_answer"};
+  const calls:string[]=[];
+  const message=await readLastAssistantMessageFromPages(async(method,params)=>{
+    calls.push(method);
+    if(method==="thread/turns/list")return {data:[{id:"turn"}]};
+    if(method==="thread/items/list")return {data:[{item:{...item,text:"draft"},outputDeferred:true}]};
+    assert.deepEqual(params,{threadId:"session",turnId:"turn",itemIds:["i"]});
+    return {data:[
+      {turnId:"other",item:{...item,text:"wrong"}},
+      {turnId:"turn",item:{...item,id:"unrelated",text:"wrong"}},
+      {turnId:"turn",item:{...item,text:"complete"}},
+    ]};
+  },"session");
+  assert.equal(message,"complete");
+  assert.deepEqual(calls,["thread/turns/list","thread/items/list","thread/items/read"]);
+});

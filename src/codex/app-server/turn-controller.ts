@@ -388,7 +388,12 @@ export class AppServerTurnController {
       progress: toolProgress,
     });
     const itemType = stringValue(item.type);
-    if (itemType === "reasoning") {
+    if (itemType === "sleep") {
+      const duration = numberValue(item.durationMs);
+      if (duration && duration >= 1000) {
+        this.pushProgressEvent(turn, turn.sessionId, turn.turnId, `Codex 正在等待约 ${Math.ceil(duration / 1000)} 秒，可用 /stop 停止。`, "other");
+      }
+    } else if (itemType === "reasoning") {
       this.pushProgressEvent(turn, turn.sessionId, turn.turnId, "正在分析...", "reasoning");
     } else if (itemType === "plan") {
       this.pushProgressEvent(turn, turn.sessionId, turn.turnId, "正在规划...", "todo");

@@ -1,7 +1,7 @@
 {
   "source": "openai/codex main 640a5d9e2442628656617620ff45059c2c2aacc2 default",
   "capturedAt": "2026-12-12",
-  "sourceDigest": "d0e9f5c2f6de57eff3a5deff1c6b4e98a0f75157a476d53473249c3b4e130ba4",
+  "sourceDigest": "873d283b9891cc0c1227908cc810e456079d58beebee39cc37bcdc6c207ac217",
   "methods": {
     "client_request": [
       "account/gatewayOAuth/cancel",
@@ -254,6 +254,11 @@
     "v2/TurnStartParams": "{ threadId: string; disabledPluginIds?: Array<string> | null; clientUserMessageId?: string | null; input: Array<UserInput>; turnTrigger?: string | null; parentTurnId?: string | null; rootTurnId?: string | null; toolOutput?: TurnToolOutput | null; cwd?: string | null; approvalPolicy?: AskForApproval | null; approvalsReviewer?: ApprovalsReviewer | null; sandboxPolicy?: SandboxPolicy | null; model?: string | null; serviceTier?: string | null | null; serviceTierForTurn?: string | null; effort?: ReasoningEffort | null; summary?: ReasoningSummary | null; personality?: Personality | null; outputSchema?: JsonValue | null; }",
     "v2/TurnSteerParams": "{ threadId: string; clientUserMessageId?: string | null; input: Array<UserInput>; expectedTurnId: string; }",
     "ImageGenerationItem": "{ id: string; status: string; revisedPrompt: string | null; transparentBackground?: boolean; failure: ImageGenerationFailure | null; savedPath?: AbsolutePathBuf; inputImages?: Array<ImageGenerationInputImage>; generationId: string | null; imageMetadata?: { [key in string]?: JsonValue; }; } & ({ fileId: string; } | { result: string; })",
+    "v2/ThreadEnvironment": "{ environmentId: string; cwd: LegacyAppPathString; runtimeWorkspaceRoots: Array<LegacyAppPathString>; }",
+    "v2/ThreadItemsReadParams": null,
+    "v2/ThreadItemsReadResponse": null,
+    "SleepItem": "{ id: string; durationMs: number; }",
+    "v2/SubAgentActivityKind": "\"started\" | \"interacted\" | \"interrupted\" | \"completed\"",
     "v2/ThreadItem.agentMessage": "{ startedAtMs?: number | null | undefined; completedAtMs?: number | null | undefined; type: \"agentMessage\"; moderation: AgentMessageModeration | null; id: string; text: string; phase: MessagePhase | null; memoryCitation: MemoryCitation | null; delivery: \"async\" | null; questions: AsyncUserInputQuestion[] | null; }",
     "v2/ThreadItem.imageGeneration": "{ startedAtMs?: number | null | undefined; completedAtMs?: number | null | undefined; type: \"imageGeneration\"; id: string; status: string; revisedPrompt: string | null; transparentBackground?: boolean | undefined; failure: ImageGenerationFailure | null; savedPath?: string | undefined; inputImages?: ImageGenerationInputImage[] | undefined; generationId: string | null; imageMetadata?: { [x: string]: JsonValue | undefined; } | undefined; fileId: string; } | { startedAtMs?: number | null | undefined; completedAtMs?: number | null | undefined; type: \"imageGeneration\"; id: string; status: string; revisedPrompt: string | null; transparentBackground?: boolean | undefined; failure: ImageGenerationFailure | null; savedPath?: string | undefined; inputImages?: ImageGenerationInputImage[] | undefined; generationId: string | null; imageMetadata?: { [x: string]: JsonValue | undefined; } | undefined; result: string; }"
   }

@@ -6,7 +6,7 @@ const MAX_TURN_PAGES = 2;
 const ITEM_PAGE_LIMIT = 16;
 const MAX_ITEM_PAGES_PER_TURN = 2;
 
-type ThreadHistoryMethod = "thread/turns/list" | "thread/items/list";
+type ThreadHistoryMethod = "thread/turns/list" | "thread/items/list" | "thread/items/read";
 
 export type ThreadHistoryRequest = (
   method: ThreadHistoryMethod,
@@ -67,7 +67,19 @@ async function readLastAssistantMessageFromTurnItems(
       limit: ITEM_PAGE_LIMIT,
       sortDirection: "desc",
     });
-    const message = lastAssistantMessageFromEntries(arrayValue(response.data));
+    const entries = arrayValue(response.data).map(objectValue);
+    const firstFinal = entries.find((entry) => isFinalAssistantItem(objectValue(entry.item)));
+    if (firstFinal?.outputDeferred === true) {
+      const id = stringValue(objectValue(firstFinal.item).id);
+      if (!id) return undefined;
+      const full = await request("thread/items/read", {threadId:sessionId, turnId, itemIds:[id]});
+      const matching = arrayValue(full.data).filter((value) => {
+        const entry = objectValue(value);
+        return entry.turnId === turnId && entry.outputDeferred !== true && objectValue(entry.item).id === id;
+      });
+      return lastAssistantMessageFromEntries(matching);
+    }
+    const message = lastAssistantMessageFromEntries(entries);
     if (message) return message;
     const nextCursor = stringValue(response.nextCursor ?? response.next_cursor);
     if (!nextCursor || seenCursors.has(nextCursor)) return undefined;
@@ -79,6 +91,7 @@ async function readLastAssistantMessageFromTurnItems(
 
 function lastAssistantMessageFromEntries(entries: unknown[]): string | undefined {
   for (const entry of entries) {
+    if (objectValue(entry).outputDeferred === true) continue;
     const item = objectValue(objectValue(entry).item);
     if (!isFinalAssistantItem(item)) continue;
     const text = stringValue(item.text)?.trim();

@@ -50,6 +50,10 @@ export function messagePhaseValue(value: unknown): "commentary" | "partial_answe
 
 export function progressFromThreadItem(item: Record<string, unknown>): { text: string; kind: CodexProgressKind } | undefined {
   const itemType = stringValue(item.type);
+  if (itemType === "subAgentActivity") {
+    const state = new Map([["started", "启动"], ["interacted", "收到补充"], ["interrupted", "中断"], ["completed", "完成"]]).get(String(item.kind));
+    return state ? { text: `子任务已${state}`, kind: "tool" } : undefined;
+  }
   if (itemType === "commandExecution") {
     return commandExecutionProgress({
       command: stringValue(item.command),

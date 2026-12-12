@@ -124,6 +124,7 @@ export class BridgeStatusText {
       ? localSession.status
       : adapterStatus;
     const sessionStatus = withLocalStartedAt(statusFromAdapterOrLocal, localSession?.status);
+    const environments = sessionStatus.effectiveSettings?.environmentIds;
     const cwdDiagnostic = sessionStatus.cwdDiagnostic ?? this.codex.getCwdDiagnostic?.(binding?.sessionId);
     const approvals = this.approvals.list(routeKey);
     const compactState = this.compactStateForRoute(routeKey);
@@ -145,6 +146,7 @@ export class BridgeStatusText {
       binding && sessionTitle ? `- 会话标题: ${sessionTitle}` : undefined,
       `- 运行状态: ${formatCodexStatus(sessionStatus)}`,
       `- 当前模型: ${formatModelInfoForStatus(sessionStatus.model)}`,
+      environments !== undefined ? `- 执行环境: ${environments === null ? "服务端未提供" : environments.length ? environments.join("、") : "未选择"}` : undefined,
       ...formatContextUsageLines(sessionStatus.context),
       binding ? `- 工作目录: \`${localSession?.session.cwd ?? "未知"}\`` : undefined,
       ...formatCwdDiagnosticLines(cwdDiagnostic),

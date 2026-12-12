@@ -57,3 +57,9 @@ test("tool failures and image quota failures never display successful generation
   assert.match(progressFromThreadItem({ type: "imageGeneration", status: "completed", savedPath: "C:\\images\\a.png" })?.text ?? "", /C:/);
   assert.match(progressFromThreadItem({ type: "imageView", path: "/view.png" })?.text ?? "", /查看完成/);
 });
+
+test("subagent progress only shows a known lifecycle and never exposes raw tool output", () => {
+  assert.deepEqual(progressFromThreadItem({type:"subAgentActivity",kind:"completed",agentPath:"private"}),{text:"子任务已完成",kind:"tool"});
+  assert.equal(progressFromThreadItem({type:"subAgentActivity",kind:"unrecognized"}),undefined);
+  assert.equal(progressFromThreadItem({type:"functionCallOutput",output:"private"}),undefined);
+});
