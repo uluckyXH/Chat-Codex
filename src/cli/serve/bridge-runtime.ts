@@ -5,6 +5,7 @@ import { AppServerCodexAdapter } from "../../codex/app-server-codex-adapter.js";
 import { ExecCodexAdapter } from "../../codex/exec-codex-adapter.js";
 import type { CodexAdapter } from "../../codex/types.js";
 import { ConsoleLogger } from "../../logging/logger.js";
+import { logDirectory } from "../../logging/runtime-events.js";
 import { ConsoleTranscriptSink } from "../../logging/transcript.js";
 import { chatCodexTitle } from "../../runtime/package-info.js";
 import { FileStateStore } from "../../state/file-state-store.js";
@@ -63,6 +64,7 @@ export async function startServeBridge(
       runtimeLogs.add("system", "Bridge", "多渠道 Codex 中间件已启动，正在等待微信 / 飞书消息。");
       if (startup.codexStatus) runtimeLogs.add("system", "Codex", formatCodexStatusForCli(startup.codexStatus));
       runtimeLogs.add("system", "渠道", adapters.map((adapter) => adapter.id).join(", "));
+      runtimeLogs.add("system", "本机日志", `${logDirectory()} · chat-codex logs --last`);
       runtimeLogs.add("system", "退出", "按 Ctrl+C 停止服务。");
       await runRuntimeLogTui({
         title: `${chatCodexTitle()} 运行中`,

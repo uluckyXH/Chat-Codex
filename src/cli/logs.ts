@@ -1,0 +1,40 @@
+import fs from "node:fs";
+import { logDirectory, logFiles, processAlive } from "../logging/runtime-events.js";
+
+export function showLogs(args: string[]): void {
+  const [mode = "--last", value] = args;
+  const dir = logDirectory();
+  if (args.length > 2 || (!["--trace", "--tail"].includes(mode) && value !== undefined)
+    || (mode === "--trace" && !/^[0-9a-f]{4,10}$/i.test(value ?? ""))
+    || (mode === "--tail" && !/^(?:[1-9]\d{0,2}|1000)$/.test(value ?? "100"))
+    || !["--path", "--last", "--trace", "--tail"].includes(mode)) {
+    throw new Error("用法 chat-codex logs [--path | --last | --trace 编号 | --tail 1-1000]");
+  }
+  if (mode === "--path") { console.log(dir); return; }
+  const files = fs.existsSync(dir) ? logFiles(dir) : [];
+  const latest = files.at(-1);
+  if (!latest) { console.log("没有运行日志。"); return; }
+  const rows: string[] = [];
+  const limit = mode === "--tail" ? Number(value ?? 100) : mode === "--last" ? 50 : 1000;
+  let ended = false;
+  for (const f of files) {
+    if (mode === "--last" && latest.runId !== f.runId) continue;
+    if (f.size > 11 * 1024 * 1024 || /[/\\]crash-/.test(f.file)) continue;
+    let contents: string;
+    try { contents = fs.readFileSync(f.file, "utf8"); } catch { continue; }
+    for (const line of contents.split("\n")) {
+      if (!line || line.length > 16384) continue;
+      try {
+        const row = JSON.parse(line);
+        if (row.schemaVersion !== 1 || row.runId !== f.runId || typeof row.event !== "string") continue;
+        if (mode === "--trace" && !String(row.traceId ?? "").startsWith(value!.toLowerCase())) continue;
+        if (/^runtime\.(stop|fatal|failed)$/.test(row.event)) ended = true;
+        const info = Object.entries(row).filter(([k]) => !["ts", "runId", "event", "seq", "schemaVersion"].includes(k));
+        rows.push([new Date(row.ts).toLocaleString(), row.runId.slice(0, 8), row.event, ...info.map(([k, v]) => `${k}=${v}`)].join(" ").replace(/[\u0000-\u001f\u007f-\u009f]/g, ""));
+        if (rows.length > limit) rows.shift();
+      } catch { /* An interrupted final line must not hide earlier events. */ }
+    }
+  }
+  console.log(rows.join("\n") || "没有匹配的日志。");
+  if (mode === "--last" && !ended) console.log(processAlive(latest.pid) ? "服务进程仍在运行。" : "未记录正常结束，请查看最后完成的阶段。");
+}

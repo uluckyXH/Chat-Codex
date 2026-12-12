@@ -105,6 +105,12 @@ Chat-Codex enables pairing protection for real Weixin and Feishu chats by defaul
 
 After pairing succeeds, that chat is stored as a trusted route and remains usable after restarts. Pairing is scoped per chat route: different Weixin contacts and different Feishu private `chat_id` values each need to be paired once.
 
+### Checking the last run
+
+Use `chat-codex logs --last` after a crash. Use `logs --tail 100` to read recent events, `logs --trace <id>` to follow a task, or `logs --path` to find the directory. These local commands do not connect to a chat channel.
+
+Service diagnostics go to `~/.chat-codex/logs/` by default. Set `CHAT_CODEX_LOG_DIR` to choose another directory. Files contain event stages and pseudonymous identifiers. They exclude chat content, commands, tokens and raw error messages. Old logs rotate at 10 MiB per file with a seven-day, 100 MiB retention target. A hard kill or disk failure can leave the final events unwritten.
+
 ## Tech Stack
 
 | Area | Technology |

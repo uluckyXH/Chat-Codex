@@ -1,5 +1,6 @@
 import type { ApprovalManager } from "../approvals/approval-manager.js";
 import { randomUUID } from "node:crypto";
+import { currentTrace, diagnostic, withTrace } from "../logging/runtime-events.js";
 import { formatAssistantMessage } from "./assistant-message.js";
 import { isInvalidCwdError } from "../codex/cwd-diagnostic.js";
 import type { CodexAdapter, CodexCollaborationMode, CodexProgressKind, CodexPromptInput, CodexSessionStatus } from "../codex/types.js";
@@ -125,6 +126,7 @@ export class BridgeRouteQueue {
     const queue = this.queues.get(message.routeKey) ?? [];
     const pendingAhead = queue.length + (this.isRouteBusy(message.routeKey) ? 1 : 0);
     queue.push({
+      traceId: currentTrace(),
       message,
       target,
       input: prompt,
@@ -197,7 +199,10 @@ export class BridgeRouteQueue {
       const task = queue?.shift();
       if (!task) return;
       try {
-        await this.forwardPrompt(task.message, task.target, task.input, queue?.length ?? 0, task.sendFile, task.collaborationMode);
+        await withTrace(() => {
+          diagnostic("queue.start", { route: routeKey, channelId: task.message.channelId });
+          return this.forwardPrompt(task.message, task.target, task.input, queue?.length ?? 0, task.sendFile, task.collaborationMode);
+        }, task.traceId);
       } catch (error) {
         if (error instanceof TurnSchedulerAbortError) continue;
         if (error instanceof StaleCodexSessionBindingError) {
@@ -206,7 +211,10 @@ export class BridgeRouteQueue {
         }
         this.logCwdDiagnostic(error);
         this.logTransportDiagnostic(error);
-        await this.delivery.sendText(task.target, `Codex 执行失败: ${error instanceof Error ? error.message : String(error)}`);
+        await withTrace(async () => {
+          diagnostic("queue.failed", { route: routeKey, error });
+          await this.delivery.sendText(task.target, `Codex 执行失败: ${error instanceof Error ? error.message : String(error)}${traceHint()}`);
+        }, task.traceId);
       }
     }
   }
@@ -229,6 +237,7 @@ export class BridgeRouteQueue {
       },
     });
     target = { ...target, context: { ...target.context, sessionId: session.id } };
+    diagnostic("session.ready", { session: session.id });
     for (const stale of staleBindingsCleared) {
       await this.delivery.sendText(target, [
         "已清理失效的 Codex 会话绑定，已为本条消息创建新会话。",
@@ -286,6 +295,9 @@ export class BridgeRouteQueue {
               : withCodexInputText(prompt, withSendFileInstruction(codexInputText(prompt)))
             : prompt;
           for await (const event of this.codex.run(session.id, codexPrompt, collaborationMode ? { collaborationMode } : undefined)) {
+            if (event.type === "turn.started" || event.type === "turn.completed" || event.type === "turn.interrupted" || event.type === "turn.failed") {
+              diagnostic(event.type, { turn: event.turnId, session: event.sessionId });
+            }
             if (event.type === "turn.started") {
               currentTurnStartedAt = event.startedAt ?? new Date().toISOString();
               attachTurnRunId(target, event.turnId);
@@ -404,7 +416,7 @@ export class BridgeRouteQueue {
               this.state.setSessionStatus(session.id, { type: "failed", error: event.error });
               await this.progressDelivery.flushRoute(message.routeKey);
               await this.commentaryDelivery.flushRoute(message.routeKey);
-              await this.delivery.sendText(target, `Codex 执行失败: ${event.error}`);
+              await this.delivery.sendText(target, `Codex 执行失败: ${event.error}${traceHint()}`);
             }
           }
           await this.progressDelivery.flushRoute(message.routeKey);
@@ -477,6 +489,11 @@ export class BridgeRouteQueue {
       error: diagnostic.error,
     });
   }
+}
+
+function traceHint(): string {
+  const id = currentTrace();
+  return id ? `\n本机排查编号 ${id}` : "";
 }
 
 function isTerminalLifecycleStatus(status: CodexSessionStatus | undefined): boolean {

@@ -53,6 +53,7 @@ export interface BridgeChannelCapabilityController {
 }
 
 export interface QueuedPrompt {
+  traceId?: string;
   message: ChannelMessage;
   target: ChannelTarget;
   input: CodexPromptInput;

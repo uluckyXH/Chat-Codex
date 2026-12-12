@@ -1,5 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
+import { diagnostic } from "../../logging/runtime-events.js";
 import { chatCodexVersion } from "../../runtime/package-info.js";
 import { protocolStatus, type CodexProtocolStatus } from "./compatibility.js";
 import type { Interface as ReadlineInterface } from "node:readline";
@@ -95,6 +96,8 @@ export class AppServerRpcClient {
   ): Promise<T> {
     await this.ensureChildOpen();
     const id = `ccbridge-${++this.requestSequence}`;
+    const started = performance.now();
+    diagnostic("rpc.start", { method, generation: this.processGeneration });
     const message: JsonRpcRequest = { id, method, ...(params !== undefined ? { params } : {}) };
     const timeoutMs = options.timeoutMs ?? this.requestTimeoutMs;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -133,7 +136,14 @@ export class AppServerRpcClient {
       this.pendingRequestMethods.delete(id);
       throw error;
     }
-    return promise;
+    try {
+      const result = await promise;
+      diagnostic("rpc.done", { method, elapsedMs: performance.now() - started });
+      return result;
+    } catch (error) {
+      diagnostic("rpc.failed", { method, error, elapsedMs: performance.now() - started });
+      throw error;
+    }
   }
 
   writeMessage(message: unknown): void {
@@ -148,6 +158,7 @@ export class AppServerRpcClient {
     this.serverUserAgent = undefined;
     this.stopping = false;
     const generation = ++this.processGeneration;
+    diagnostic("codex.spawn", { generation });
     this.fatalGeneration = undefined;
     this.recentRequests.length = 0;
     this.stderrTails.clear();
@@ -193,6 +204,7 @@ export class AppServerRpcClient {
     this.writeMessage({ method: "initialized" });
     this.serverUserAgent = typeof response.userAgent === "string" ? response.userAgent : undefined;
     this.handshakeComplete = true;
+    diagnostic("codex.ready", { generation, cliVersion: this.serverUserAgent });
   }
 
   private handleProcessExit(generation: number, code: number | null, signal: NodeJS.Signals | null): void {
@@ -278,8 +290,9 @@ export class AppServerRpcClient {
     this.fatalGeneration = generation;
     const child = this.child;
     const stdoutLines = this.stdoutLines;
-    const diagnostic = this.transportDiagnostic(error, generation, details, child);
-    this.lastTransportDiagnostic = diagnostic;
+    const transport = this.transportDiagnostic(error, generation, details, child);
+    diagnostic("codex.transport", { generation, exitCode: details.exitCode, error });
+    this.lastTransportDiagnostic = transport;
     this.child = undefined;
     this.stdoutLines = undefined;
     this.initialized = undefined;
@@ -290,7 +303,7 @@ export class AppServerRpcClient {
     } catch {
       // The reader may already be closed while the child exits.
     }
-    this.onFatalError(error, diagnostic);
+    this.onFatalError(error, transport);
     if (child && !child.killed) child.kill("SIGTERM");
   }
 

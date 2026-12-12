@@ -1,3 +1,5 @@
+import { AsyncResource } from "node:async_hooks";
+
 export interface ScheduledTurn {
   routeKey: string;
   sessionId?: string;
@@ -72,7 +74,7 @@ export class LimitedTurnScheduler implements TurnScheduler {
     return new Promise<T>((resolve, reject) => {
       const queued: QueuedTurn<T> = {
         turn,
-        task,
+        task: AsyncResource.bind(task),
         signal: options.signal,
         resolve,
         reject,

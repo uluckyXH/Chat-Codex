@@ -10,6 +10,7 @@ import { extractBridgeSendFileRefs } from "./media-extractor.js";
 import { PROGRESS_SEND_FAILURE_COOLDOWN_MS, SEND_FILE_MAX_FILES } from "./bridge-types.js";
 import { sleep } from "./formatters.js";
 import { interactionHeader } from "./assistant-message.js";
+import { diagnostic } from "../logging/runtime-events.js";
 
 export interface BridgeDeliveryOptions {
   authorizeMedia?(target: ChannelTarget): boolean;
@@ -58,8 +59,15 @@ export class BridgeDelivery {
   }
 
   async deliverText(target: ChannelTarget, text: string): Promise<void> {
-    const result = await this.channels.sendText(target, text);
-    this.transcript?.outbound(target, text, result);
+    const meta = { channelId: target.channelId, route: target.routeKey, bytes: Buffer.byteLength(text) };
+    diagnostic("delivery.attempt", meta);
+    const result = await this.channels.sendText(target, text).catch((error) => {
+      diagnostic("delivery.failed", { ...meta, error });
+      throw error;
+    });
+    diagnostic("delivery.accepted", meta);
+    try { this.transcript?.outbound(target, text, result); }
+    catch { this.logger.warn("channel transcript unavailable"); }
   }
 
   logLocalNotification(target: ChannelTarget, event: Extract<CodexEvent, { type: "codex.notification" }>): void {

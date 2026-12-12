@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import type { ChannelMessage, ChannelTarget } from "../protocol/channel.js";
 import type { BridgeDelivery } from "./delivery.js";
 import { interactionHeader } from "./assistant-message.js";
+import { diagnostic } from "../logging/runtime-events.js";
 
 export interface BridgePendingInputOptions {
   codex: CodexAdapter;
@@ -153,6 +154,7 @@ export class BridgePendingInputManager {
       state.timer.unref?.();
       this.pendingByRoute.set(input.routeKey, state);
     }
+    diagnostic("interaction.open", { count: state.request.questions.length, blocking: state.selector === undefined, route: input.routeKey });
     await this.delivery.sendText(input.target, formatQuestionPrompt(state));
   }
 
@@ -315,6 +317,7 @@ export class BridgePendingInputManager {
 
   private async complete(pending: PendingInputState): Promise<void> {
     pending.resolving = true;
+    diagnostic("interaction.submit", { route: pending.routeKey });
     const routeKey = pending.routeKey;
     const response = responseWithEmptyAnswers(pending.request, pending.answers);
     try {

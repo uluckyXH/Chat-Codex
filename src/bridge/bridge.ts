@@ -1,3 +1,4 @@
+import { diagnostic, withTrace } from "../logging/runtime-events.js";
 import type { FeishuGroupMessageRaw } from "../channels/feishu/group/group-types.js";
 import { BridgeGroupController } from "./group-controller.js";
 import { groupSenderRole } from "../group-access/policy.js";
@@ -424,10 +425,14 @@ export class Bridge {
     this.stopping = false;
     if (this.channels.ids().some((id) => this.channels.get(id)?.groupPolicy === "feishu")) this.releaseGroupWriter = this.state.acquireGroupAccessWriter();
     this.stopBackgroundEvents = this.codex.onBackgroundEvent?.((event) => this.backgroundTurns.handle(event));
-    this.channels.onMessage((message) => this.handleMessage(message));
+    this.channels.onMessage((message) => withTrace(() => {
+      diagnostic("inbound", { route: message.routeKey, channelId: message.channelId, bytes: Buffer.byteLength(message.text ?? "") });
+      return this.handleMessage(message);
+    }));
     this.channels.onApprovalAction((action) => this.handleChannelApprovalAction(action));
     try { await this.channels.start(); } catch (error) { this.releaseGroupWriter?.(); this.releaseGroupWriter = undefined; throw error; }
     this.logger.info("bridge started", { channels: this.channels.ids().join(",") });
+    diagnostic("runtime.ready", { count: this.channels.ids().length });
   }
 
   async stop(): Promise<void> {

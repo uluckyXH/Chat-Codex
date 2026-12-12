@@ -120,11 +120,19 @@ Chat-Codex 对真实微信/飞书聊天默认启用配对保护。第一次从�
 | --- | --- | --- |
 | 状态根目录 | `~/.chat-codex/state/` | 保存 Bridge 配置、route/session 绑定、渠道账号状态和本机凭证。 |
 | 上传目录 | `~/.chat-codex/uploads/` | 保存微信/飞书收到的图片和文件，再以本地路径投递给 Codex。 |
+| 运行日志 | `~/.chat-codex/logs/` | 记录启动、任务、渠道回执及异常退出。默认按 7 天、100 MiB 清理旧日志。 |
+| `CHAT_CODEX_LOG_DIR` | 未设置 | 单独覆盖日志目录。 |
 | `CHAT_CODEX_BIN` | 未设置 | 覆盖 Codex CLI 可执行文件路径；主要用于 Windows Codex CLI 路径排障。 |
 | `CHAT_CODEX_STATE_DIR` | 未设置 | 覆盖状态根目录；相对路径按启动 `chat-codex` 时的工作目录解析。 |
 | `CHAT_CODEX_UPLOAD_DIR` | 未设置 | 覆盖上传目录；相对路径按启动 `chat-codex` 时的工作目录解析。 |
 
 旧版本曾默认写入启动目录下的 `state/` 和 `.chat-codex-uploads/`。升级后如果需要读取旧数据，可以把旧 `state/` 移到 `~/.chat-codex/state/`，或临时设置 `CHAT_CODEX_STATE_DIR=/old/start/dir/state`。
+
+### 查看上次运行
+
+在本机执行 `chat-codex logs --last` 查看最近一次服务的退出记录。`chat-codex logs --path` 显示目录，`chat-codex logs --tail 100` 显示最近 100 条事件。收到排查编号时，可运行 `chat-codex logs --trace <编号>`。这些命令不会连接聊天渠道。
+
+文件记录事件阶段和匿名标识，不保存聊天正文、令牌、命令、原始错误消息或完整路径。强制结束、断电或磁盘不可写时可能缺少最后几条记录。没有正常结束记录时请结合最后一条事件排查。
 
 ## 技术栈
 
