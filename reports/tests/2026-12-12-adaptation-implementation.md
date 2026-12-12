@@ -39,3 +39,9 @@
 一条显示 3×3，全量校验失败无部分提交。异步单题数字回复按原 item 和零基序号关联，带 expectedTurnId 发送，不占用普通 RPC。新增群草稿归属、数字文字、重看、并行提交、首条提示失败释放测试。
 
 `npm test` 编译与全量回归 759/759 通过，无跳过。
+
+## 飞书 SDK 1.77.0
+
+npm 官方源只更新 1 个包。npm run test:package 通过 10 组隔离检查，安装的 SDK 1.77.0、axios 1.20.0、qs 6.16.1 与锁文件一致。实装 EventDispatcher 分派合成入站与 value、name、form_name 回调样本。
+
+`npm test` 编译与全量回归 759/759 通过，无跳过。

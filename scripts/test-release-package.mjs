@@ -73,6 +73,26 @@ try {
   const requireInstalled = createRequire(path.join(installed, "package.json"));
   const sdk = requireInstalled("@larksuiteoapi/node-sdk");
   assert.equal(typeof sdk.Client, "function");
+  assert.equal(typeof sdk.WSClient, "function");
+  const dispatcher = new sdk.EventDispatcher({ loggerLevel: sdk.LoggerLevel.error });
+  const seen = [];
+  dispatcher.register({
+    "im.message.receive_v1": (event) => seen.push(event.message.message_id),
+    "card.action.trigger": (event) => {
+      seen.push(event.action.value?.ref ?? event.action.name ?? event.action.form_name);
+      return { toast: { type: "info", content: "ok" } };
+    },
+  });
+  const dispatch = (event_type, event) => dispatcher.invoke({
+    schema: "2.0", header: { app_id: "fixture", event_type }, event,
+  }, { needCheck: false });
+  await dispatch("im.message.receive_v1", { message: { message_id: "in" } });
+  for (const fields of [{ value: { ref: "value" } }, { name: "button" }, { form_name: "form" }]) {
+    const ack = await dispatch("card.action.trigger", { action: { form_value: { q0: "o2" }, ...fields } });
+    assert.equal(ack.toast.content, "ok");
+  }
+  assert.deepEqual(seen, ["in", "value", "button", "form"]);
+  checks.push("installed SDK dispatches synthetic messages and all three form callback shapes");
   const dependencies = {};
   for (const name of ["@larksuiteoapi/node-sdk", "axios", "qs"]) {
     dependencies[name] = requireInstalled(`${name}/package.json`).version;

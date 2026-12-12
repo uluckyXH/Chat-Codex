@@ -84,8 +84,7 @@ shasum -a 256 openclaw-weixin-npm/tencent-weixin-openclaw-weixin-2.4.10.tgz
 - 本地 npm 解包目录：`openclaw-lark-npm/extracted/openclaw-lark-2026.7.16/`；旧版目录保留
 - 本地 tarball 文件名：`larksuite-openclaw-lark-2026.7.16.tgz`
 - 当前 tarball SHA-256：`1d69f11ede0af19cef48e1f80abb98e35b7f34e8f9df7942527551c8824a61fa`
-- Chat-Codex 当前仍直接使用 `@larksuiteoapi/node-sdk@1.71.1`，本次仅更新参考资料
-- SDK npm latest 从 10 月的 `1.75.0` 变为 `1.77.0`。本轮已下载核验并在隔离副本中测试，升级与发布验证见[飞书卡片与 SDK 设计](../docs/2026-12-12-feishu-design.zh-CN.md)
+- Chat-Codex 的飞书 SDK 已从 `1.71.1` 升级到 `1.77.0`，独立安装包验证见[测试报告](../reports/tests/2026-12-12-adaptation-implementation.md)。飞书参考插件仍仅供对照。
 
 在项目根目录执行：
 
