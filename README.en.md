@@ -1,11 +1,12 @@
 <h1 align="center">Chat-Codex</h1>
 
 <p align="center">
-A lightweight chat middleware that connects local Codex to Weixin and Feishu.
+Use your local Codex CLI in Weixin DMs, Feishu DMs, and Feishu group chats.
 </p>
 
 <p align="center">
 <a href="README.md">简体中文</a> ·
+<a href="#feishu-group-chats">Set up a Feishu group</a> ·
 <a href="docs/README.md">Docs</a> ·
 <a href="docs/development-and-test.zh-CN.md">Development Guide</a> ·
 <a href="https://linux.do/t/topic/2190139">LINUX DO Discussion</a>
@@ -30,6 +31,8 @@ A lightweight chat middleware that connects local Codex to Weixin and Feishu.
 <a href="#overview">Overview</a> ·
 <a href="#capabilities">Capabilities</a> ·
 <a href="#installation">Installation</a> ·
+<a href="#feishu-group-chats">Feishu Group Chats</a> ·
+<a href="#checking-the-last-run">Logs</a> ·
 <a href="#tech-stack">Tech Stack</a> ·
 <a href="#development-quick-start">Quick Start</a> ·
 <a href="#development-commands">Commands</a> ·
@@ -42,23 +45,29 @@ A lightweight chat middleware that connects local Codex to Weixin and Feishu.
 
 ## Overview
 
-Chat-Codex is a lightweight middleware for connecting Weixin and Feishu private chats to a local Codex runtime. It normalizes messages from different chat platforms, binds each chat route to an independent Codex session, and sends Codex replies, approvals, progress, and files back to the correct conversation.
+Chat-Codex connects Weixin and Feishu to the Codex CLI on your computer. Start a task from your phone, add instructions, answer questions, and review approvals. Progress, results, and files return to the chat where you started the task.
 
-The core goal is to make Codex usable from chat windows while keeping routes, sessions, approvals, and files isolated across channels and users.
+In a **Feishu group**, one teammate can upload a screenshot, another can add steps to reproduce the issue, and an admin can review the requested action. Members share the group's Codex session. Other groups and direct messages keep their own context.
+
+<p align="center">
+  <img src="docs/chat-codex-tui-screenshot.png" alt="Chat-Codex terminal interface" width="900">
+</p>
 
 ## Capabilities
 
-- Unified `chat-codex` entry with a TUI for channel management, chat bindings, permissions, and startup.
-- Weixin account and Feishu bot integration.
-- Independent Codex session binding per chat route.
-- One Codex session can only belong to one route, preventing context, approval, and file delivery mix-ups.
-- Codex app-server as the default Codex integration, with `codex exec --json` as a fallback adapter.
-- Chat-side commands for creating/resuming sessions, inspecting status, stopping turns, handling approvals, switching permissions, switching models, and sending files.
-- Feishu private approvals use cards for one-time approval, session approval, and denial, while text commands remain the fallback.
-- Local persistence for channel instances, chat bindings, session owners, session policies, and pending bindings.
-- Runtime TUI log panel for inbound messages, outbound replies, progress, media, and errors.
+| Chat | What you can do | Pairing and permissions |
+| --- | --- | --- |
+| Weixin DM | Send text, images, and files. Answer prompts and review approvals by text. | Pair each contact separately. |
+| Feishu DM | Chat with the bot, reply to earlier messages, and use approval cards or text commands. | Pair each DM separately. A paired DM can toggle group reception for that bot. |
+| [Feishu group](#feishu-group-chats) | Mention the bot to start a task, share attachments, or add instructions. | Pair each group separately. Roles control approvals, file delivery, and settings. |
+
+- **Session isolation.** Each chat has one active session. A Codex session can belong to only one chat.
+- **Task controls.** Check status, stop a task, change models, or enter plan mode. The default `codex app-server` adapter supports two-way interactions. The optional `codex exec --json` adapter has fewer interactive features.
+- **Local management.** Run `chat-codex` to manage channels, working directories, session bindings, and permissions in the terminal UI. Pairing and bindings persist across restarts.
 
 ## Installation
+
+Feishu group support starts with `0.1.6`. The `0.1.7` npm release includes group pairing, roles, and text approvals. For question forms, group approval cards, log queries, and delivery retries, [run the source build](#development-quick-start) from `main`.
 
 ```bash
 # Install Chat-Codex globally
@@ -95,7 +104,7 @@ codex
 
 On first launch, follow the TUI to check Codex, manage channels, bind chats, and start the service.
 
-### First-time Pairing
+### Pairing a direct message
 
 Chat-Codex enables pairing protection for real Weixin and Feishu chats by default. When a Weixin contact or Feishu private chat uses it for the first time, the chat receives a pairing prompt. Go back to the terminal/TUI running `chat-codex`, copy the pairing code, then send this in the original chat:
 
@@ -103,11 +112,34 @@ Chat-Codex enables pairing protection for real Weixin and Feishu chats by defaul
 /pair <code>
 ```
 
-After pairing succeeds, that chat is stored as a trusted route and remains usable after restarts. Pairing is scoped per chat route: different Weixin contacts and different Feishu private `chat_id` values each need to be paired once.
+The pairing survives restarts. Pair each Weixin contact, Feishu DM, and Feishu group separately.
 
-### Checking the last run
+## Feishu Group Chats
 
-Use `chat-codex logs --last` after a crash. Use `logs --tail 100` to read recent events, `logs --trace <id>` to follow a task, or `logs --path` to find the directory. These local commands do not connect to a chat channel.
+**Group reception is off by default for each bot.** You can enable it locally before pairing a DM.
+
+1. **Enable group reception.** In the TUI, open **Manage channels** (管理渠道), select your Feishu bot, and choose **Enable group reception** (开启群聊接收). Start the service. If it's already running, you can also send `/group on` in a **paired DM** with that bot.
+2. **Pair the group.** Add the bot to your group and send `@Bot hello`. Read the pairing code in the terminal running Chat-Codex. Have the intended group lead send `@Bot /pair <code>` in the same group. **The first person to complete pairing becomes the group's Chat-Codex super admin.**
+3. **Register a display name.** Each participant, including the super admin, sends `@Bot /name Alex` once with their own name. Permissions use the member's Feishu Open ID.
+4. **Start a task.** Try `@Bot Find out why the tests are failing and propose a fix.` Teammates can mention the bot to add details or mention it in a reply to reference an earlier message.
+
+Select the bot in Feishu's mention picker wherever you see `@Bot`. **Mention it in every group message, command, and attachment.** Mentioning everyone alone won't trigger the bot. Send `@Bot /help` to see the commands available to you.
+
+| Role | Common actions |
+| --- | --- |
+| Registered members | Ask questions, share images and files, add instructions, answer prompts, and check identity with `/whoami`. |
+| Admins and super admin | Check or stop a task with `/status` and `/stop`, request files with `/sendfile`, and check approval rules with `/group policy`. |
+| Super admin only | Appoint admins with `/group admin add @member`, change approval rules, and manage models, permissions, and plan mode. |
+
+- **Task approvals.** By default, admins and the super admin handle one-time approvals with `@Bot /OK <id>` or `@Bot /NO <id>`. The super admin can open one-time approvals to other members. Groups do not support `/P`.
+- **Permission changes.** The person who requests an admin or approval policy change must send `@Bot /group confirm <code>` within 60 seconds.
+- **Session bindings.** Groups do not support `/new`, `/resume`, `/use`, or `/sessions`. Select an existing session or working directory in **Chat bindings** (聊天绑定) in the TUI.
+
+To disable reception for all groups using this bot, send `/group off` in a paired Feishu DM or turn it off in the TUI. Pairings, permissions, and bindings are preserved. See the [Feishu group guide (Chinese)](docs/feishu-group-chat-guide.zh-CN.md).
+
+## Checking the last run
+
+After building from source, run `node dist/src/cli.js logs --last` in the repository. Replace `--last` with `--tail 100` to read recent events, `--trace <id>` to follow a task, or `--path` to find the directory. These local commands do not connect to a chat channel.
 
 Service diagnostics go to `~/.chat-codex/logs/` by default. Set `CHAT_CODEX_LOG_DIR` to choose another directory. Files contain event stages and pseudonymous identifiers. They exclude chat content, commands, tokens and raw error messages. Old logs rotate at 10 MiB per file with a seven-day, 100 MiB retention target. A hard kill or disk failure can leave the final events unwritten.
 
@@ -127,20 +159,13 @@ Service diagnostics go to `~/.chat-codex/logs/` by default. Set `CHAT_CODEX_LOG_
 ## Development Quick Start
 
 ```bash
-git clone git@github.com:uluckyXH/Chat-Codex.git
+git clone https://github.com/uluckyXH/Chat-Codex.git
 cd Chat-Codex
-npm install
-npm run build
-npm test
-```
-
-Start the development TUI:
-
-```bash
+npm ci
 npm run chat-codex
 ```
 
-The TUI guides Codex checks, channel management, chat bindings, and service startup. This README intentionally does not duplicate Weixin or Feishu setup flows; the TUI is the source of truth for interactive setup.
+`npm run chat-codex` builds the current source and starts the TUI. Stop the old service before switching builds so two processes don't consume messages for the same bot.
 
 ## Development Commands
 
@@ -151,6 +176,7 @@ The TUI guides Codex checks, channel management, chat bindings, and service star
 | `npm run test:unit` | Run unit tests |
 | `npm run test:integration` | Run integration tests |
 | `npm run chat-codex` | Start the development Chat-Codex TUI |
+| `npm run test:codex` | Test the installed Codex CLI against a local mock model with isolated sessions |
 | `npm run cli:chat-codex` | Equivalent development entry |
 | `chat-codex --version` | Show the installed Chat-Codex version |
 | `chat-codex version` | Show Chat-Codex and Node.js versions |
@@ -208,7 +234,7 @@ Normal messages for the same route are serialized. Different routes can run diff
 
 ## Chat Commands
 
-These commands are sent from Weixin or Feishu private chats. Command messages bypass the normal prompt queue and are handled immediately.
+The command table below covers **Weixin and Feishu DMs**. See [Feishu Group Chats](#feishu-group-chats) for role-specific group commands.
 
 The source build uses the default app-server mode for two-way input. Optional questions let work continue. Reply with a digit only when the prompt explicitly offers that shortcut. For blocking questions, use `/a2` to choose the second option, `/a0` to skip, or `/a 2 1 3` to answer three questions together. Use `/q` to review pending questions. When a question includes a selector, copy the full command from its prompt.
 
@@ -219,6 +245,9 @@ Long replies are paginated. Answers over eight parts can be delivered as a Markd
 | Command | Purpose |
 | --- | --- |
 | `/help` | Show available commands for the current channel |
+| `/group on` / `/group off` | Toggle group reception for this bot from a paired Feishu DM |
+| `/q` / `/q Q<id>` | Review pending questions or a specific set in the source build |
+| `/retry <id>` | Retry the unfinished parts of an answer in the original session in the source build |
 | `/new` | Create a new Codex session for the current chat route |
 | `/resume [session\|number]` | Resume and bind an existing Codex session |
 | `/use [session\|number]` | Switch the active session for the current route |
@@ -245,7 +274,7 @@ Long replies are paginated. Answers over eight parts can be delivered as a Markd
 | `/model default` | Clear the current session model override |
 | `/sendfile <task>` | Allow Codex to declare files for this turn |
 | `/compact` | Compact the current session history; requires `/compact confirm` |
-| `/progress [brief\|detailed\|silent]` | Progress delivery mode for non-Weixin channels |
+| `/progress [silent\|brief\|realtime]` | Weixin supports silent and brief. Feishu also supports realtime. |
 | `/fff` | Weixin-only silent refresh |
 
 ## File Sending
@@ -268,6 +297,7 @@ At most 3 files are sent per turn. Protocol lines are not shown to chat users.
 
 ## Documentation
 
+- [Feishu group setup and permissions (Chinese)](docs/feishu-group-chat-guide.zh-CN.md)
 - [docs/README.md](docs/README.md): documentation index and recommended reading order.
 - [docs/requirements.zh-CN.md](docs/requirements.zh-CN.md): requirements and boundaries.
 - [docs/technical-design.zh-CN.md](docs/technical-design.zh-CN.md): technical design and architecture.
