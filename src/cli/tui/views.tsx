@@ -12,6 +12,7 @@ import { channelDisplayName, isChannelGroupReceiveEnabled, formatFullDateTime, f
 import type { LauncherDashboard, PairingDashboardSummary, PairingRouteSummary, StartValidation } from "../actions/launcher-actions.js";
 import { formatChannelStatusDetails } from "../serve-wizard.js";
 import type { ContextRefreshTarget, PermissionTarget, Screen, SessionTarget } from "./types.js";
+import { displayWidth, wrapCells } from "./cells.js";
 import { Details, type DetailRow } from "./details.js";
 import { sessionPage } from "./session-pagination.js";
 import {
@@ -155,24 +156,57 @@ export function ChannelRenameView({ channel, value, onChange, onSubmit }: { chan
 }
 
 export function AddWeixinView({ screen, loading }: { screen: Extract<Screen, { name: "addWeixin" }>; loading: boolean }): React.JSX.Element {
-  const subtitle = screen.login ? "等待扫码" : loading ? "正在获取二维码" : "可重新获取";
-  return (
-    <Frame title="添加微信账号" subtitle={subtitle}>
-      {!screen.login ? <Muted text={loading ? "正在发起扫码登录..." : "二维码未显示。按 Enter 重试，或按 Esc 返回。"} /> : (
-        <>
-          <Text>请使用微信扫码，并在手机上确认；TUI 会每 5 秒自动检查登录结果。</Text>
-          <Box marginY={1} flexDirection="column">
-            {screen.login.qrCode ? screen.login.qrCode.split("\n").map((line, index) => <Text key={index}>{line}</Text>) : <Muted text="二维码渲染失败，请使用备用链接。" />}
-          </Box>
-          {screen.login.fallbackLink ? (
-            <Box flexDirection="column">
-              <Text>完整备用链接:</Text>
-              <Text wrap="wrap">{screen.login.fallbackLink}</Text>
-              <Muted text="按 c 可复制完整链接。" />
+  const { columns, rows } = useWindowSize();
+  const login = screen.login;
+  if (!login) return (
+    <Frame title="添加微信账号">
+      <Muted text={loading ? "正在发起扫码登录…" : "二维码未显示。按 Enter 重试，或按 Esc 返回。"} />
+    </Frame>
+  );
+  const code = login.qrCode?.replace(/\n$/, "").split("\n") ?? [];
+  const width = Math.max(0, ...code.map((line) => displayWidth(line)));
+  const link = login.fallbackLink ?? "";
+  const prompt = "请使用微信扫码，并在手机上确认。TUI 会每 5 秒自动检查登录结果。";
+  const instructions = (space: number) => (
+    <Box flexDirection="column" width={space}>
+      <Text>{prompt}</Text>
+      {link ? (
+        <Box marginTop={1} flexDirection="column">
+          <Text color={THEME.inbound}>完整备用链接</Text>
+          <Text>{link}</Text>
+          <Muted text="按 c 可复制完整链接。" />
+        </Box>
+      ) : null}
+    </Box>
+  );
+  const qr = <Box flexDirection="column" width={width}>{code.map((line, i) => <Text key={i}>{line}</Text>)}</Box>;
+  const fits = width <= columns && code.length <= rows - 2;
+  if (code.length && fits) {
+    const inner = columns - 4;
+    const extra = wrapCells(link, inner).length + wrapCells(prompt, inner).length + 9;
+    if (width > inner || code.length + extra > rows) {
+      // A line break inside the QR invalidates the code. Give it priority over
+      // chrome, using the adjacent space for instructions when available.
+      const spare = columns - width - 3;
+      return (
+        <Box columnGap={3}>
+          {qr}
+          {spare >= 26 ? (
+            <Box flexDirection="column" width={spare}>
+              <Text bold color={THEME.brand}>添加微信账号</Text>
+              {instructions(spare)}
             </Box>
           ) : null}
-        </>
-      )}
+        </Box>
+      );
+    }
+  }
+  return (
+    <Frame title="添加微信账号" subtitle="等待扫码">
+      {code.length && fits ? qr : <Text color={THEME.warning}>{code.length
+        ? `完整二维码需要 ${width} 列、${code.length + 2} 行。请放大终端或使用备用链接。`
+        : "二维码渲染失败，请使用备用链接。"}</Text>}
+      {instructions(Math.max(2, columns - 4))}
     </Frame>
   );
 }

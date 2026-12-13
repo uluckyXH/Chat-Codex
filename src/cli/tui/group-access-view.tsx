@@ -5,7 +5,7 @@ import { Box, Text, useInput } from "ink";
 import { TextInput } from "@inkjs/ui";
 import type { LauncherActions } from "../actions/launcher-actions.js";
 import { describeGroupMutation, type GroupMutation } from "../../group-access/service.js";
-import { Frame, KeyValue, Muted } from "./ui-components.js";
+import { Frame, KeyValue, Muted, THEME } from "./ui-components.js";
 
 export function GroupAccessView({ actions, routeKey, onBack }: { actions: LauncherActions; routeKey: string; onBack(): void }): React.JSX.Element {
   const [view, setView] = useState(() => actions.getGroupManagement(routeKey));
@@ -53,7 +53,7 @@ export function GroupAccessView({ actions, routeKey, onBack }: { actions: Launch
     <Muted text="transfer / admin_add / admin_remove / block / unblock <Open ID>；approval restricted|open；clear_super 清空超管" />
     <Muted text="transfer 设置或转移唯一超管，原超管降为普通成员。管理员可审批、发文件和管理普通成员黑名单。" />
     {notice ? <Text>{notice}</Text> : null}
-    {pending ? <Box flexDirection="column"><Text color="yellow">确认 {describeGroupMutation(pending.mutation, record)}？版本 {pending.revision}；y 保存 / n 取消</Text></Box>
+    {pending ? <Box flexDirection="column"><Text color={THEME.warning}>确认 {describeGroupMutation(pending.mutation, record)}？版本 {pending.revision}；y 保存 / n 取消</Text></Box>
       : <TextInput key={inputKey} placeholder="输入操作" onSubmit={submit} />}
   </Frame>;
 }

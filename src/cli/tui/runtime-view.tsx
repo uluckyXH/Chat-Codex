@@ -32,7 +32,7 @@ function layoutEntry(entry: RuntimeLogEntry, width: number): LogLine[] {
   const source = plainText(entry.source);
   const message = plainText(entry.message.trim()) || "空消息";
   // The fixed prefix is HH:MM:SS, two spaces, a four-cell label and two spaces.
-  const sourceWidth = Math.min(26, Math.floor(width / 4));
+  const sourceWidth = Math.min(28, Math.floor(width * 0.28));
   if (!source.includes("\n") && !message.includes("\n") &&
       displayWidth(source) <= sourceWidth && displayWidth(message) <= width - 18 - sourceWidth) {
     return [{ key: `${entry.id}`, entry, source: padRight(source, sourceWidth) + "  ", text: message }];
@@ -189,10 +189,10 @@ export function RuntimeLogView({ summary, store, interactive = true }: {
           {groups.map((label, index) => {
             if (width < 46 && index !== group) return null;
             const active = group === index;
-            const count = index === 3 && issueCount && width >= 60 ? ` ${issueCount}` : "";
+            const count = index === 3 && issueCount && width >= 60 ? ` (${issueCount})` : "";
             return (
               <Text key={label} bold={active} color={active ? THEME.activeText : count ? THEME.warning : THEME.muted} backgroundColor={active ? THEME.brand : undefined}>
-                {`${active ? "›" : " "}${index + 1} ${label}${count} `}
+                {`${active ? "›" : " "}${width >= 60 ? " " : ""}${index + 1} ${label}${count} `}
               </Text>
             );
           })}

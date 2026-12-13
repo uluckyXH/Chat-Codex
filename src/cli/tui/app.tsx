@@ -200,7 +200,7 @@ export function ChatCodexTui({ actions, onDone, copyToClipboard = writeClipboard
     submitFeishuValue: async (value) => { if (!loading) await submitFeishuValue(value).catch(onFailure); },
     bindSessionTarget: async (target, id) => { if (!loading) await bindSessionTarget(target, id).catch(onFailure); },
     saveChannelName: async (id, value) => { if (!loading) await saveChannelName(id, value).catch(onFailure); },
-    saveWorkdir: async (value) => { if (!confirm && !loading) await saveWorkdir(value).catch(onFailure); },
+    saveWorkdir: async (value) => { if (!loading) await saveWorkdir(value).catch(onFailure); },
     sessionChoices,
     pairings,
   });

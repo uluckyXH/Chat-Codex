@@ -73,7 +73,7 @@ export function HomeView({ dashboard, selected }: { dashboard: LauncherDashboard
             const number = empty && index === 5 ? 0 : index + 1;
             return (
               <React.Fragment key={label}>
-                {split && groups[index] ? <Box marginTop={index ? 1 : 0}><Rule title={groups[index]} width={menuWidth} /></Box> : null}
+                {split && groups[index] ? <Box marginTop={empty && index === 2 ? 2 : index ? 1 : 0}><Rule title={groups[index]} width={menuWidth} /></Box> : null}
                 <ListRow width={menuWidth} left={`${number}. ${label}`} right={key} active={selected === index} tone={index === 7 ? (canStart.ok ? "success" : "warning") : undefined} />
               </React.Fragment>
             );

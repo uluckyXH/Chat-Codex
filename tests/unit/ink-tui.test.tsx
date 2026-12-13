@@ -6,6 +6,7 @@ import { Writable } from "node:stream";
 import React from "react";
 import { render } from "ink-testing-library";
 import { displayWidth, dropLastCharacter, truncate, wrapCells } from "../../src/cli/tui/cells.js";
+import { tuiTheme } from "../../src/cli/tui/ui-components.js";
 import { ChatCodexTui } from "../../src/cli/tui/app.js";
 import { RuntimeLogStore, RuntimeLogView, RuntimeTuiLogger, RuntimeTuiTranscriptSink } from "../../src/cli/tui/runtime-log.js";
 import { runRuntimeLogTui } from "../../src/cli/tui/run-runtime-log.js";
@@ -1408,5 +1409,29 @@ test("Runtime TUI wraps long sources and keeps the full message tail on resize",
     assert.match(cleanFrame(view), /收到\s+微信/);
     await press(view, "\u001b[F");
   }
+  view.unmount();
+});
+
+
+test("TUI palette honors NO_COLOR and terminals reporting a light background", () => {
+  assert.ok(Object.values(tuiTheme({ NO_COLOR: "1" })).every((value) => !value));
+  assert.notEqual(tuiTheme({ COLORFGBG: "0;15" }).brand, tuiTheme({ COLORFGBG: "15;0" }).brand);
+});
+
+test("TUI preserves every Weixin QR row or offers a complete fallback when too small", async () => {
+  const actions = mockActions(emptyDashboardFixture());
+  const original = await actions.startWeixinLogin();
+  const rows = Array.from({ length: 21 }, (_, i) => "█".repeat(36) + String(i).padStart(2, "0"));
+  actions.startWeixinLogin = async () => ({ ...original, qrCode: rows.join("\n") + "\n" });
+  const view = render(<ChatCodexTui actions={actions} onDone={() => {}} />);
+  await resize(view, 80, 24);
+  await press(view, "w");
+  assertFits(view, 80, 24);
+  for (const row of rows) assert.ok(cleanFrame(view).includes(row));
+  await resize(view, 50, 18);
+  assertFits(view, 50, 18);
+  assert.match(cleanFrame(view), /请放大终端/);
+  assert.match(cleanFrame(view), /完整备用链接/);
+  assert.doesNotMatch(cleanFrame(view), /██/);
   view.unmount();
 });

@@ -4,25 +4,31 @@ import type { CodexRunPolicy } from "../../codex/codex-cli.js";
 import type { SelectableSessionChoice, SessionDisplay } from "../actions/binding-actions.js";
 import { formatSessionActiveTime } from "../actions/binding-actions.js";
 import type { Flash, Screen } from "./types.js";
-
 import { displayWidth, padRight, truncate } from "./cells.js";
 export { padRight, truncate } from "./cells.js";
 
-export const THEME = {
-  brand: "#FFAA70",
-  gold: "#FFCB89",
-  activeText: "#182131",
-  rule: "#49596E",
-  success: "#61D6AE",
-  warning: "#FFCA75",
-  danger: "#FF838E",
-  dangerBright: "#FF9299",
-  inbound: "#81BFFF",
-  outbound: "#61D6AE",
-  progressLog: "#CAB1FF",
-  media: "#62CADA",
-  muted: "#92A5BB",
-} as const;
+export function tuiTheme(env: NodeJS.ProcessEnv = process.env) {
+  const light = /^(7|15)$/.test(env.COLORFGBG?.split(";").at(-1) ?? "");
+  const color = (darkBackground: string, lightBackground: string): string =>
+    env.NO_COLOR ? "" : light ? lightBackground : darkBackground;
+  return {
+    brand: color("#FFAA70", "#A53D0C"),
+    gold: color("#FFCB89", "#87410D"),
+    activeText: color("#182131", "#FFFFFF"),
+    rule: color("#49596E", "#96A4B5"),
+    success: color("#61D6AE", "#00674E"),
+    warning: color("#FFCA75", "#8C5200"),
+    danger: color("#FF838E", "#B0213B"),
+    dangerBright: color("#FF9299", "#B0213B"),
+    inbound: color("#81BFFF", "#005DA7"),
+    outbound: color("#61D6AE", "#00674E"),
+    progressLog: color("#CAB1FF", "#69469A"),
+    media: color("#62CADA", "#006B78"),
+    muted: color("#92A5BB", "#495970"),
+  };
+}
+
+export const THEME = tuiTheme();
 
 const ContentWidth = React.createContext(76);
 
@@ -152,7 +158,7 @@ export function Footer({ loading, flash, screen, context }: {
   const color = loading ? THEME.warning : flash.kind === "error" ? THEME.danger : flash.kind === "success" ? THEME.success : THEME.muted;
   return (
     <Box flexDirection="column">
-      {loading || flash.message ? <Text color={color}>  {loading ? "… 正在处理" : `${icon} ${flash.message}`}</Text> : null}
+      {loading || flash.message ? <Text color={color} wrap={screen === "addWeixin" ? "truncate-end" : "wrap"}>  {loading ? "… 正在处理" : `${icon} ${flash.message}`}</Text> : null}
       {!loading || screen === "addWeixin" ? <Hints keys={footerKeys(screen, context)} /> : null}
     </Box>
   );

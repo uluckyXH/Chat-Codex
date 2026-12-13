@@ -78,7 +78,7 @@ export function renderTuiScreen({
   sessionChoices,
   pairings,
 }: RenderTuiScreenProps): React.JSX.Element {
-  if (!dashboard) return <LoadingView title={chatCodexTitle()} message="正在加载状态..." />;
+  if (!dashboard) return <LoadingView title={chatCodexTitle()} message={loading ? "正在加载状态…" : "状态加载失败。按 r 重试，按 q 退出。"} />;
   if (screen.name === "home") return <HomeView dashboard={dashboard} selected={selected} />;
   if (screen.name === "channels") return <ChannelsView channels={channels} selected={selected} channelCursor={channelCursor} />;
   if (screen.name === "channelDetail") return <ChannelDetailView channel={currentChannel} selected={selected} />;
