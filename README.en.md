@@ -52,8 +52,48 @@ In a **Feishu group**, one teammate can upload a screenshot, another can add ste
 <p align="center">
   <img src="docs/chat-codex-tui-screenshot.png" alt="Chat-Codex launcher with channel status, defaults and pairing counts" width="900">
   <br>
-  <sub>Terminal interface on main with sample data. <a href="#terminal-controls">See keyboard controls and the runtime log</a>.</sub>
+  <sub>Terminal interface on main with sample data. <a href="#terminal-controls">See keyboard controls</a>.</sub>
 </p>
+
+<details>
+<summary><strong>Explore six more terminal views (sample data)</strong></summary>
+
+Select an image to open it at full size.
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <strong>First launch · Light theme</strong><br>
+      <a href="docs/chat-codex-tui-onboarding.png"><img src="docs/chat-codex-tui-onboarding.png" alt="Weixin and Feishu setup options alongside the first three steps and session defaults" width="430"></a>
+    </td>
+    <td align="center" valign="top" width="50%">
+      <strong>Compact home · 60 × 18</strong><br>
+      <a href="docs/chat-codex-tui-compact.png"><img src="docs/chat-codex-tui-compact.png" alt="Single-column home with channel, binding and pairing counts" width="430"></a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <strong>Feishu · Enable groups</strong><br>
+      <a href="docs/chat-codex-tui-feishu-groups.png"><img src="docs/chat-codex-tui-feishu-groups.png" alt="A DM-only Feishu bot with the option to enable group messages selected" width="430"></a>
+    </td>
+    <td align="center" valign="top" width="50%">
+      <strong>Sessions · Search by title</strong><br>
+      <a href="docs/chat-codex-tui-session-search.png"><img src="docs/chat-codex-tui-session-search.png" alt="Nine matching Codex sessions with the third result selected" width="430"></a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <strong>Live log · Weixin and Feishu</strong><br>
+      <a href="docs/chat-codex-runtime-log.png"><img src="docs/chat-codex-runtime-log.png" alt="Incoming messages, replies, progress and warnings in chronological order" width="430"></a>
+    </td>
+    <td align="center" valign="top" width="50%">
+      <strong>Paused log · Filter by group</strong><br>
+      <a href="docs/chat-codex-tui-paused-log.png"><img src="docs/chat-codex-tui-paused-log.png" alt="Four group messages stay in view while three new log entries arrive" width="430"></a>
+    </td>
+  </tr>
+</table>
+
+</details>
 
 ## Capabilities
 
@@ -115,13 +155,6 @@ On first launch, press `w` to sign in to Weixin with a QR code or `f` to enter y
 | Find an error | In the runtime log, press `4` for warnings and errors, `/` to search by source or message, and `1` for all categories |
 | Read earlier messages | `Space` pauses the display, `↑↓` scrolls, and `End` returns to live logs. Messages keep flowing while the display is paused |
 | Check settings or stop the service | Press `i` for service details, `Esc` to return to logs and `Ctrl+C` to stop the service |
-
-<details>
-<summary>Preview the runtime log with sample data</summary>
-
-![Chat-Codex log with message history, progress and warnings](docs/chat-codex-runtime-log.png)
-
-</details>
 
 ### Pairing a direct message
 

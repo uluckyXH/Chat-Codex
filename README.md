@@ -52,8 +52,48 @@ Chat-Codex 把微信和飞书连接到你电脑上的 Codex CLI。你可以在�
 <p align="center">
   <img src="docs/chat-codex-tui-screenshot.png" alt="Chat-Codex 首页，左侧选择操作，右侧查看渠道、默认设置和配对进度" width="900">
   <br>
-  <sub>main 分支的终端首页，使用示例数据。<a href="#终端操作">查看常用按键和运行日志</a></sub>
+  <sub>main 分支的终端首页，使用示例数据。<a href="#终端操作">查看常用按键</a></sub>
 </p>
+
+<details>
+<summary><strong>展开查看另外 6 张终端示例图</strong></summary>
+
+点击图片可查看原图。
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <strong>首次配置 · 浅色主题</strong><br>
+      <a href="docs/chat-codex-tui-onboarding.png"><img src="docs/chat-codex-tui-onboarding.png" alt="首次配置时选择微信或飞书，右侧显示接入步骤和会话默认设置" width="430"></a>
+    </td>
+    <td align="center" valign="top" width="50%">
+      <strong>窄屏首页 · 60 × 18</strong><br>
+      <a href="docs/chat-codex-tui-compact.png"><img src="docs/chat-codex-tui-compact.png" alt="缩小窗口后，首页切换到单栏，保留渠道、绑定和配对统计" width="430"></a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <strong>飞书群聊 · 开启接收</strong><br>
+      <a href="docs/chat-codex-tui-feishu-groups.png"><img src="docs/chat-codex-tui-feishu-groups.png" alt="飞书渠道当前仅接收私聊，已选中开启群聊接收" width="430"></a>
+    </td>
+    <td align="center" valign="top" width="50%">
+      <strong>会话搜索 · 按标题筛选</strong><br>
+      <a href="docs/chat-codex-tui-session-search.png"><img src="docs/chat-codex-tui-session-search.png" alt="在商城项目群的会话列表中搜索商品，选中空结果推荐" width="430"></a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <strong>运行日志 · 实时收发</strong><br>
+      <a href="docs/chat-codex-runtime-log.png"><img src="docs/chat-codex-runtime-log.png" alt="按时间查看微信和飞书的收发消息、进度和警告" width="430"></a>
+    </td>
+    <td align="center" valign="top" width="50%">
+      <strong>暂停回看 · 筛选群聊</strong><br>
+      <a href="docs/chat-codex-tui-paused-log.png"><img src="docs/chat-codex-tui-paused-log.png" alt="筛选商城项目群的对话，右上角显示暂停期间新增的三条日志" width="430"></a>
+    </td>
+  </tr>
+</table>
+
+</details>
 
 ## 能力概览
 
@@ -117,13 +157,6 @@ Windows 用户如果 PowerShell 里 `codex --version` 正常，但 Chat-Codex �
 | 排查异常 | 运行时按 `4` 看警告和错误，按 `/` 搜索来源或正文，按 `1` 回到全部分类 |
 | 回看日志 | `Space` 暂停显示，`↑↓` 滚动，`End` 回到实时日志。暂停期间仍会收发消息 |
 | 查看配置或停止服务 | 运行时按 `i` 查看详情，`Esc` 返回日志，`Ctrl+C` 停止服务 |
-
-<details>
-<summary>查看运行日志预览（示例数据）</summary>
-
-![运行日志按时间显示收发消息、进度和异常](docs/chat-codex-runtime-log.png)
-
-</details>
 
 [终端操作指南](docs/tui-guide.zh-CN.md)还介绍了会话翻页、配对管理和窄窗口操作。
 
