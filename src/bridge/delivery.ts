@@ -15,7 +15,7 @@ import { diagnostic } from "../logging/runtime-events.js";
 import { ChannelDeliveryUnknownError } from "../protocol/channel.js";
 import { FailedReplies, type FailedReply } from "./failed-replies.js";
 import { randomUUID } from "node:crypto";
-import { summaryToolName } from "./tool-summary.js";
+import { hasProgressReceipt, PROGRESS_TEST_NAME, progressReceiptLabels, summaryToolName, type ProgressReceipt } from "./tool-summary.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -415,19 +415,50 @@ export class BridgeDelivery {
   async sendProgressSummary(target: ChannelTarget, text: string): Promise<boolean> {
     const toolName = summaryToolName(text);
     if (!toolName) return false;
+    const { start, end } = await this.sendProgressPair(target, toolName, false);
+    if (hasProgressReceipt(end)) return true;
+    const result = hasProgressReceipt(start) ? end : start;
+    this.transcript?.localProgress?.(target, `微信原生进度：${progressReceiptLabels[result]}。摘要保留在本机。`);
+    return false;
+  }
+
+  /** A user-invoked control, independent of any running turn and its failure count. */
+  async testNativeProgress(target: ChannelTarget): Promise<void> {
+    const isolated = { ...target, context: { ...target.context, runId: randomUUID() } };
+    const { start, end } = await this.sendProgressPair(isolated, PROGRESS_TEST_NAME, true);
+    await this.sendText(isolated, [
+      `【微信进度测试 · ${PROGRESS_TEST_NAME}】`,
+      `开始  ${progressReceiptLabels[start]}`,
+      `结束  ${progressReceiptLabels[end]}`,
+      "",
+      "这是文字回执。请另看手机是否显示了 read 进度。",
+      "未执行工具，未更改进度模式。",
+    ].join("\n"));
+  }
+
+  private async sendProgressPair(target: ChannelTarget, toolName: string, probe: boolean) {
     const toolCallId = randomUUID();
-    let phase: ChannelToolProgress["phase"] = "start";
-    try {
-      const start = await this.channels.sendToolProgress(target, { phase, toolName, toolCallId });
-      if (!start) return false;
-      phase = "end";
-      const end = await this.channels.sendToolProgress(target, { phase, toolName, toolCallId, status: "completed" });
-      return Boolean(end);
-    } catch {
-      this.logger.warn("native summary delivery failed", { channel: target.channelId, phase });
-      this.transcript?.localProgress?.(target, "微信原生进度发送失败，摘要保留在本机。");
-      return false;
-    }
+    const meta = { channelId: target.channelId, route: target.routeKey, bytes: Buffer.byteLength(toolName), probe };
+    const send = async (phase: ChannelToolProgress["phase"]): Promise<ProgressReceipt> => {
+      const event = phase === "start" ? "progress.start" : "progress.end";
+      try {
+        const result = await this.channels.sendToolProgress(target, {
+          phase, toolName, toolCallId, ...(phase === "end" ? { status: "completed" as const } : {}),
+        });
+        if (!result) throw new Error("channel does not support native progress");
+        diagnostic(event, { ...meta, hasServerId: Boolean(result.serverMessageId) });
+        return result.serverMessageId ? "withId" : "noId";
+      } catch (error) {
+        const uncertain = error instanceof ChannelDeliveryUnknownError;
+        const receipt = uncertain ? (error.reason === "empty_body" ? "empty" : "unknown") : "failed";
+        diagnostic(event, { ...meta, error: uncertain ? error.cause : error });
+        this.logger.warn("native progress not confirmed", { channel: target.channelId, phase, receipt, probe, bytes: meta.bytes });
+        return receipt;
+      }
+    };
+    const start = await send("start");
+    const end: ProgressReceipt = hasProgressReceipt(start) ? await send("end") : "skipped";
+    return { start, end };
   }
 
   async sendToolProgress(routeKey: string, target: ChannelTarget, progress: ChannelToolProgress): Promise<void> {

@@ -3558,3 +3558,18 @@ test("Weixin status puts running time and stop first and allows changing progres
   await bridge.waitForIdle();
   assert.equal(codex.cancelled, true);
 });
+
+test("native progress test is unavailable without pairing or native summary support", async (t) => {
+  for (const channel of [new NativeSummaryChannel(), new WeixinLikeChannelAdapter()]) {
+    const pairedOnly = channel instanceof NativeSummaryChannel;
+    const bridge = new Bridge({
+      channel, codex: new MockCodexAdapter(), cwd: process.cwd(),
+      routeTrustMode: pairedOnly ? "pairing_required" : "disabled",
+    });
+    t.after(() => bridge.stop());
+    await bridge.start();
+    await channel.emitText("/progress test");
+    assert.equal(channel.sentToolProgress.length, 0);
+    assert.match(channel.sentMessages.at(-1)!.text, pairedOnly ? /配对/ : /未知进度模式/);
+  }
+});

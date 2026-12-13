@@ -476,6 +476,7 @@ export class BridgeStatusText {
         `当前模式: ${mode}    默认: ${effectivePolicy.defaultProgressMode}`,
         "",
         "/progress tools   原生摘要（试用）",
+        "/progress test    测一次 read 短名，不切换模式",
         "/progress silent  恢复静默（计划模式仍有旁白）",
         "/progress brief   普通文字摘要",
         "/progress default 跟随启动配置",

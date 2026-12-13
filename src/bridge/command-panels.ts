@@ -36,6 +36,7 @@ export function chatHelp(policy: ChannelDeliveryPolicy, canToggleGroups: boolean
       "/retry 编号  补发未送达的结果"),
     section("进度与设置",
       progress && policy.summariesAsTools && "/progress tools  微信原生摘要（试用）",
+      progress && policy.summariesAsTools && "/progress test  单次测试 read 进度",
       progress && policy.summariesAsTools && "/progress silent  恢复静默",
       progress && (policy.summariesAsTools
         ? "/progress brief  文字摘要"

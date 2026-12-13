@@ -353,13 +353,16 @@ Codex CLI / Codex app-server
 | --- | --- |
 | `/progress` | 查看当前聊天模式和启动默认值 |
 | `/progress tools` | 试用原生摘要，每条摘要一组开始和结束 |
+| `/progress test` | 用固定的 `read` 测试一次原生进度，返回文字报告，不改变模式 |
 | `/progress silent` | 恢复原来的静默策略。计划模式仍保留原有的低频旁白 |
 | `/progress brief` | 恢复普通文字摘要，包含旁白、计划、搜索和文件变更摘要 |
 | `/progress default` | 清除这个聊天的单独设置，跟随启动默认值 |
 
 微信设置按聊天保存，重启后保留。想让所有未单独设置的微信聊天恢复旧默认，启动时使用 `CHAT_CODEX_WEIXIN_PROGRESS=silent npm run chat-codex`。飞书仍支持 `realtime`、`silent` 和 `brief`。
 
-**真机试用**　先发 `/progress` 确认当前模式，再发「请分三步检查这个项目的 README、测试和依赖，每步简短说明进展，最后汇总，不改文件」。对照终端的本地旁白和手机上的显示。实际条数取决于 Codex 生成的摘要。
+**先测短名称**　在已配对的微信私聊中发一次 `/progress test`。只有测试时工具名固定为 `read`，不读文件，也不启动 Codex。请区分文字报告和手机上单独显示的原生进度。日常进度用 `Agent` 加空格和摘要正文作为工具名。
+
+**真机试用**　先发 `/progress` 确认当前模式为 `tools`，再发「请分三步检查这个项目的 README、测试和依赖，每步简短说明进展，最后汇总，不改文件」。对照终端的本地旁白和手机上的显示。实际条数取决于 Codex 生成的摘要。
 
 微信进度事件和文字都会调用 `sendmessage`。原生进度不额外发送同内容的文字，每组需要两次请求。微信可能折叠或忽略这些事件，仍可能限流。可随时发 `/progress silent` 停止后续常规进度。详见[原生摘要的投递与回退](docs/weixin-native-summaries.zh-CN.md)。
 

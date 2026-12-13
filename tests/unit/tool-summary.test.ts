@@ -14,7 +14,7 @@ test("only Codex progress summaries are eligible for native progress", () => {
 
 test("native progress labels handle multiline text and avoid embedding code, links and credential values", () => {
   const name = summaryToolName("\u001b[33m检查\n版本 1.2.3\n```sh\nsecret command\n```\nhttps://example.invalid/private\nAuthorization: Bearer secret-value\napi_key=test-value");
-  assert.match(name, /检查 版本 1\.2\.3/);
+  assert.match(name, /^Agent 检查 版本 1\.2\.3/);
   assert.doesNotMatch(name, /secret|private|test-value|\\x1b|\n/);
   const long = summaryToolName("👩🏽‍💻".repeat(250));
   assert.ok(Buffer.byteLength(long) <= 1200);

@@ -898,14 +898,15 @@ export class WeixinAdapter implements ChannelAdapter {
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        const emptyBody = message.includes("empty response body");
         if (
           isAbortError(error) ||
           error instanceof SyntaxError ||
           error instanceof WeixinNetworkError ||
-          message.includes("empty response body")
+          emptyBody
         ) {
           diagnostic("delivery.unknown", { channelId: this.id, route: target.routeKey, error });
-          throw new ChannelDeliveryUnknownError(error);
+          throw new ChannelDeliveryUnknownError(error, emptyBody ? "empty_body" : undefined);
         }
         if (signal.aborted || attempt >= retries || !isRetryableSendMessageError(error)) throw error;
         contextRejected = !!token && isContextTokenFallbackSendError(error);

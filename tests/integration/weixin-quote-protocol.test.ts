@@ -4,10 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { WeixinAdapter, type WeixinAdapterOptions } from "../../src/channels/weixin/weixin-adapter.js";
+import { WeixinAdapter, weixinMessageToChannelMessage, type WeixinAdapterOptions } from "../../src/channels/weixin/weixin-adapter.js";
 import { FileWeixinAccountStore } from "../../src/channels/weixin/weixin-account-store.js";
 import type { ChannelMessage, ChannelTarget } from "../../src/protocol/channel.js";
 import type { FetchLike } from "../../src/channels/weixin/weixin-api.js";
+import type { WeixinMessage } from "../../src/channels/weixin/weixin-types.js";
+import { MemoryStateStore } from "../../src/state/memory-state-store.js";
 import { Bridge } from "../../src/bridge/bridge.js";
 import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
 import type { CodexEvent, CodexUserInputResponse } from "../../src/codex/types.js";
@@ -406,7 +408,64 @@ for (const rejected of [false, true]) {
       for (let i = 0; i < 8; i += 2) {
         assert.deepEqual(items[i + 1].tool_call_result_item, { ...items[i].tool_call_start_item, status: "completed" });
       }
-      assert.match(items[2].tool_call_start_item!.tool_name, /没有调用工具也会显示/);
+      assert.equal(items[2].tool_call_start_item!.tool_name, "Agent 没有调用工具也会显示。");
     }
+  });
+}
+
+for (const scenario of ["ok", "no-id", "empty-start", "empty-end", "invalid-json", "reject"] as const) {
+  test(`Weixin /progress test sends only the short read label, preserves mode and reports ${scenario}`, async (t) => {
+    const f = makeFixture(t);
+    const sent: WeixinMessage[] = [];
+    const fetch: FetchLike = async (url, init) => {
+      if (String(url).includes("sendmessage")) {
+        const { msg } = JSON.parse(String(init?.body));
+        sent.push(msg);
+        const type = msg.item_list[0].type;
+        if (type !== 1) {
+          if (scenario === "no-id") return Response.json({ ret: 0 });
+          if (scenario === "empty-start" && type === 11) return new Response("");
+          if (scenario === "empty-end" && type === 12) return new Response("  ");
+          if (scenario === "invalid-json") return new Response("{");
+          if (scenario === "reject") return Response.json({ ret: -2, errmsg: "private-error" });
+        }
+      }
+      return f.fetch(url, init);
+    };
+    const channel = f.create({ pollOnStart: false, apiOptions: { fetch }, outboundMaxRetries: 2 });
+    const codex = new MockCodexAdapter();
+    const state = new MemoryStateStore();
+    const bridge = new Bridge({ channel, codex, state, cwd: f.root });
+    t.after(() => bridge.stop());
+    await bridge.start();
+    const message = weixinMessageToChannelMessage(channel.id, "bot", {
+      message_id: "123", from_user_id: "user", context_token: "fresh-context",
+      item_list: [{ type: 1, text_item: { text: "/progress test" } }],
+    });
+    state.setRouteProgressMode(message.routeKey, "silent");
+    await bridge.handleMessage(message);
+    await bridge.waitForIdle();
+
+    assert.equal(state.getRouteProgressMode(message.routeKey), "silent");
+    assert.equal(state.getBinding(message.routeKey), undefined);
+    assert.deepEqual(codex.runs, []);
+    const items = sent.map(m => m.item_list![0]);
+    const skipped = scenario === "empty-start" || scenario === "invalid-json" || scenario === "reject";
+    assert.deepEqual(items.map(i => i.type), skipped ? [11, 1] : [11, 12, 1]);
+    assert.ok(sent.every(m => m.run_id && m.run_id === sent[0].run_id && m.context_token === "fresh-context"));
+    const start = items[0].tool_call_start_item!;
+    assert.ok(start.tool_call_id);
+    assert.deepEqual(start, { tool_name: "read", tool_call_id: start.tool_call_id });
+    if (!skipped) assert.deepEqual(items[1].tool_call_result_item, { ...start, status: "completed" });
+    const report = items.at(-1)!.text_item!.text!;
+    assert.match(report, /微信进度测试 · read/);
+    assert.doesNotMatch(report, /private-error|fresh-context|已送达/);
+    if (skipped) assert.match(report, /结束  未发送/);
+    if (scenario === "ok") assert.equal(report.match(/接口已返回消息 ID/g)?.length, 2);
+    if (scenario === "no-id") assert.equal(report.match(/无消息 ID/g)?.length, 2);
+    if (scenario === "empty-start") assert.match(report, /开始  空响应，送达未知/);
+    if (scenario === "empty-end") assert.match(report, /结束  空响应，送达未知/);
+    if (scenario === "invalid-json") assert.match(report, /开始  送达未知/);
+    if (scenario === "reject") assert.match(report, /开始  发送失败/);
   });
 }

@@ -24,7 +24,13 @@ export async function handleProgressModeCommand(
     await options.delivery.sendText(target, options.statusText.progressModeText(message.routeKey, policy));
     return;
   }
-  const reset = policy.summariesAsTools && rawMode.trim().toLowerCase() === "default";
+  const action = rawMode.trim().toLowerCase();
+  if (action === "test" && message.conversation.kind === "direct" &&
+      policy.summariesAsTools && isProgressModeAllowedByPolicy("tools", policy)) {
+    await options.delivery.testNativeProgress(target);
+    return;
+  }
+  const reset = policy.summariesAsTools && action === "default";
   const mode = parseProgressDeliveryMode(rawMode);
   if (!reset && (!mode || !isProgressModeAllowedByPolicy(mode, policy))) {
     await options.delivery.sendText(target, progressModeErrorText(policy));
