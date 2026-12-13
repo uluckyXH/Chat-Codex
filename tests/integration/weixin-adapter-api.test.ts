@@ -63,7 +63,13 @@ class WeixinTerminalInputCodexAdapter extends MockCodexAdapter {
   }
 }
 
-test("WeixinAdapter delivery policy disables realtime progress", () => {
+test("WeixinAdapter enables summaries by default and accepts a global rollback", (t) => {
+  const previous = process.env.CHAT_CODEX_WEIXIN_PROGRESS;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CHAT_CODEX_WEIXIN_PROGRESS;
+    else process.env.CHAT_CODEX_WEIXIN_PROGRESS = previous;
+  });
+  delete process.env.CHAT_CODEX_WEIXIN_PROGRESS;
   const adapter = new WeixinAdapter({
     store: new FileWeixinAccountStore(tempStateDir()),
     pollOnStart: false,
@@ -73,8 +79,13 @@ test("WeixinAdapter delivery policy disables realtime progress", () => {
   assert.equal(policy.progress, "send");
   assert.equal(policy.toolProgress, "send");
   assert.equal(policy.realtimeProgress, "suppress");
-  assert.deepEqual(policy.allowedProgressModes, ["silent", "brief"]);
-  assert.equal(policy.defaultProgressMode, "silent");
+  assert.deepEqual(policy.allowedProgressModes, ["tools", "silent", "brief"]);
+  assert.equal(policy.summariesAsTools, true);
+  assert.equal(policy.defaultProgressMode, "tools");
+  process.env.CHAT_CODEX_WEIXIN_PROGRESS = "silent";
+  assert.equal(adapter.getDeliveryPolicy().defaultProgressMode, "silent");
+  process.env.CHAT_CODEX_WEIXIN_PROGRESS = "brief";
+  assert.equal(adapter.getDeliveryPolicy().defaultProgressMode, "brief");
 });
 
 test("WeixinAdapter starts QR login, waits for confirmation, and stores account credentials", async () => {

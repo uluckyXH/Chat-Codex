@@ -212,13 +212,17 @@ export class Bridge {
       defaultPolicy: options.contextRefresh?.defaultPolicy,
       readFingerprint: options.contextRefresh?.readFingerprint,
     });
+    const asToolSummary = (policy: ChannelDeliveryPolicy, routeKey: string) =>
+      policy.summariesAsTools === true && policy.toolProgress === "send" && this.progressModeFor(routeKey) === "tools";
     this.progressDelivery = new BridgeProgressDelivery({
+      asToolSummary,
       delivery: this.delivery,
       transcript: this.transcript,
       shouldDeliverProgress: (policy, routeKey, kind) => this.shouldDeliverProgressWithPolicy(policy, routeKey, kind),
       isRealtimeProgress: (policy, routeKey) => this.isRealtimeProgressWithPolicy(policy, routeKey),
     });
     this.commentaryDelivery = new BridgeCommentaryDelivery({
+      asToolSummary,
       delivery: this.delivery,
       transcript: this.transcript,
       shouldDeliverCommentary: (policy, routeKey) => this.shouldDeliverCommentaryWithPolicy(policy, routeKey),
@@ -382,7 +386,15 @@ export class Bridge {
         progressMode: (message, target, rawMode) => handleProgressModeCommand({
           delivery: this.delivery,
           statusText: this.statusTextRenderer,
-          setProgressMode: (routeKey, mode) => this.routeProgressModes.set(routeKey, mode),
+          setProgressMode: (routeKey, mode) => {
+            const previous = this.progressModeFor(routeKey);
+            if (this.deliveryPolicyFor(message).summariesAsTools) this.state.setRouteProgressMode(routeKey, mode);
+            else if (mode) this.routeProgressModes.set(routeKey, mode);
+            if (this.progressModeFor(routeKey) !== previous) {
+              this.progressDelivery.clearRoute(routeKey);
+              this.commentaryDelivery.clearRoute(routeKey);
+            }
+          },
           deliveryPolicyFor: (message) => this.deliveryPolicyFor(message),
         }, message, target, rawMode),
         contextRefresh: (message, target, rawMode) => handleContextRefreshCommand({
@@ -874,8 +886,8 @@ export class Bridge {
 
   private progressModeFor(routeKey: string): ProgressDeliveryMode {
     const policy = this.deliveryPolicyFor(this.routeMessages.get(routeKey));
-    const explicit = this.routeProgressModes.get(routeKey);
-    if (explicit && isProgressModeAllowedByPolicy(explicit, policy)) return explicit;
+    const explicit = policy.summariesAsTools ? this.state.getRouteProgressMode(routeKey) : this.routeProgressModes.get(routeKey);
+    if (isProgressDeliveryMode(explicit) && isProgressModeAllowedByPolicy(explicit, policy)) return explicit;
     const policyDefault = policy.defaultProgressMode;
     if (isProgressDeliveryMode(policyDefault) && isProgressModeAllowedByPolicy(policyDefault, policy)) return policyDefault;
     if (isProgressModeAllowedByPolicy(this.defaultProgressMode, policy)) return this.defaultProgressMode;
@@ -932,8 +944,9 @@ export class Bridge {
 
   private shouldDeliverCommentaryWithPolicy(policy: ChannelDeliveryPolicy, routeKey: string): boolean {
     if (policy.progress === "suppress") return false;
-    if (this.collaborationModeForRoute(routeKey) === "plan") return true;
     const mode = this.progressModeFor(routeKey);
+    if (policy.summariesAsTools && mode === "tools") return false;
+    if (this.collaborationModeForRoute(routeKey) === "plan") return true;
     if (mode === "silent") return false;
     if (mode === "realtime") return policy.realtimeProgress !== "suppress";
     if (mode === "tools") return false;
@@ -947,7 +960,7 @@ export class Bridge {
   }
 
   private shouldDeliverToolProgressWithPolicy(policy: ChannelDeliveryPolicy, routeKey: string): boolean {
-    if (policy.toolProgress !== "send") return false;
+    if (policy.summariesAsTools || policy.toolProgress !== "send") return false;
     const mode = this.progressModeFor(routeKey);
     if (mode === "silent") return false;
     return mode === "tools" || mode === "detailed" || (mode === "realtime" && policy.realtimeProgress !== "suppress");

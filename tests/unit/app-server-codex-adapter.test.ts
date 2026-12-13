@@ -321,7 +321,8 @@ rl.on("line", (line) => {
       send({ id: message.id, error: { code: -32602, message: "invalid cwd: Operation not permitted (os error 1)" } });
       return;
     }
-    turnId = "turn-app-server-" + Date.now();
+    // Consecutive requests can complete within the same millisecond.
+    turnId = "turn-app-server-" + message.id;
     if (prompt === "early turn") {
       send({ method: "turn/started", params: { threadId, turn: { id: turnId } } });
       send({ method: "item/completed", params: { threadId, turnId, item: { type: "agentMessage", id: "early", text: "early reply" } } });
@@ -705,9 +706,10 @@ test("AppServerCodexAdapter resolves request_user_input through bridge answers",
   await assert.rejects(() => adapter.resolveUserInput("input-1", { answers: {} }), /未找到/);
 });
 
-test("AppServerCodexAdapter cancels MCP elicitation and dynamic tool calls without enabling tools", async () => {
+test("AppServerCodexAdapter cancels MCP elicitation and dynamic tool calls without enabling tools", async (t) => {
   const root = tempDir();
   const adapter = new AppServerCodexAdapter({ codexBin: fakeCodexBin(root) });
+  t.after(() => adapter.stop());
   const session = await adapter.startSession({
     routeKey: "route-1",
     cwd: root,
@@ -722,7 +724,6 @@ test("AppServerCodexAdapter cancels MCP elicitation and dynamic tool calls witho
   for await (const event of adapter.run(session.id, "dynamic tool unsupported")) {
     toolEvents.push(event);
   }
-  await adapter.stop();
 
   assert.ok(mcpEvents.some((event) => event.type === "assistant.progress" && event.text.includes("MCP elicitation")));
   assert.ok(mcpEvents.some((event) => event.type === "assistant.completed" && event.text === "mcp action cancel"));

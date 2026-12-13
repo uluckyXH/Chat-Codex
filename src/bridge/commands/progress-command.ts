@@ -9,7 +9,7 @@ import { formatProgressModeChoices, isProgressModeAllowedByPolicy } from "../pro
 export interface ProgressCommandOptions {
   delivery: BridgeDelivery;
   statusText: BridgeStatusText;
-  setProgressMode(routeKey: string, mode: ProgressDeliveryMode): void;
+  setProgressMode(routeKey: string, mode: ProgressDeliveryMode | undefined): void;
   deliveryPolicyFor(message: ChannelMessage): ChannelDeliveryPolicy;
 }
 
@@ -24,12 +24,18 @@ export async function handleProgressModeCommand(
     await options.delivery.sendText(target, options.statusText.progressModeText(message.routeKey, policy));
     return;
   }
+  const reset = policy.summariesAsTools && rawMode.trim().toLowerCase() === "default";
   const mode = parseProgressDeliveryMode(rawMode);
-  if (!mode || !isProgressModeAllowedByPolicy(mode, policy)) {
+  if (!reset && (!mode || !isProgressModeAllowedByPolicy(mode, policy))) {
     await options.delivery.sendText(target, progressModeErrorText(policy));
     return;
   }
-  options.setProgressMode(message.routeKey, mode);
+  try {
+    options.setProgressMode(message.routeKey, mode);
+  } catch {
+    await options.delivery.sendText(target, "进度设置保存失败，仍使用原模式。请检查本机状态目录。");
+    return;
+  }
   await options.delivery.sendText(target, options.statusText.progressModeText(message.routeKey, policy));
 }
 

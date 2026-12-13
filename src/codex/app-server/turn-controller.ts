@@ -3,14 +3,13 @@ import {
   appServerErrorMessage,
   parseAppServerReconnectNotice,
   progressFromThreadItem,
-  shouldFlushProgressDraft,
   textFromPlan,
   turnErrorDetails,
   itemFailed,
 } from "./notification-mapper.js";
 import { withContext } from "./session-status.js";
 import { AsyncEventQueue, createTurnQueueRecord, shouldCreateBackgroundTurn } from "./turn-store.js";
-import type { AppServerSessionRecord, JsonRpcNotification, TurnQueueRecord } from "./types.js";
+import type { ProgressDraft, AppServerSessionRecord, JsonRpcNotification, TurnQueueRecord } from "./types.js";
 import {
   appendCommandOutput,
   commandExecutionProgress,
@@ -202,12 +201,12 @@ export class AppServerTurnController {
     if (notification.method === "item/reasoning/summaryTextDelta") {
       const delta = stringValue(params.delta);
       const itemId = stringValue(params.itemId);
-      if (turn && itemId && delta) this.appendProgressDelta(turn, sessionId, turnId, itemId, delta, "reasoning");
+      if (turn && itemId && delta) this.appendSummary(turn, itemId, numberValue(params.summaryIndex), delta);
       return;
     }
     if (notification.method === "item/reasoning/summaryPartAdded") {
       const itemId = stringValue(params.itemId);
-      if (turn && itemId) this.flushProgressDraft(turn, sessionId, turnId, itemId);
+      if (turn && itemId) this.appendSummary(turn, itemId, numberValue(params.summaryIndex), "");
       return;
     }
     if (notification.method === "turn/plan/updated") {
@@ -223,7 +222,9 @@ export class AppServerTurnController {
     if (notification.method === "item/plan/delta") {
       const delta = stringValue(params.delta);
       const itemId = stringValue(params.itemId);
-      if (turn && itemId && delta) this.appendProgressDelta(turn, sessionId, turnId, itemId, delta, "todo", "计划更新: ");
+      if (turn && itemId && delta && !turn.completedProgress.has(itemId)) {
+        turn.progressDrafts.set(itemId, { kind: "todo", index: 0, text: (turn.progressDrafts.get(itemId)?.text ?? "") + delta });
+      }
       return;
     }
     if (notification.method === "item/commandExecution/outputDelta") {
@@ -275,6 +276,7 @@ export class AppServerTurnController {
         this.pushTurnEvent(turnId, { type: "turn.interrupted", sessionId, turnId });
         this.closeTurn(turnId, "interrupted");
       } else if (status === "completed") {
+        for (const [id, draft] of turn.progressDrafts) this.completeSummary(turn, id, draft.kind, []);
         if (turn.finalText) {
           this.pushTurnEvent(turnId, { type: "assistant.completed", sessionId, turnId, text: turn.finalText });
         }
@@ -305,7 +307,6 @@ export class AppServerTurnController {
     if (toolProgress) this.pushTurnEvent(turnId, { type: "tool.progress", sessionId, turnId, progress: toolProgress });
     const itemType = stringValue(item.type);
     const itemId = stringValue(item.id);
-    if (itemId) this.flushProgressDraft(turn, sessionId, turnId, itemId);
     if (itemType === "contextCompaction" || itemType === "context_compaction") {
       this.pushTurnEvent(turnId, { type: "context.compaction", sessionId, turnId, phase: "completed" });
       return;
@@ -333,23 +334,16 @@ export class AppServerTurnController {
       return;
     }
     if (itemType === "reasoning") {
-      if (itemId && turn.emittedProgressItemIds.has(itemId)) return;
-      const text = [...arrayValue(item.summary), ...arrayValue(item.content)]
-        .map((entry) => typeof entry === "string" ? entry : undefined)
-        .filter((entry): entry is string => Boolean(entry))
-        .join("\n")
-        .trim();
-      if (text) this.pushProgressEvent(turn, sessionId, turnId, text, "reasoning");
+      // Only the public summary is meant for display. Never expose item.content.
+      const parts = arrayValue(item.summary).map((value) => stringValue(value) ?? "");
+      this.completeSummary(turn, itemId, "reasoning", parts);
       return;
     }
     if (itemType === "plan") {
-      const alreadyEmittedProgress = Boolean(itemId && turn.emittedProgressItemIds.has(itemId));
       const text = stringValue(item.text);
-      if (text) {
-        if (!alreadyEmittedProgress) this.pushProgressEvent(turn, sessionId, turnId, `计划更新: ${text}`, "todo");
-        if (turn.collaborationMode === "plan") {
-          this.pushTurnEvent(turnId, { type: "assistant.plan", sessionId, turnId, text });
-        }
+      this.completeSummary(turn, itemId, "todo", text ? [text] : []);
+      if (text && turn.collaborationMode === "plan") {
+        this.pushTurnEvent(turnId, { type: "assistant.plan", sessionId, turnId, text });
       }
       return;
     }
@@ -435,33 +429,43 @@ export class AppServerTurnController {
     appendCommandOutput(record.output, delta);
   }
 
-  private appendProgressDelta(
-    turn: TurnQueueRecord,
-    sessionId: string,
-    turnId: string,
-    itemId: string,
-    delta: string,
-    kind: CodexProgressKind,
-    prefix?: string,
-  ): void {
-    const draft = turn.progressDrafts.get(itemId) ?? { kind, text: "", prefix };
-    draft.text += delta;
-    draft.kind = kind;
-    draft.prefix = prefix;
-    turn.progressDrafts.set(itemId, draft);
-    if (shouldFlushProgressDraft(draft.text)) {
-      this.flushProgressDraft(turn, sessionId, turnId, itemId);
-    }
+  // A sentence boundary is not a summary boundary. Keep punctuation, newlines
+  // and long deltas together until the next part or the matching completion.
+  private appendSummary(turn: TurnQueueRecord, id: string, index: number | undefined, delta: string): void {
+    if (turn.completedProgress.has(id)) return;
+    const previous = turn.progressDrafts.get(id);
+    const part = index ?? (previous ? previous.index + (delta ? 0 : 1) : 0);
+    if (previous && part < previous.index) return;
+    if (previous && previous.index !== part) this.publishSummary(turn, id, previous);
+    const text = (previous?.index === part ? previous.text : "") + delta;
+    turn.progressDrafts.set(id, { kind: "reasoning", index: part, text });
   }
 
-  private flushProgressDraft(turn: TurnQueueRecord, sessionId: string, turnId: string, itemId: string): void {
-    const draft = turn.progressDrafts.get(itemId);
-    if (!draft) return;
-    turn.progressDrafts.delete(itemId);
-    const text = draft.text.trim();
+  private completeSummary(turn: TurnQueueRecord, id: string | undefined, kind: "reasoning" | "todo", parts: string[]): void {
+    if (id && turn.completedProgress.has(id)) return;
+    const draft = id ? turn.progressDrafts.get(id) : undefined;
+    if (id) {
+      turn.completedProgress.add(id);
+      turn.progressDrafts.delete(id);
+    }
+    // Completion can supply parts that never streamed. Prefer its corrected
+    // current part, but do not replay earlier parts already published.
+    parts.forEach((text, index) => {
+      this.publishSummary(turn, id, { kind, index, text: text || (draft?.index === index ? draft.text : "") });
+    });
+    if (draft && draft.index >= parts.length) this.publishSummary(turn, id, draft);
+  }
+
+  private publishSummary(turn: TurnQueueRecord, id: string | undefined, part: ProgressDraft): void {
+    const text = part.text.trim();
     if (!text) return;
-    turn.emittedProgressItemIds.add(itemId);
-    this.pushProgressEvent(turn, sessionId, turnId, `${draft.prefix ?? ""}${text}`, draft.kind);
+    const key = id ? JSON.stringify([id, part.index]) : undefined;
+    if (key && turn.publishedSummaryParts.has(key)) return;
+    if (key) turn.publishedSummaryParts.add(key);
+    turn.queue.push({
+      type: "assistant.progress", sessionId: turn.sessionId, turnId: turn.turnId,
+      kind: part.kind, text: part.kind === "todo" ? `计划更新: ${text}` : text,
+    });
   }
 
   private pushProgressEvent(

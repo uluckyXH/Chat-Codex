@@ -208,6 +208,24 @@ export class FileStateStore extends MemoryStateStore {
       .sort((left, right) => left.sessionId.localeCompare(right.sessionId));
   }
 
+  override getRouteProgressMode(routeKey: string): string | undefined {
+    return this.routes.get(routeKey)?.policy?.progressMode;
+  }
+
+  override setRouteProgressMode(routeKey: string, mode: string | undefined): void {
+    // The trusted inbound message has already registered this chat.
+    const route = this.routes.get(routeKey);
+    if (!route) throw new Error("找不到当前聊天，无法保存进度设置。");
+    const policy = normalizeRoutePolicy({ ...route.policy, progressMode: mode });
+    this.routes.set(routeKey, { ...route, policy, updatedAt: new Date().toISOString() });
+    try {
+      this.persistRoutes();
+    } catch (error) {
+      this.routes.set(routeKey, route);
+      throw error;
+    }
+  }
+
   override getRouteContextRefreshPolicy(routeKey: string): ContextRefreshPolicy | undefined {
     return cloneContextRefreshPolicy(this.routes.get(routeKey)?.policy?.contextRefresh) ?? super.getRouteContextRefreshPolicy(routeKey);
   }

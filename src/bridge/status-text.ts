@@ -328,7 +328,7 @@ export class BridgeStatusText {
           isProgressModeAllowedByPolicy("realtime", deliveryPolicy)
             ? "`realtime`: 普通文本进度逐条实时投递到聊天渠道，不做 Bridge 层节流、合并、去重、截断和失败冷却。"
             : undefined,
-          isProgressModeAllowedByPolicy("tools", deliveryPolicy) ? "`tools`: 只发送结构化工具生命周期，不发送普通文本进度。" : undefined,
+          deliveryPolicy.summariesAsTools ? "tools 使用微信原生进度传递每条 Codex 摘要，/progress silent 切回静默。" : isProgressModeAllowedByPolicy("tools", deliveryPolicy) ? "`tools`: 只发送结构化工具生命周期，不发送普通文本进度。" : undefined,
           isProgressModeAllowedByPolicy("silent", deliveryPolicy) ? "`silent`: 不发送进度文本和结构化工具生命周期；仍发送审批、错误、安全通知、输入请求、命令回复和最终回复。" : undefined,
         ].filter((line): line is string => Boolean(line)),
       },
@@ -368,6 +368,20 @@ export class BridgeStatusText {
       progressCommand: "enabled" as const,
       refreshCommands: [],
     };
+    if (effectivePolicy.summariesAsTools) {
+      return [
+        "【Chat-Codex · 进度投递】",
+        `当前模式: ${mode}    默认: ${effectivePolicy.defaultProgressMode}`,
+        "",
+        "/progress tools   原生摘要（试用）",
+        "/progress silent  恢复静默（计划模式仍有旁白）",
+        "/progress brief   普通文字摘要",
+        "/progress default 跟随启动配置",
+        "",
+        "设置只影响当前聊天，重启后保留。",
+        "原生摘要使用微信进度消息，最终回复单独发送。",
+      ].join("\n");
+    }
     const supportsBriefProgress = isProgressModeAllowedByPolicy("brief", effectivePolicy);
     const supportsDetailedProgress = isProgressModeAllowedByPolicy("detailed", effectivePolicy);
     const supportsRealtimeProgress = isProgressModeAllowedByPolicy("realtime", effectivePolicy);
@@ -458,6 +472,7 @@ export class BridgeStatusText {
       const detail = policy.statusProgressDescription ? `（${policy.statusProgressDescription}）` : "";
       return `- 进度投递: ${formatProgressLabelForStatus(label)}${detail}`;
     }
+    if (policy.summariesAsTools && this.progressModeFor(routeKey) === "tools") return "- 进度投递: 原生摘要（试用）";
     const suffix = policy.progress === "aggregate" ? "（渠道聚合）" : "";
     return `- 进度投递: ${formatProgressModeForStatus(this.progressModeFor(routeKey))}${suffix}`;
   }

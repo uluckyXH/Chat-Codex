@@ -108,9 +108,10 @@ const WEIXIN_DELIVERY_POLICY: ChannelDeliveryPolicy = {
   progress: "send",
   toolProgress: "send",
   realtimeProgress: "suppress",
-  allowedProgressModes: ["silent", "brief"],
+  summariesAsTools: true,
+  allowedProgressModes: ["tools", "silent", "brief"],
   progressCommand: "enabled",
-  defaultProgressMode: "silent",
+  defaultProgressMode: "tools",
   refreshCommands: [
     {
       command: "fff",
@@ -316,7 +317,10 @@ export class WeixinAdapter implements ChannelAdapter {
   }
 
   getDeliveryPolicy(): ChannelDeliveryPolicy {
-    return WEIXIN_DELIVERY_POLICY;
+    const mode = process.env.CHAT_CODEX_WEIXIN_PROGRESS?.trim().toLowerCase();
+    return mode === "silent" || mode === "brief"
+      ? { ...WEIXIN_DELIVERY_POLICY, defaultProgressMode: mode }
+      : WEIXIN_DELIVERY_POLICY;
   }
 
   onMessage(handler: ChannelMessageHandler): void {
@@ -827,7 +831,7 @@ export class WeixinAdapter implements ChannelAdapter {
           throw new Error("当前任务已停止发送工具进度");
         }
         try {
-          const result = await this.sendMessageWithRetry(account, body, target, signal, options);
+          const result = await this.sendMessageWithRetry(account, body, target, signal, progress, options);
           if (key) this.progressFailures.delete(key);
           return result;
         } catch (error) {
@@ -863,10 +867,12 @@ export class WeixinAdapter implements ChannelAdapter {
     body: WeixinSendMessageRequest,
     target: ChannelTarget,
     signal: AbortSignal,
+    progress: boolean,
     options?: SendOptions,
   ): Promise<WeixinSendMessageResponse> {
     const key = JSON.stringify([account.accountId, target.routeKey, target.recipient.id]);
-    const retries = Math.max(0, Math.min(2, this.outboundMaxRetries));
+    // Best-effort progress must not hold approvals or the final reply behind retries.
+    const retries = progress ? 0 : Math.max(0, Math.min(2, this.outboundMaxRetries));
     let previousContext: string | undefined;
     let contextRejected = false;
     for (let attempt = 0; ; attempt++) {
@@ -886,7 +892,7 @@ export class WeixinAdapter implements ChannelAdapter {
           token: account.token,
           baseUrl: account.baseUrl,
           body: request,
-          timeoutMs: this.outboundRequestTimeoutMs,
+          timeoutMs: progress ? Math.min(4000, this.outboundRequestTimeoutMs) : this.outboundRequestTimeoutMs,
           signal,
         });
       } catch (error) {

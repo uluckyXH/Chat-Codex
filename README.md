@@ -109,7 +109,7 @@ Chat-Codex 把微信和飞书连接到你电脑上的 Codex CLI。你可以在�
 
 ## 安装使用
 
-`0.1.6` 起支持飞书群聊。npm 发布版 `0.1.7` 已包含群配对、角色管理和文字审批。要使用新版终端界面、问答表单、群审批卡片、日志查询和补发，请按[源码启动步骤](#开发快速开始)运行 `main` 分支。
+`0.1.6` 起支持飞书群聊。npm 发布版 `0.1.7` 已包含群配对、角色管理和文字审批。要使用微信原生进度摘要、新版终端界面、问答表单、群审批卡片、日志查询和补发，请按[源码启动步骤](#开发快速开始)运行 `main` 分支。
 
 ```bash
 # 全局安装 Chat-Codex
@@ -347,9 +347,21 @@ Codex CLI / Codex app-server
 
 ### 进度、旁白与微信投递限制
 
-微信渠道不适合持续高频投递 Codex 过程消息。真实使用中，连续投递可能出现 `sendmessage failed: ret=-2 errcode=0`、消息延迟或消息堆积；Chat-Codex 因此默认微信为 `silent`，只公开 `silent/brief`，不开放 `realtime`。飞书支持 `realtime/silent/brief`。
+**源码版微信默认试用 `tools`。** Codex 每产生一条完整旁白、公开摘要或计划更新，Chat-Codex 就用一对微信原生进度事件传递它，即使没有调用任何工具。不会逐条转发命令、工具参数和执行输出。问答、审批和最终回复仍单独投递。
 
-`brief` 会投递 Codex 旁白、计划、搜索和文件变更摘要，但仍不是“每条过程消息都实时到微信”。`/plan` 会默认低频展示 Codex 旁白，方便看到计划协作内容；命令进度和工具细节仍不会因此在微信里刷屏。
+| 在微信发送 | 效果 |
+| --- | --- |
+| `/progress` | 查看当前聊天模式和启动默认值 |
+| `/progress tools` | 试用原生摘要，每条摘要一组开始和结束 |
+| `/progress silent` | 恢复原来的静默策略。计划模式仍保留原有的低频旁白 |
+| `/progress brief` | 恢复普通文字摘要，包含旁白、计划、搜索和文件变更摘要 |
+| `/progress default` | 清除这个聊天的单独设置，跟随启动默认值 |
+
+微信设置按聊天保存，重启后保留。想让所有未单独设置的微信聊天恢复旧默认，启动时使用 `CHAT_CODEX_WEIXIN_PROGRESS=silent npm run chat-codex`。飞书仍支持 `realtime`、`silent` 和 `brief`。
+
+**真机试用**　先发 `/progress` 确认当前模式，再发「请分三步检查这个项目的 README、测试和依赖，每步简短说明进展，最后汇总，不改文件」。对照终端的本地旁白和手机上的显示。实际条数取决于 Codex 生成的摘要。
+
+微信进度事件和文字都会调用 `sendmessage`。原生进度不额外发送同内容的文字，每组需要两次请求。微信可能折叠或忽略这些事件，仍可能限流。可随时发 `/progress silent` 停止后续常规进度。详见[原生摘要的投递与回退](docs/weixin-native-summaries.zh-CN.md)。
 
 飞书卡片按实际允许的决定显示按钮。卡片与文字命令共用审批状态。群审批按当前权限校验，不提供会话级批准。
 
@@ -390,7 +402,7 @@ Codex CLI / Codex app-server
 | `/model default` | 清除当前 session 的模型覆盖 |
 | `/sendfile <任务>` | 允许 Codex 本轮声明并发送文件 |
 | `/compact` | 压缩当前 session 的历史上下文，需 `/compact confirm` 确认 |
-| `/progress [silent\|brief\|realtime]` | 当前聊天的进度投递模式；微信只支持 `silent/brief`，飞书支持 `realtime/silent/brief` |
+| `/progress` | 查看进度模式。微信支持 `tools / silent / brief / default`，飞书支持 `realtime / silent / brief` |
 | `/fff` | 微信专用静默刷新，不进入 Codex，不发送回复 |
 
 ## 文件发送

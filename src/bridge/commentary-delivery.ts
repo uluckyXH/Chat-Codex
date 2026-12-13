@@ -6,6 +6,7 @@ import type { BridgeDelivery } from "./delivery.js";
 export interface BridgeCommentaryDeliveryOptions {
   delivery: BridgeDelivery;
   transcript?: TranscriptSink;
+  asToolSummary?(policy: ChannelDeliveryPolicy, routeKey: string): boolean;
   minIntervalMs?: number;
   now?: () => number;
   shouldDeliverCommentary(policy: ChannelDeliveryPolicy, routeKey: string): boolean;
@@ -51,6 +52,7 @@ const DEFAULT_MIN_INTERVAL_MS = 3000;
 export class BridgeCommentaryDelivery {
   private readonly delivery: BridgeDelivery;
   private readonly transcript?: TranscriptSink;
+  private readonly asToolSummary?: (policy: ChannelDeliveryPolicy, routeKey: string) => boolean;
   private readonly minIntervalMs: number;
   private readonly now: () => number;
   private readonly shouldDeliverCommentary: BridgeCommentaryDeliveryOptions["shouldDeliverCommentary"];
@@ -59,6 +61,7 @@ export class BridgeCommentaryDelivery {
 
   constructor(options: BridgeCommentaryDeliveryOptions) {
     this.delivery = options.delivery;
+    this.asToolSummary = options.asToolSummary;
     this.transcript = options.transcript;
     this.minIntervalMs = Math.max(0, options.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
     this.now = options.now ?? (() => Date.now());
@@ -75,6 +78,11 @@ export class BridgeCommentaryDelivery {
       const existing = state.items.get(itemKey);
       if (existing) return existing;
       state.items.set(itemKey, receipt);
+    }
+    if (input.policy.progress !== "suppress" && this.asToolSummary?.(input.policy, input.routeKey)) {
+      this.recordObservedCommentary(input.target, receipt.text);
+      receipt.delivered = await this.delivery.sendProgressSummary(input.target, receipt.text);
+      return receipt;
     }
     if (input.policy.progress === "suppress" || !this.shouldDeliverCommentary(input.policy, input.routeKey)) {
       this.recordLocalCommentary(input.target, receipt.text);

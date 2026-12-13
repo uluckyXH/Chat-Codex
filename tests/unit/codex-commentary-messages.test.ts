@@ -132,3 +132,31 @@ test("legacy commentary without an item id is also held until completion", () =>
   assert.deepEqual(f.commentary().map((event) => event.text), ["旁白。\n正文。"]);
   f.controller.closeAll();
 });
+
+test("public summary parts preserve whole messages, repeated text and completion-only parts", () => {
+  const f = fixture();
+  for (const delta of ["版本 1.", "2.3。", "\n还在继续。"]) {
+    f.notify("item/reasoning/summaryTextDelta", { itemId: "s", summaryIndex: 0, delta });
+  }
+  assert.equal(f.queue.events.length, 0);
+  f.notify("item/reasoning/summaryPartAdded", { itemId: "s", summaryIndex: 1 });
+  assert.equal(f.queue.events.length, 1);
+  f.notify("item/reasoning/summaryTextDelta", { itemId: "s", summaryIndex: 1, delta: "未修正" });
+  const item = { id: "s", type: "reasoning", summary: ["不要重放", "已修正", "已修正"], content: ["private"] };
+  f.notify("item/completed", { item });
+  f.notify("item/completed", { item });
+  f.notify("item/completed", { item: { id: "raw", type: "reasoning", content: ["private"] } });
+  f.notify("turn/completed", { turn: { status: "completed" } });
+  assert.deepEqual(f.queue.events.flatMap((event) => event.type === "assistant.progress" ? [event.text] : []),
+    ["版本 1.2.3。\n还在继续。", "已修正", "已修正"]);
+});
+
+test("plan fragments form one update and cancelled drafts stay local", () => {
+  const f = fixture();
+  for (const delta of ["检查依赖。", "再验证安装。"]) f.notify("item/plan/delta", { itemId: "p", delta });
+  f.notify("item/completed", { item: { id: "p", type: "plan", text: "检查依赖。再验证安装。" } });
+  f.notify("item/reasoning/summaryTextDelta", { itemId: "r", delta: "半条。" });
+  f.notify("turn/completed", { turn: { status: "interrupted" } });
+  assert.deepEqual(f.queue.events.flatMap((event) => event.type === "assistant.progress" ? [event.text] : []),
+    ["计划更新: 检查依赖。再验证安装。"]);
+});

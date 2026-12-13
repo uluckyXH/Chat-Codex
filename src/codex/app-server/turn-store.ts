@@ -52,7 +52,8 @@ export function createTurnQueueRecord(
     progressDrafts: new Map(),
     commandExecutions: new Map(),
     assistantMessages: new AssistantMessages(),
-    emittedProgressItemIds: new Set(),
+    completedProgress: new Set(),
+    publishedSummaryParts: new Set(),
     emittedProgress: new Set(),
     closed: false,
   };

@@ -13,6 +13,8 @@ import { interactionHeader } from "./assistant-message.js";
 import { diagnostic } from "../logging/runtime-events.js";
 import { ChannelDeliveryUnknownError } from "../protocol/channel.js";
 import { FailedReplies, type FailedReply } from "./failed-replies.js";
+import { randomUUID } from "node:crypto";
+import { summaryToolName } from "./tool-summary.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -399,6 +401,26 @@ export class BridgeDelivery {
       } else {
         this.transcript?.localProgress?.(target, localText);
       }
+      return false;
+    }
+  }
+
+  /** Carry one completed Codex summary as one correlated native pair.
+   * No text replay, no tool output and no waiting for a real tool invocation. */
+  async sendProgressSummary(target: ChannelTarget, text: string): Promise<boolean> {
+    const toolName = summaryToolName(text);
+    if (!toolName) return false;
+    const toolCallId = randomUUID();
+    let phase: ChannelToolProgress["phase"] = "start";
+    try {
+      const start = await this.channels.sendToolProgress(target, { phase, toolName, toolCallId });
+      if (!start) return false;
+      phase = "end";
+      const end = await this.channels.sendToolProgress(target, { phase, toolName, toolCallId, status: "completed" });
+      return Boolean(end);
+    } catch {
+      this.logger.warn("native summary delivery failed", { channel: target.channelId, phase });
+      this.transcript?.localProgress?.(target, "微信原生进度发送失败，摘要保留在本机。");
       return false;
     }
   }

@@ -117,11 +117,6 @@ export function textFromPlan(params: Record<string, unknown>): string | undefine
   return active;
 }
 
-export function shouldFlushProgressDraft(text: string): boolean {
-  const normalized = text.trim();
-  return normalized.length >= 400 || /[。！？.!?]\s*$/.test(normalized) || normalized.includes("\n");
-}
-
 export function appServerErrorMessage(params: Record<string, unknown>): string {
   return stringValue(objectValue(params.error).message)
     ?? stringValue(params.message)

@@ -109,7 +109,7 @@ Select an image to open it at full size.
 
 ## Installation
 
-Feishu group support starts with `0.1.6`. The `0.1.7` npm release includes group pairing, roles, and text approvals. For the updated terminal interface, question forms, group approval cards, log queries, and delivery retries, [run the source build](#development-quick-start) from `main`.
+Feishu group support starts with `0.1.6`. The `0.1.7` npm release includes group pairing, roles, and text approvals. For native Weixin progress summaries, the updated terminal interface, question forms, group approval cards, log queries, and delivery retries, [run the source build](#development-quick-start) from `main`.
 
 ```bash
 # Install Chat-Codex globally
@@ -326,8 +326,16 @@ Long replies are paginated. Answers over eight parts can be delivered as a Markd
 | `/model default` | Clear the current session model override |
 | `/sendfile <task>` | Allow Codex to declare files for this turn |
 | `/compact` | Compact the current session history; requires `/compact confirm` |
-| `/progress [silent\|brief\|realtime]` | Weixin supports silent and brief. Feishu also supports realtime. |
+| `/progress` | Weixin supports `tools / silent / brief / default`. Feishu supports `realtime / silent / brief`. |
 | `/fff` | Weixin-only silent refresh |
+
+### Weixin progress trial
+
+The source build defaults to `/progress tools` on Weixin. Each completed Codex commentary, public summary or plan update is carried by a matching pair of native progress events, even when no tool runs. Commands and raw tool output stay off this path. Approvals, questions and final answers are delivered separately.
+
+Use `/progress silent` to restore the previous behavior, including low-frequency commentary in plan mode. Use `/progress brief` for ordinary text summaries. The setting persists per chat. `/progress default` follows the startup default again. To change the default for chats without an override, start with `CHAT_CODEX_WEIXIN_PROGRESS=silent npm run chat-codex`.
+
+Each pair still uses two `sendmessage` requests. Weixin may collapse or hide these events, and delivery limits can still apply. Check the phone against the local log before relying on this mode.
 
 ## File Sending
 

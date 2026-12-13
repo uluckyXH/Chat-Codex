@@ -1,3 +1,4 @@
+import { isSummary } from "./tool-summary.js";
 import type { CodexProgressKind } from "../codex/types.js";
 import type { TranscriptSink } from "../logging/transcript.js";
 import type { ChannelTarget } from "../protocol/channel.js";
@@ -8,6 +9,7 @@ import { truncateForChannel } from "./formatters.js";
 export interface BridgeProgressDeliveryOptions {
   delivery: BridgeDelivery;
   transcript?: TranscriptSink;
+  asToolSummary?(policy: ChannelDeliveryPolicy, routeKey: string): boolean;
   minIntervalMs?: number;
   maxProgressChars?: number;
   now?: () => number;
@@ -47,6 +49,7 @@ const MAX_RECENT_TEXTS = 20;
 export class BridgeProgressDelivery {
   private readonly delivery: BridgeDelivery;
   private readonly transcript?: TranscriptSink;
+  private readonly asToolSummary?: (policy: ChannelDeliveryPolicy, routeKey: string) => boolean;
   private readonly minIntervalMs: number;
   private readonly maxProgressChars: number;
   private readonly now: () => number;
@@ -56,6 +59,7 @@ export class BridgeProgressDelivery {
 
   constructor(options: BridgeProgressDeliveryOptions) {
     this.delivery = options.delivery;
+    this.asToolSummary = options.asToolSummary;
     this.transcript = options.transcript;
     this.minIntervalMs = Math.max(0, options.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
     this.maxProgressChars = Math.max(120, options.maxProgressChars ?? DEFAULT_MAX_PROGRESS_CHARS);
@@ -69,6 +73,11 @@ export class BridgeProgressDelivery {
     if (!body) return;
     if (input.policy.progress === "suppress") {
       this.transcript?.localProgress?.(input.target, this.formatProgress([body]));
+      return;
+    }
+    if (this.asToolSummary?.(input.policy, input.routeKey) && isSummary(input.kind, body)) {
+      this.recordObservedProgress(input.target, body);
+      await this.delivery.sendProgressSummary(input.target, body);
       return;
     }
     if (!this.shouldDeliverProgress(input.policy, input.routeKey, input.kind)) {

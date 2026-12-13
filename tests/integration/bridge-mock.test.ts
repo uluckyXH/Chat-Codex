@@ -1,3 +1,5 @@
+import { WeixinAdapter } from "../../src/channels/weixin/weixin-adapter.js";
+import { FileStateStore } from "../../src/state/file-state-store.js";
 import { MemoryStateStore } from "../../src/state/memory-state-store.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -320,6 +322,7 @@ class WeixinIdOnlyChannelAdapter extends MockChannelAdapter {
   override readonly label = "Weixin-id-only Channel";
 }
 
+// Retain the previous silent/brief policy as a compatibility fixture.
 class WeixinLikeChannelAdapter extends MockChannelAdapter {
   override readonly id = "weixin";
   override readonly label = "Weixin-like Channel";
@@ -351,6 +354,14 @@ class WeixinLikeChannelAdapter extends MockChannelAdapter {
         },
       ],
     };
+  }
+}
+
+class NativeSummaryChannel extends WeixinLikeChannelAdapter {
+  private readonly adapter = new WeixinAdapter({ pollOnStart: false });
+
+  override getDeliveryPolicy(): ChannelDeliveryPolicy {
+    return this.adapter.getDeliveryPolicy();
   }
 }
 
@@ -2623,7 +2634,7 @@ test("Bridge progress command rejects detailed mode on the default channel", asy
   assert.equal(channel.sentMessages.some((message) => message.text.includes("正在执行命令: npm test")), false);
 });
 
-test("Bridge defaults weixin to silent progress while keeping final replies", async () => {
+test("Bridge honors a legacy weixin policy defaulting to silent progress while keeping final replies", async () => {
   const channel = new WeixinLikeChannelAdapter();
   const codex = new ToolProgressCodexAdapter();
   const transcript = new CapturingTranscriptSink();
@@ -2660,7 +2671,7 @@ test("Bridge sends context compaction notices to weixin even when normal progres
   assert.equal(texts.some((text) => text.includes("普通进度不应发送")), false);
 });
 
-test("Bridge rejects detailed and tools progress modes on weixin-like channel", async () => {
+test("Bridge rejects detailed and tools when disabled by legacy weixin policy", async () => {
   const channel = new WeixinLikeChannelAdapter();
   const codex = new MockCodexAdapter();
   const bridge = new Bridge({ channel, codex, cwd: process.cwd() });
@@ -3412,3 +3423,85 @@ async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 
   }
   throw new Error("timed out waiting for condition");
 }
+
+test("Weixin tools mode carries every commentary item, including repeats, without forwarding raw tool calls", async (t) => {
+  class ManySummaries extends MockCodexAdapter {
+    override async *run(sessionId: string): AsyncIterable<CodexEvent> {
+      const turnId = "demo-1";
+      yield { type: "turn.started", sessionId, turnId };
+      for (const itemId of ["a", "a", "b", "c", "d", "e"]) {
+        yield { type: "assistant.commentary", sessionId, turnId, itemId, text: "正在检查测试结果。" };
+      }
+      yield { type: "assistant.progress", sessionId, turnId, kind: "command", text: "command: private" };
+      yield { type: "tool.progress", sessionId, turnId, progress: { phase: "start", itemId: "raw-tool", toolName: "private" } };
+      yield { type: "assistant.completed", sessionId, turnId, text: "全部完成" };
+      yield { type: "turn.completed", sessionId, turnId };
+    }
+  }
+  const channel = new NativeSummaryChannel();
+  const bridge = new Bridge({ channel, codex: new ManySummaries(), cwd: process.cwd() });
+  t.after(() => bridge.stop());
+  await bridge.start();
+  await channel.emitText("/plan 运行检查");
+  await bridge.waitForIdle();
+  const sent = channel.sentToolProgress;
+  assert.equal(sent.length, 10);
+  assert.equal(new Set(sent.map(({ progress }) => progress.toolCallId)).size, 5);
+  for (let i = 0; i < sent.length; i += 2) {
+    const start = sent[i].progress;
+    assert.equal(start.phase, "start");
+    assert.match(start.toolName, /正在检查测试结果/);
+    assert.deepEqual(sent[i + 1].progress, { ...start, phase: "end", status: "completed" });
+  }
+  assert.equal(channel.sentMessages.filter(({ text }) => text.includes("全部完成")).length, 1);
+  assert.ok(!JSON.stringify(channel.sentMessages).includes("正在检查测试结果"));
+});
+
+test("Weixin mode changes persist per chat, preserve context settings and can follow startup defaults again", async (t) => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "weixin-progress-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const open = async () => {
+    const state = new FileStateStore({ rootDir });
+    const channel = new NativeSummaryChannel();
+    const bridge = new Bridge({ channel, codex: new CommentaryCodexAdapter(), state, cwd: process.cwd() });
+    await bridge.start();
+    return { state, channel, bridge };
+  };
+  const first = await open();
+  await first.channel.emitText("/progress silent");
+  const routeKey = first.channel.sentMessages[0].target.routeKey;
+  first.state.setRouteContextRefreshPolicy(routeKey, { mode: "detect" });
+  await first.bridge.stop();
+  const next = await open();
+  t.after(() => next.bridge.stop());
+  await next.channel.emitText("静默任务");
+  await next.bridge.waitForIdle();
+  assert.equal(next.channel.sentToolProgress.length, 0);
+  assert.equal(next.channel.sentMessages.at(-1)?.text, "完成");
+  await next.channel.emitText("另一聊天", { senderId: "other" });
+  await next.bridge.waitForIdle();
+  assert.equal(next.channel.sentToolProgress.length, 2);
+  await next.channel.emitText("/progress brief");
+  await next.channel.emitText("文字模式");
+  await next.bridge.waitForIdle();
+  assert.equal(next.channel.sentToolProgress.length, 2);
+  assert.equal(next.channel.sentMessages.filter(({ text }) => text.includes("我先说明一下当前计划")).length, 1);
+  await next.channel.emitText("/progress default");
+  await next.channel.emitText("默认模式");
+  await next.bridge.waitForIdle();
+  assert.equal(next.channel.sentToolProgress.length, 4);
+  assert.equal(next.state.getRouteProgressMode(routeKey), undefined);
+  assert.deepEqual(next.state.getRouteContextRefreshPolicy(routeKey), { mode: "detect" });
+});
+
+test("Weixin native summaries work for background goal turns without a real tool", async (t) => {
+  const channel = new NativeSummaryChannel();
+  const bridge = new Bridge({ channel, codex: new AutoGoalCodexAdapter(), cwd: process.cwd() });
+  t.after(() => bridge.stop());
+  await bridge.start();
+  await channel.emitText("/goal 完成后台 Goal");
+  await waitFor(() => channel.sentMessages.some((event) => event.text === "Goal 自动续跑完成"));
+  assert.deepEqual(channel.sentToolProgress.map(({ progress }) => progress.phase), ["start", "end"]);
+  assert.match(channel.sentToolProgress[0].progress.toolName, /正在推进 Goal/);
+  assert.equal(channel.sentToolProgress[0].target.context?.runId, channel.sentToolProgress[1].target.context?.runId);
+});

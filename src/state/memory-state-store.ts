@@ -47,6 +47,7 @@ export class MemoryStateStore {
   private readonly pendingBindings = new Map<string, PendingBindingRecord>();
   private readonly trustedRoutes = new Map<string, TrustedRouteRecord>();
   private readonly groupAccess = new Map<string, GroupAccessRecord>();
+  private readonly routeProgressModes = new Map<string, string>();
   private readonly routeContextRefreshPolicies = new Map<string, ContextRefreshPolicy>();
   private readonly sessionContextSnapshots = new Map<string, SessionContextSnapshotRecord>();
   private readonly recentCodexNotifications = new Map<string, RecentCodexNotificationRecord[]>();
@@ -279,6 +280,15 @@ export class MemoryStateStore {
         updatedAt: now,
       }))
       .sort((left, right) => left.sessionId.localeCompare(right.sessionId));
+  }
+
+  getRouteProgressMode(routeKey: string): string | undefined {
+    return this.routeProgressModes.get(routeKey);
+  }
+
+  setRouteProgressMode(routeKey: string, mode: string | undefined): void {
+    if (mode) this.routeProgressModes.set(routeKey, mode);
+    else this.routeProgressModes.delete(routeKey);
   }
 
   getRouteContextRefreshPolicy(routeKey: string): ContextRefreshPolicy | undefined {

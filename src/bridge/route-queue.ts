@@ -315,7 +315,7 @@ export class BridgeRouteQueue {
             }
             if (event.type === "turn.started") {
               currentTurnStartedAt = event.startedAt ?? new Date().toISOString();
-              attachTurnRunId(target, event.turnId);
+              attachTurnRunId(target, event.turnId, deliveryPolicy);
               this.state.setSessionStatus(session.id, {
                 type: "running",
                 turnId: event.turnId,
@@ -528,8 +528,8 @@ function isTerminalLifecycleStatus(status: CodexSessionStatus | undefined): bool
   );
 }
 
-function attachTurnRunId(target: ChannelTarget, turnId: string): void {
-  if (!turnId || !isWeixinChannelId(target.channelId)) return;
+function attachTurnRunId(target: ChannelTarget, turnId: string, policy: ChannelDeliveryPolicy): void {
+  if (!turnId || (!policy.summariesAsTools && !isWeixinChannelId(target.channelId))) return;
   target.context = {
     ...target.context,
     runId: randomUUID(),

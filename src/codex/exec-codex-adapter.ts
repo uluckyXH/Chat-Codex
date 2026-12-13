@@ -314,7 +314,7 @@ export function parseExecJsonLine(line: string, sessionId: string, turnId: strin
           type: "assistant.progress",
           sessionId,
           turnId,
-          text: parsed.text ?? parsed.summary ?? parsed.summary_text ?? "",
+          text: parsed.summary_text ?? parsed.summary ?? parsed.text ?? "",
           kind: "reasoning",
         },
       };
@@ -360,7 +360,7 @@ function progressFromExecItem(eventType: string, item: {
 }): { text: string; kind: CodexProgressKind } | undefined {
   const itemType = item.type ?? item.item_type;
   if ((itemType === "reasoning" || itemType === "codex_thinking" || itemType === "thinking") && eventType === "item.completed") {
-    const text = item.text ?? item.summary_text ?? textFromSummary(item.summary);
+    const text = item.summary_text ?? textFromSummary(item.summary) ?? item.text;
     return text ? { text, kind: "reasoning" } : undefined;
   }
   if (itemType === "command_execution" && eventType === "item.started" && item.command) {

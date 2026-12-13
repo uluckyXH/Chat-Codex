@@ -192,8 +192,11 @@
 - `progress-local-observability-design.zh-CN.md`
   Codex 进度本地实时可观测、渠道节流投递与 channel-aware `/progress realtime` 设计。说明如何把本地 TUI / transcript 的实时进度显示与微信、飞书聊天渠道的节流合并投递解耦；微信不开放 realtime，飞书保留 realtime，并要求实现阶段按开发规范补测试和中文测试报告。
 
+- [微信原生摘要试用](weixin-native-summaries.zh-CN.md)
+  当前源码版的默认策略、事件对应关系、真机检查方法和旧版回退命令。
+
 - `progress-mode-simplification-design.zh-CN.md`
-  进度模式精简设计。说明为什么用户可见 `/progress` 模式收敛为微信 `silent/brief`、飞书 `realtime/silent/brief`，并通过 `ChannelDeliveryPolicy.allowedProgressModes` 隐藏 `detailed/tools` 但保留内部能力。
+  早期进度模式精简设计。说明当时为什么用户可见 `/progress` 模式收敛为微信 `silent/brief`、飞书 `realtime/silent/brief`，并通过 `ChannelDeliveryPolicy.allowedProgressModes` 隐藏 `detailed/tools` 但保留内部能力。
 
 - `codex-commentary-delivery-design.zh-CN.md`
   Codex `commentary` 旁白投递设计。说明为什么不能继续把旁白混进普通进度，如何新增独立 `assistant.commentary` 事件、让 `brief` 和 `/plan` 默认展示旁白，并在 README 中说明微信消息投递限制和 `/fff` 静默刷新作用。

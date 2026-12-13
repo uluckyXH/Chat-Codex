@@ -6,7 +6,7 @@ import { approvalFromServerRequest, approvalKindForMethod, responseForApprovalDe
 import { goalFromResponse, goalFromSetResponse } from "../../src/codex/app-server/goal-api.js";
 import { appServerUserInput, localFileInputText } from "../../src/codex/app-server/input-mapper.js";
 import { modelInfoFromResponse, modelInfoWithPolicy, modelsFromListResponse, parseTokenUsage, withoutModelInfo } from "../../src/codex/app-server/model-policy.js";
-import { appServerErrorMessage, isTransientAppServerError, messagePhaseValue, parseAppServerReconnectNotice, progressFromThreadItem, shouldFlushProgressDraft, textFromPlan } from "../../src/codex/app-server/notification-mapper.js";
+import { appServerErrorMessage, isTransientAppServerError, messagePhaseValue, parseAppServerReconnectNotice, progressFromThreadItem, textFromPlan } from "../../src/codex/app-server/notification-mapper.js";
 import { APP_SERVER_PROTOCOL_CAPABILITIES, type AppServerProtocolDirection } from "../../src/codex/app-server/protocol-capabilities.js";
 import { approvalPolicyForRunPolicy, approvalsReviewerForRunPolicy, cloneRunPolicy, sandboxModeForRunPolicy, sandboxPolicyForRunPolicy } from "../../src/codex/app-server/run-policy.js";
 import { contextFromServerRequestParams, unsupportedServerRequestResponse, userInputRequestFromServerRequest } from "../../src/codex/app-server/server-request-mapper.js";
@@ -455,8 +455,6 @@ test("app-server notification helpers map progress and errors", () => {
     kind: "file_change",
   });
   assert.equal(textFromPlan({ plan: [{ step: "one" }, { text: "two" }] }), "two");
-  assert.equal(shouldFlushProgressDraft("一句话。"), true);
-  assert.equal(shouldFlushProgressDraft("short"), false);
   assert.equal(appServerErrorMessage({ error: { message: "bad" } }), "bad");
   assert.deepEqual(parseAppServerReconnectNotice("Reconnecting... 1/5"), {
     message: "Reconnecting... 1/5",

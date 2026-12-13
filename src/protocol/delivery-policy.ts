@@ -16,6 +16,8 @@ export interface ChannelDeliveryPolicy {
   taskStart: ChannelTaskStartDelivery;
   progress: ChannelProgressDelivery;
   toolProgress?: ChannelToolProgressDelivery;
+  /** In tools mode, carry public Codex summaries instead of raw tool invocations. */
+  summariesAsTools?: boolean;
   realtimeProgress?: ChannelRealtimeProgressDelivery;
   allowedProgressModes?: readonly ChannelDefaultProgressMode[];
   progressCommand: ChannelProgressCommandMode;

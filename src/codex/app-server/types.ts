@@ -2,7 +2,6 @@ import type { ApprovalDecision, ApprovalRequest } from "../../approvals/types.js
 import type {
   CodexCollaborationMode,
   CodexEvent,
-  CodexProgressKind,
   CodexSession,
   CodexSessionModelInfo,
   CodexSessionStatus,
@@ -75,13 +74,14 @@ export interface TurnQueueRecord {
   progressDrafts: Map<string, ProgressDraft>;
   commandExecutions: Map<string, CommandExecutionRecord>;
   assistantMessages: AssistantMessages;
-  emittedProgressItemIds: Set<string>;
+  completedProgress: Set<string>;
+  publishedSummaryParts: Set<string>;
   emittedProgress: Set<string>;
   closed: boolean;
 }
 
 export interface ProgressDraft {
-  kind: CodexProgressKind;
+  kind: "reasoning" | "todo";
+  index: number;
   text: string;
-  prefix?: string;
 }

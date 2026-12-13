@@ -254,7 +254,11 @@ export class BridgeBackgroundTurns {
     const state: BackgroundTurnState = {
       routeKey,
       message,
-      target: targetWithTurnRunId({ ...target, context: { ...target.context, sessionId:event.sessionId } }, event.turnId),
+      target: targetWithTurnRunId(
+        { ...target, context: { ...target.context, sessionId: event.sessionId } },
+        event.turnId,
+        this.deliveryPolicyFor(message),
+      ),
       finalText: "",
       finalPlanText: "",
     };
@@ -335,8 +339,8 @@ function isTerminalLifecycleStatus(status: CodexSessionStatus | undefined): bool
   );
 }
 
-function targetWithTurnRunId(target: ChannelTarget, turnId: string): ChannelTarget {
-  if (!turnId || !isWeixinChannelId(target.channelId)) return target;
+function targetWithTurnRunId(target: ChannelTarget, turnId: string, policy: ChannelDeliveryPolicy): ChannelTarget {
+  if (!turnId || (!policy.summariesAsTools && !isWeixinChannelId(target.channelId))) return target;
   return {
     ...target,
     context: {
