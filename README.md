@@ -52,7 +52,7 @@ Chat-Codex 把微信和飞书连接到你电脑上的 Codex CLI。你可以在�
 <p align="center">
   <img src="docs/chat-codex-tui-screenshot.png" alt="Chat-Codex 首页，左侧选择操作，右侧查看渠道、默认设置和配对进度" width="900">
   <br>
-  <sub>main 分支的终端首页，使用示例数据。<a href="#终端操作">查看常用按键</a></sub>
+  <sub>终端首页预览，使用示例数据。<a href="#终端操作">查看常用按键</a></sub>
 </p>
 
 <details>
@@ -109,13 +109,13 @@ Chat-Codex 把微信和飞书连接到你电脑上的 Codex CLI。你可以在�
 
 ## 安装使用
 
-`0.1.6` 起支持飞书群聊。npm 发布版 `0.1.7` 已包含群配对、角色管理和文字审批。要使用微信和飞书的纯旁白模式、新版终端界面、问答表单、群审批卡片、日志查询和补发，请按[源码启动步骤](#开发快速开始)运行 `main` 分支。
+[Chat-Codex v0.2.0](https://github.com/uluckyXH/Chat-Codex/releases/tag/v0.2.0) 已[发布到 npm](https://www.npmjs.com/package/chat-codex/v/0.2.0)，包含多题问答、飞书群审批卡片、可搜索的终端界面、日志查询和回复补发。微信默认静默，飞书默认合并旁白。
+
+使用 Node.js 22 或更高版本。升级前先按 `Ctrl+C` 停止旧服务，安装后确认版本并重新启动。
 
 ```bash
-# 全局安装 Chat-Codex
-npm install -g chat-codex
-
-# 启动 TUI
+npm install -g chat-codex@latest
+chat-codex --version
 chat-codex
 ```
 
@@ -212,14 +212,14 @@ Chat-Codex 对真实微信/飞书聊天默认启用配对保护。第一次从�
 
 ### 查看上次运行
 
-在源码目录完成构建后，可以直接查看最近一次运行和指定消息的投递记录。以下命令不会连接聊天渠道。
+安装后可直接查看最近一次运行和指定消息的投递记录。以下命令不会连接聊天渠道。
 
 ```bash
-node dist/src/cli.js logs --last
-node dist/src/cli.js logs --path
-node dist/src/cli.js logs --tail 100
+chat-codex logs --last
+chat-codex logs --path
+chat-codex logs --tail 100
 # 将示例编号换成聊天中收到的排查编号
-node dist/src/cli.js logs --trace c0de89a012
+chat-codex logs --trace c0de89a012
 ```
 
 文件记录事件阶段和匿名标识，不保存聊天正文、令牌、命令、原始错误消息或完整路径。强制结束、断电或磁盘不可写时可能缺少最后几条记录。没有正常结束记录时请结合最后一条事件排查。
@@ -319,7 +319,7 @@ Codex CLI / Codex app-server
 
 ### 回答 Codex 的问题
 
-以下功能适用于包含本轮更新的源码构建，完整双向交互需要默认的 app-server 模式。
+以下交互已包含在 `0.2.0` 中，完整双向交互需要默认的 `codex app-server` 模式。
 
 ```text
 ╭─【Chat-Codex 提示】
@@ -373,8 +373,8 @@ Codex CLI / Codex app-server
 | --- | --- |
 | `/help` | 查看当前渠道可用命令 |
 | `/group on` / `/group off` | 在已配对的飞书私聊里开启或关闭该机器人的群聊接收 |
-| `/q` / `/q Q编号` | 源码版查看待答问题或指定题组 |
-| `/retry <编号>` | 源码版补发原会话中未完成的回复 |
+| `/q` / `/q Q编号` | 查看待答问题或指定题组 |
+| `/retry <编号>` | 补发原会话中未完成的回复 |
 | `/new` | 为当前聊天 route 创建新的 Codex session |
 | `/resume [session\|编号]` | 恢复并绑定已有 Codex session |
 | `/use [session\|编号]` | 切换当前 route 的 active session |

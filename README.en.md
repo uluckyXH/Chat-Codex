@@ -52,7 +52,7 @@ In a **Feishu group**, one teammate can upload a screenshot, another can add ste
 <p align="center">
   <img src="docs/chat-codex-tui-screenshot.png" alt="Chat-Codex launcher with channel status, defaults and pairing counts" width="900">
   <br>
-  <sub>Terminal interface on main with sample data. <a href="#terminal-controls">See keyboard controls</a>.</sub>
+  <sub>Terminal preview with sample data. <a href="#terminal-controls">See keyboard controls</a>.</sub>
 </p>
 
 <details>
@@ -109,13 +109,13 @@ Select an image to open it at full size.
 
 ## Installation
 
-Feishu group support starts with `0.1.6`. The `0.1.7` npm release includes group pairing, roles, and text approvals. For commentary-only progress on Weixin and Feishu, the updated terminal interface, question forms, group approval cards, log queries, and delivery retries, [run the source build](#development-quick-start) from `main`.
+[Chat-Codex v0.2.0](https://github.com/uluckyXH/Chat-Codex/releases/tag/v0.2.0) is [available on npm](https://www.npmjs.com/package/chat-codex/v/0.2.0). It includes multi-question forms, Feishu group approval cards, a searchable terminal interface, log queries and delivery retries. Weixin defaults to silent mode. Feishu combines nearby commentary messages.
+
+Use Node.js 22 or later. Before upgrading, press `Ctrl+C` to stop the running service. Then install, check the version and start Chat-Codex.
 
 ```bash
-# Install Chat-Codex globally
-npm install -g chat-codex
-
-# Start the TUI
+npm install -g chat-codex@latest
+chat-codex --version
 chat-codex
 ```
 
@@ -191,7 +191,7 @@ To disable reception for all groups using this bot, send `/group off` in a paire
 
 ## Checking the last run
 
-After building from source, run `node dist/src/cli.js logs --last` in the repository. Replace `--last` with `--tail 100` to read recent events, `--trace <id>` to follow a task, or `--path` to find the directory. These local commands do not connect to a chat channel.
+Run `chat-codex logs --last` to inspect the most recent run. Replace `--last` with `--tail 100` to read recent events, `--trace <id>` to follow a task, or `--path` to find the directory. These local commands do not connect to a chat channel.
 
 Service diagnostics go to `~/.chat-codex/logs/` by default. Set `CHAT_CODEX_LOG_DIR` to choose another directory. Files contain event stages and pseudonymous identifiers. They exclude chat content, commands, tokens and raw error messages. Old logs rotate at 10 MiB per file with a seven-day, 100 MiB retention target. A hard kill or disk failure can leave the final events unwritten.
 
@@ -290,7 +290,7 @@ Use `/help` for grouped commands and `/status` for current work, pending actions
 
 The command table below covers **Weixin and Feishu DMs**. See [Feishu Group Chats](#feishu-group-chats) for role-specific group commands.
 
-The source build uses the default app-server mode for two-way input. Optional questions let work continue. Reply with a digit only when the prompt explicitly offers that shortcut. For blocking questions, use `/a2` to choose the second option, `/a0` to skip, or `/a 2 1 3` to answer three questions together. Use `/q` to review pending questions. When a question includes a selector, copy the full command from its prompt.
+Use the default `codex app-server` mode for two-way input. Optional questions let work continue. Reply with a digit only when the prompt explicitly offers that shortcut. For blocking questions, use `/a2` to choose the second option, `/a0` to skip, or `/a 2 1 3` to answer three questions together. Use `/q` to review pending questions. When a question includes a selector, copy the full command from its prompt.
 
 Feishu supports buttons, multi-question forms, plan actions and single-use group approvals. Subscribe to `card.action.trigger` for button callbacks. Set `CHAT_CODEX_FEISHU_QUESTION_CARDS=0` to use text for questions and controls. Mandatory human decisions require fresh approval each time.
 
@@ -300,8 +300,8 @@ Long replies are paginated. Answers over eight parts can be delivered as a Markd
 | --- | --- |
 | `/help` | Show available commands for the current channel |
 | `/group on` / `/group off` | Toggle group reception for this bot from a paired Feishu DM |
-| `/q` / `/q Q<id>` | Review pending questions or a specific set in the source build |
-| `/retry <id>` | Retry the unfinished parts of an answer in the original session in the source build |
+| `/q` / `/q Q<id>` | Review pending questions or a specific set |
+| `/retry <id>` | Retry the unfinished parts of an answer in the original session |
 | `/new` | Create a new Codex session for the current chat route |
 | `/resume [session\|number]` | Resume and bind an existing Codex session |
 | `/use [session\|number]` | Switch the active session for the current route |
