@@ -50,7 +50,9 @@ Chat-Codex connects Weixin and Feishu to the Codex CLI on your computer. Start a
 In a **Feishu group**, one teammate can upload a screenshot, another can add steps to reproduce the issue, and an admin can review the requested action. Members share the group's Codex session. Other groups and direct messages keep their own context.
 
 <p align="center">
-  <img src="docs/chat-codex-tui-screenshot.png" alt="Chat-Codex terminal interface" width="900">
+  <img src="docs/chat-codex-tui-screenshot.png" alt="Chat-Codex launcher with channel status, defaults and pairing counts" width="900">
+  <br>
+  <sub>Terminal interface on main with sample data. <a href="#terminal-controls">See keyboard controls and the runtime log</a>.</sub>
 </p>
 
 ## Capabilities
@@ -67,7 +69,7 @@ In a **Feishu group**, one teammate can upload a screenshot, another can add ste
 
 ## Installation
 
-Feishu group support starts with `0.1.6`. The `0.1.7` npm release includes group pairing, roles, and text approvals. For question forms, group approval cards, log queries, and delivery retries, [run the source build](#development-quick-start) from `main`.
+Feishu group support starts with `0.1.6`. The `0.1.7` npm release includes group pairing, roles, and text approvals. For the updated terminal interface, question forms, group approval cards, log queries, and delivery retries, [run the source build](#development-quick-start) from `main`.
 
 ```bash
 # Install Chat-Codex globally
@@ -102,7 +104,24 @@ codex --version
 codex
 ```
 
-On first launch, follow the TUI to check Codex, manage channels, bind chats, and start the service.
+### Terminal controls
+
+On first launch, press `w` to sign in to Weixin with a QR code or `f` to enter your Feishu bot credentials. Once a channel is ready, select **Start service** (启动服务). Press `Enter` to review your settings and again to start. Press `?` for help.
+
+| Task | Controls |
+| --- | --- |
+| Check channels or enable Feishu groups | From home, press `c`, select a bot, press `Enter` and then `g` to review the change |
+| Find a chat, pairing or session | Press `b` for bindings or `t` for pairings. Press `/` in a list to search, `Enter` to finish typing and `Esc` to clear the search |
+| Find an error | In the runtime log, press `4` for warnings and errors, `/` to search by source or message, and `1` for all categories |
+| Read earlier messages | `Space` pauses the display, `↑↓` scrolls, and `End` returns to live logs. Messages keep flowing while the display is paused |
+| Check settings or stop the service | Press `i` for service details, `Esc` to return to logs and `Ctrl+C` to stop the service |
+
+<details>
+<summary>Preview the runtime log with sample data</summary>
+
+![Chat-Codex log with message history, progress and warnings](docs/chat-codex-runtime-log.png)
+
+</details>
 
 ### Pairing a direct message
 

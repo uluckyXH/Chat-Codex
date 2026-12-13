@@ -50,7 +50,9 @@ Chat-Codex 把微信和飞书连接到你电脑上的 Codex CLI。你可以在�
 在**飞书群聊**里，团队可以接力完成同一个任务。例如，一位成员上传报错截图，另一位成员补充复现步骤，管理员确认需要审批的操作。每个群有独立的 Codex 会话，成员共享群内上下文，其他群和私聊各自独立。
 
 <p align="center">
-  <img src="docs/chat-codex-tui-screenshot.png" alt="Chat-Codex TUI 运行截图" width="900">
+  <img src="docs/chat-codex-tui-screenshot.png" alt="Chat-Codex 首页，左侧选择操作，右侧查看渠道、默认设置和配对进度" width="900">
+  <br>
+  <sub>main 分支的终端首页，使用示例数据。<a href="#终端操作">查看常用按键和运行日志</a></sub>
 </p>
 
 ## 能力概览
@@ -67,7 +69,7 @@ Chat-Codex 把微信和飞书连接到你电脑上的 Codex CLI。你可以在�
 
 ## 安装使用
 
-`0.1.6` 起支持飞书群聊。npm 发布版 `0.1.7` 已包含群配对、角色管理和文字审批。要使用新版问答表单、群审批卡片、日志查询和补发，请按[源码启动步骤](#开发快速开始)运行 `main` 分支。
+`0.1.6` 起支持飞书群聊。npm 发布版 `0.1.7` 已包含群配对、角色管理和文字审批。要使用新版终端界面、问答表单、群审批卡片、日志查询和补发，请按[源码启动步骤](#开发快速开始)运行 `main` 分支。
 
 ```bash
 # 全局安装 Chat-Codex
@@ -104,7 +106,26 @@ codex
 
 Windows 用户如果 PowerShell 里 `codex --version` 正常，但 Chat-Codex 首页显示 Codex CLI 不可用或报 `spawn codex ENOENT`，请参考 [Windows Codex CLI 排障指南](docs/windows-codex-cli-troubleshooting.zh-CN.md)。
 
-首次启动后按 TUI 引导完成 Codex 检查、渠道管理、聊天绑定和启动服务。
+### 终端操作
+
+首次启动按 `w` 扫码添加微信，或按 `f` 逐步填写飞书机器人凭证。配置好渠道后，在首页选中「启动服务」，按 `Enter` 核对配置，再按一次启动。需要帮助时按 `?`。
+
+| 想做什么 | 在哪里操作 |
+| --- | --- |
+| 查看已启用的渠道或开启飞书群聊 | 首页按 `c`，选中机器人按 `Enter`，再按 `g` 查看确认提示 |
+| 查找聊天、配对记录或历史会话 | 首页按 `b` 管理绑定或按 `t` 查看配对。在列表中按 `/` 搜索，`Enter` 结束输入，`Esc` 清除搜索 |
+| 排查异常 | 运行时按 `4` 看警告和错误，按 `/` 搜索来源或正文，按 `1` 回到全部分类 |
+| 回看日志 | `Space` 暂停显示，`↑↓` 滚动，`End` 回到实时日志。暂停期间仍会收发消息 |
+| 查看配置或停止服务 | 运行时按 `i` 查看详情，`Esc` 返回日志，`Ctrl+C` 停止服务 |
+
+<details>
+<summary>查看运行日志预览（示例数据）</summary>
+
+![运行日志按时间显示收发消息、进度和异常](docs/chat-codex-runtime-log.png)
+
+</details>
+
+[终端操作指南](docs/tui-guide.zh-CN.md)还介绍了会话翻页、配对管理和窄窗口操作。
 
 ### 私聊首次配对
 

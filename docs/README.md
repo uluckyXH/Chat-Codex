@@ -105,6 +105,9 @@
 - `cli-core-interaction-design.zh-CN.md`
   当前 CLI/TUI 核心交互设计。说明微信当前一个账号 + 一个主聊天绑定 session，飞书一个机器人 + 多个 `chat_id` 分别绑定 session；工作目录是新 session 的一等配置；TUI 只负责展示，业务动作必须进入 actions/services。
 
+- [终端操作指南](tui-guide.zh-CN.md)
+  介绍当前首页、搜索与返回、飞书群聊开关、运行日志筛选和暂停回看。含示例界面与[测试结果](../reports/tests/2026-12-13-tui.md)。
+
 - `ink-tui-interaction-design.zh-CN.md`
   Ink TUI 交互设计。说明 `chat-codex` TUI 的页面结构、键盘快捷键、状态栏、微信/飞书配置流程、聊天绑定流程、工作目录设置、启动衔接和实施顺序。
 
