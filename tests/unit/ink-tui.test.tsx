@@ -5,6 +5,7 @@ import path from "node:path";
 import { Writable } from "node:stream";
 import React from "react";
 import { render } from "ink-testing-library";
+import { displayWidth, dropLastCharacter, truncate, wrapCells } from "../../src/cli/tui/cells.js";
 import { ChatCodexTui } from "../../src/cli/tui/app.js";
 import { RuntimeLogStore, RuntimeLogView, RuntimeTuiLogger, RuntimeTuiTranscriptSink } from "../../src/cli/tui/runtime-log.js";
 import { runRuntimeLogTui } from "../../src/cli/tui/run-runtime-log.js";
@@ -25,8 +26,8 @@ test("Ink TUI renders dashboard and navigates to core pages", async () => {
 
   assert.match(cleanFrame(view), new RegExp(escapeRegExp(expectedChatCodexTitle())));
   assert.match(cleanFrame(view), /启动服务/);
-  assert.match(cleanFrame(view), /已准备好。按 Enter 启动 Bridge，并进入运行日志面板/);
-  assert.match(cleanFrame(view), /信息展示/);
+  assert.match(cleanFrame(view), /按 Enter 核对启动配置，确认后进入运行日志/);
+  assert.match(cleanFrame(view), /渠道概览/);
   assert.match(cleanFrame(view), /codex-cli 0\.130\.0/);
   assert.match(cleanFrame(view), /darwin arm64/);
   assert.match(cleanFrame(view), /渠道/);
@@ -34,8 +35,7 @@ test("Ink TUI renders dashboard and navigates to core pages", async () => {
   assert.match(cleanFrame(view), /配对信任/);
   assert.match(cleanFrame(view), /权限/);
   assert.match(cleanFrame(view), /默认上下文刷新/);
-  assert.match(cleanFrame(view), /没有单独规则的聊天会继承当前全局默认/);
-  assert.match(cleanFrame(view), /发送前不检测当前 session/);
+  assert.match(cleanFrame(view), /刷新\s+关闭/);
   assert.match(cleanFrame(view), /工作目录/);
   assert.match(cleanFrame(view), /\/repo/);
 
@@ -116,8 +116,8 @@ test("Ink TUI handles help, Feishu form back, and start confirmation", async () 
   startView.stdin.write("\r");
   await waitForInk();
   assert.match(cleanFrame(startView), /启动服务/);
-  assert.match(cleanFrame(startView), /信息展示/);
-  assert.match(cleanFrame(startView), /确认后会启动 Bridge，并进入 Chat Codex 运行中面板/);
+  assert.match(cleanFrame(startView), /确认配置/);
+  assert.match(cleanFrame(startView), /启动后进入运行日志，按 Ctrl\+C 停止服务/);
   assert.match(cleanFrame(startView), /聊天绑定 \/ 新聊天策略\s+首条消息自动创建新 session/);
   assert.match(cleanFrame(startView), /上下文刷新 \/ 默认策略\s+关闭/);
   startView.stdin.write("\r");
@@ -248,12 +248,11 @@ test("Ink TUI first run guides user to add channels with Enter and number shortc
   await waitForInk();
 
   assert.match(cleanFrame(view), /首次配置/);
-  assert.match(cleanFrame(view), /信息展示/);
+  assert.match(cleanFrame(view), /开始使用/);
   assert.match(cleanFrame(view), /1\. 添加微信账号/);
   assert.match(cleanFrame(view), /2\. 添加飞书机器人/);
   assert.match(cleanFrame(view), /4\. 默认上下文刷新/);
-  assert.match(cleanFrame(view), /没有单独规则的聊天会继承当前全局默认/);
-  assert.match(cleanFrame(view), /发送前不检测当前 session/);
+  assert.match(cleanFrame(view), /刷新\s+关闭/);
   assert.match(cleanFrame(view), /5\. 工作目录/);
   assert.match(cleanFrame(view), /↑↓ 选择/);
   assert.match(cleanFrame(view), /0\/q 退出/);
@@ -1199,3 +1198,128 @@ function emptyDashboardFixture(): LauncherDashboard {
 async function waitForInk(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 30));
 }
+
+type View = ReturnType<typeof render>;
+
+async function resize(view: View, columns: number, rows: number): Promise<void> {
+  Object.defineProperties(view.stdout, {
+    columns: { value: columns, configurable: true },
+    rows: { value: rows, configurable: true },
+  });
+  view.stdout.emit("resize");
+  await waitForInk();
+}
+
+function assertFits(view: View, columns: number, rows: number): void {
+  const lines = cleanFrame(view).split("\n");
+  assert.ok(lines.length <= rows, `${lines.length} rows exceed ${rows}${"\n"}${cleanFrame(view)}`);
+  for (const line of lines) assert.ok(displayWidth(line) <= columns, line);
+}
+
+async function press(view: View, ...keys: string[]): Promise<void> {
+  for (const key of keys) {
+    view.stdin.write(key);
+    await waitForInk();
+  }
+}
+
+test("TUI cell layout preserves combining characters, Chinese and joined emoji", () => {
+  assert.equal(truncate("开发👩🏽‍💻计划", 7), "开发👩🏽‍💻…");
+  assert.equal(truncate("开发👩🏽‍💻计划", 7, true), "…👩🏽‍💻计划");
+  assert.equal(dropLastCharacter("e\u0301👩🏽‍💻"), "e\u0301");
+  assert.deepEqual(wrapCells("\u001b[31m开发👩🏽‍💻e\u0301\n\n尾", 4), ["开发", "👩🏽‍💻e\u0301", "", "尾"]);
+});
+
+test("TUI adapts to resize and explains the effective refresh policy in scrollable status", async () => {
+  const dashboard = dashboardFixture();
+  dashboard.startup.cwd = "/repo/" + "很长的目录👩🏽‍💻".repeat(10);
+  const view = render(<ChatCodexTui actions={mockActions(dashboard)} onDone={() => {}} />);
+  await waitForInk();
+  for (const [width, height] of [[80, 24], [60, 18], [42, 14], [118, 30]]) {
+    await resize(view, width, height);
+    assertFits(view, width, height);
+    assert.match(cleanFrame(view), /❯ 8\. 启动服务/);
+  }
+  await press(view, "s");
+  assert.match(cleanFrame(view), /没有单独规则的聊天会继承当前全局默认/);
+  assert.match(cleanFrame(view), /发送前不检测当前 session/);
+  await resize(view, 60, 18);
+  await press(view, "\u001b[F");
+  assertFits(view, 60, 18);
+  assert.match(cleanFrame(view), /主要能力/);
+  await press(view, "\u001b[H");
+  assert.match(cleanFrame(view), /darwin arm64/);
+  view.unmount();
+});
+
+test("TUI returns to the selected row after help, details and refresh", async () => {
+  const view = render(<ChatCodexTui actions={mockActions(dashboardFixture())} onDone={() => {}} />);
+  await waitForInk();
+  await press(view, "t", "/", "飞书", "\r", "j", "?", "\u001b");
+  assert.match(cleanFrame(view), /❯ 2\. 已信任/);
+  await press(view, "\r", "\u001b");
+  assert.match(cleanFrame(view), /❯ 2\. 已信任/);
+  await press(view, "\u001b", "\u001b", "b", "j", "r");
+  assert.match(cleanFrame(view), /❯ 2\./);
+  await press(view, "k");
+  assert.match(cleanFrame(view), /❯ 1\./);
+  view.unmount();
+});
+
+test("TUI filters chats and sessions without firing shortcuts or re-reading choices per key", async () => {
+  const dashboard = dashboardFixture();
+  let reads = 0;
+  let bound: string | undefined;
+  const view = render(<ChatCodexTui actions={mockActions(dashboard, {
+    listSessionChoices: () => {
+      reads++;
+      return { selectable: [
+        { id: "old", shortId: "old", title: "历史" },
+        { id: "correct", shortId: "new", title: "项目 q1" },
+      ], unavailable: [] };
+    },
+    bindExistingSession: (_, sessionId) => {
+      bound = sessionId;
+      return { ok: true, session: { id: sessionId, shortId: sessionId } };
+    },
+  })} onDone={() => {}} />);
+  await waitForInk();
+  await press(view, "b", "/", "微信", "\r");
+  assert.match(cleanFrame(view), /1 条/);
+  assert.doesNotMatch(cleanFrame(view), /oc_abc/);
+  await press(view, "\u001b", "\r", "\r", "/", "项目 ", "q", "1", "\r");
+  assert.equal(reads, 1);
+  assert.match(cleanFrame(view), /1\. 可用\s+项目 q1/);
+  assert.equal(bound, undefined);
+  await press(view, "1");
+  assert.equal(bound, "correct");
+  view.unmount();
+});
+
+test("TUI missing directory prompts before creating and keeps typed path after cancelling", async () => {
+  const dashboard = dashboardFixture();
+  const view = render(<ChatCodexTui actions={mockActions(dashboard)} onDone={() => {}} />);
+  await waitForInk();
+  await press(view, "d", "m", "/missing/repo", "\r");
+  assert.match(cleanFrame(view), /确认操作/);
+  assert.equal(dashboard.startup.cwd, "/repo");
+  await press(view, "n");
+  assert.match(cleanFrame(view), /输入工作目录/);
+  assert.match(cleanFrame(view), /missing\/repo/);
+  await press(view, "\r", "y");
+  assert.equal(dashboard.startup.cwd, "/missing/repo");
+  view.unmount();
+});
+
+test("TUI blocks starting when a refresh invalidates the confirmation", async () => {
+  const dashboard = dashboardFixture();
+  let started = false;
+  const view = render(<ChatCodexTui actions={mockActions(dashboard)} onDone={(result) => { started = result.start; }} />);
+  await waitForInk();
+  await press(view, "\r");
+  dashboard.canStart = emptyDashboardFixture().canStart;
+  await press(view, "r", "\r");
+  assert.equal(started, false);
+  assert.match(cleanFrame(view), /管理渠道/);
+  view.unmount();
+});

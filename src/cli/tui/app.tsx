@@ -2,6 +2,8 @@ import React from "react";
 import { Box, useApp, useInput } from "ink";
 import { writeClipboardText as writeClipboardTextDefault } from "../../runtime/clipboard.js";
 import type { ChatCodexTuiProps } from "./types.js";
+import { SearchBar } from "./search.js";
+import { HelpView } from "./views.js";
 import { ConfirmBar, Footer } from "./ui-components.js";
 import { renderTuiScreen } from "./screen-renderer.js";
 import { useChatCodexTuiController } from "./use-chat-codex-tui-controller.js";
@@ -36,7 +38,9 @@ export function ChatCodexTui({ actions, onDone, copyToClipboard = writeClipboard
     currentBinding,
     currentPairing,
     refresh,
-    getSessionChoices,
+    sessionChoices,
+    search,
+    searchCount,
     getMaxSelectableIndex,
     moveSessionPage,
     openAddWeixinLogin,
@@ -50,6 +54,7 @@ export function ChatCodexTui({ actions, onDone, copyToClipboard = writeClipboard
   };
 
   const start = (): void => {
+    if (!dashboard?.canStart.ok) return tuiActions.openNeedsAttention();
     onDone({ start: true });
     exit();
   };
@@ -93,7 +98,12 @@ export function ChatCodexTui({ actions, onDone, copyToClipboard = writeClipboard
       setScreen({ name: "channels" });
       return;
     }
-    if (screen.name === "bindingDetail" || screen.name === "sessionSelect" || screen.name === "manualSession") {
+    if (screen.name === "manualSession" || screen.name === "sessionSelect") {
+      const target = screen.target;
+      setScreen(target.kind === "route" ? { name: "bindingDetail", routeKey: target.routeKey } : { name: "weixinBinding", channelId: target.channelId });
+      return;
+    }
+    if (screen.name === "bindingDetail") {
       setScreen({ name: "bindings" });
       return;
     }
@@ -116,8 +126,27 @@ export function ChatCodexTui({ actions, onDone, copyToClipboard = writeClipboard
     goHome();
   };
 
+  const [help, setHelp] = React.useState(false);
+  const onFailure = (error: unknown) => {
+    setLoading(false);
+    setFlash({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+  };
   useInput((input, key) => {
-    handleTuiInput({
+    if (help) {
+      if (key.escape || key.return || input === "?" || input === "q") setHelp(false);
+      return;
+    }
+    if (!loading && !confirm && searchCount !== undefined && search.handle(input, key)) return;
+    if (!dashboard && (key.escape || input === "q")) return quit();
+    if (!dashboard && input !== "r") return;
+    if (!loading && !confirm && input === "?" && !["addFeishu", "groupAccess", "workdirInput", "manualSession", "channelRename", "addWeixin"].includes(screen.name)) {
+      setHelp(true);
+      return;
+    }
+    if (!loading && !confirm && flash.message && screen.name !== "addWeixin" && screen.name !== "groupAccess") {
+      setFlash({ kind: "info", message: "" });
+    }
+    void handleTuiInput({
       actions,
       screen,
       setScreen,
@@ -136,7 +165,7 @@ export function ChatCodexTui({ actions, onDone, copyToClipboard = writeClipboard
       currentPairing,
       setFlash,
       refresh,
-      getSessionChoices,
+      sessionChoices,
       getMaxSelectableIndex,
       moveSessionPage,
       openAddWeixinLogin,
@@ -147,10 +176,11 @@ export function ChatCodexTui({ actions, onDone, copyToClipboard = writeClipboard
       quit,
       start,
       tuiActions,
-    }, input, key);
+    }, input, key).catch(onFailure);
   });
 
-  const body = renderTuiScreen({
+  if (confirm) return <ConfirmBar message={confirm.message} />;
+  const body = help ? <HelpView /> : renderTuiScreen({
     actions,
     screen,
     dashboard,
@@ -167,11 +197,12 @@ export function ChatCodexTui({ actions, onDone, copyToClipboard = writeClipboard
     sessionPageIndex,
     setManualValue,
     setScreen,
-    submitFeishuValue,
-    bindSessionTarget,
-    saveChannelName,
-    saveWorkdir,
-    getSessionChoices,
+    submitFeishuValue: async (value) => { if (!loading) await submitFeishuValue(value).catch(onFailure); },
+    bindSessionTarget: async (target, id) => { if (!loading) await bindSessionTarget(target, id).catch(onFailure); },
+    saveChannelName: async (id, value) => { if (!loading) await saveChannelName(id, value).catch(onFailure); },
+    saveWorkdir: async (value) => { if (!confirm && !loading) await saveWorkdir(value).catch(onFailure); },
+    sessionChoices,
+    pairings,
   });
   const footerContext = screen.name === "home" && channels.length === 0
     ? "firstRun"
@@ -182,11 +213,12 @@ export function ChatCodexTui({ actions, onDone, copyToClipboard = writeClipboard
   return (
     <Box flexDirection="column">
       {body}
-      {confirm ? <ConfirmBar message={confirm.message} /> : (
+      {!help && searchCount !== undefined ? <SearchBar search={search} count={searchCount} /> : null}
+      {!search.editing && (
         <Footer
           loading={loading}
-          flash={flash}
-          screen={screen.name}
+          flash={help ? { kind: "info", message: "" } : flash}
+          screen={help ? "help" : screen.name}
           context={footerContext}
         />
       )}

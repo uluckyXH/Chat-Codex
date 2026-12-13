@@ -50,7 +50,8 @@ export interface RenderTuiScreenProps {
   bindSessionTarget(target: SessionTarget, sessionId: string): Promise<void>;
   saveChannelName(channelId: string, value: string): Promise<void>;
   saveWorkdir(value: string | undefined, createIfMissing?: boolean): Promise<void>;
-  getSessionChoices(target: SessionTarget): SessionChoices;
+  sessionChoices: SessionChoices | undefined;
+  pairings: PairingRouteSummary[];
 }
 
 export function renderTuiScreen({
@@ -74,7 +75,8 @@ export function renderTuiScreen({
   bindSessionTarget,
   saveChannelName,
   saveWorkdir,
-  getSessionChoices,
+  sessionChoices,
+  pairings,
 }: RenderTuiScreenProps): React.JSX.Element {
   if (!dashboard) return <LoadingView title={chatCodexTitle()} message="正在加载状态..." />;
   if (screen.name === "home") return <HomeView dashboard={dashboard} selected={selected} />;
@@ -86,25 +88,23 @@ export function renderTuiScreen({
   if (screen.name === "addWeixin") return <AddWeixinView screen={screen} loading={loading} />;
   if (screen.name === "weixinBinding") {
     const channel = channels.find((item) => item.record.id === screen.channelId)?.record;
-    return <WeixinBindingView channel={channel} choices={channel ? actions.listWeixinPrimaryChoices(channel) : undefined} selected={selected} page={sessionPageIndex} />;
+    return <WeixinBindingView channel={channel} choices={sessionChoices} selected={selected} page={sessionPageIndex} />;
   }
   if (screen.name === "addFeishu") return <AddFeishuView screen={screen} onSubmit={submitFeishuValue} />;
   if (screen.name === "bindings") return <BindingsView bindings={bindings} pendingBindings={pendingBindings} selected={selected} />;
   if (screen.name === "bindingDetail") return <BindingDetailView binding={currentBinding} selected={selected} groupManagement={actions.supportsGroupManagement(screen.routeKey)} />;
   if (screen.name === "groupAccess") return <GroupAccessView actions={actions} routeKey={screen.routeKey} onBack={() => setScreen({ name: "bindingDetail", routeKey: screen.routeKey })} />;
-  if (screen.name === "pairing") return <PairingView pairing={dashboard.pairing} selected={selected} />;
+  if (screen.name === "pairing") return <PairingView pairing={{ ...dashboard.pairing, routes: pairings }} selected={selected} />;
   if (screen.name === "pairingDetail") return <PairingDetailView pairing={currentPairing} selected={selected} />;
-  if (screen.name === "sessionSelect") return <SessionSelectView target={screen.target} choices={getSessionChoices(screen.target)} selected={selected} page={sessionPageIndex} binding={screen.target.kind === "route" ? actions.getBinding(screen.target.routeKey) : undefined} />;
+  if (screen.name === "sessionSelect") return <SessionSelectView target={screen.target} choices={sessionChoices ?? { selectable: [], unavailable: [] }} selected={selected} page={sessionPageIndex} binding={screen.target.kind === "route" ? actions.getBinding(screen.target.routeKey) : undefined} />;
   if (screen.name === "manualSession") return <ManualSessionView value={manualValue} onChange={setManualValue} onSubmit={async (value) => {
     await bindSessionTarget(screen.target, value.trim());
-    setScreen(screen.target.kind === "route" ? { name: "bindingDetail", routeKey: screen.target.routeKey } : { name: "weixinBinding", channelId: screen.target.channelId });
   }} />;
   if (screen.name === "permission") return <PermissionView target={screen.target} startupPolicy={actions.getStartup().policy} sessionPolicy={screen.target.kind === "session" ? actions.getSessionPermission(screen.target.session.id) : undefined} selected={selected} />;
   if (screen.name === "contextRefresh") return <ContextRefreshView target={screen.target} current={formatCurrentContextRefresh(actions, screen.target)} selected={selected} />;
   if (screen.name === "workdir") return <WorkdirView cwd={actions.getStartup().cwd} processCwd={actions.getCurrentProcessWorkdir()} selected={selected} />;
   if (screen.name === "workdirInput") return <WorkdirInputView value={manualValue} onChange={setManualValue} onSubmit={async (value) => {
     await saveWorkdir(value.trim());
-    setScreen({ name: "workdir" });
   }} />;
   if (screen.name === "status") return <StatusView dashboard={dashboard} />;
   if (screen.name === "startConfirm") return <StartConfirmView validation={dashboard.canStart} lines={dashboard.canStart.ok ? actions.startConfirmationSummary(dashboard.canStart.channels) : [dashboard.canStart.message]} />;

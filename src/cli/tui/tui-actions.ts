@@ -62,9 +62,9 @@ export function createTuiActions({
 }: TuiActionsContext): TuiActionHandlers {
   const openNeedsAttention = (): void => {
     const validation = dashboard?.canStart;
-    if (!validation || validation.ok) {
+    if (!validation) return;
+    if (validation.ok) {
       setScreen({ name: "startConfirm" });
-      setFlash({ kind: "info", message: "确认无误后按 Enter 启动服务；Esc 返回修改配置。" });
       return;
     }
     if (validation.reason === "no_enabled_channels") {
@@ -129,12 +129,13 @@ export function createTuiActions({
     if (result.ok) {
       setConfirm(undefined);
       setFlash({ kind: "success", message: result.message });
+      if (screen.name === "workdirInput") setScreen({ name: "workdir" });
       await refresh();
       return;
     }
     if (result.reason === "missing" && result.cwd) {
       setConfirm({
-        message: `${result.message} 按 y 创建并使用，按 n 取消。`,
+        message: `${result.message} 将创建并使用这个目录。`,
         yes: async () => {
           await saveWorkdir(result.cwd, true);
         },
@@ -175,12 +176,10 @@ export function createTuiActions({
         ? [
             `确认开启 ${formatManagedChannelLabel(channel)} 的群聊接收？`,
             "开启后，飞书群聊 @机器人 会进入 Chat-Codex 配对流程；每个群仍需单独配对。",
-            "按 y 确认，按 n 取消。",
           ].join(" ")
         : [
             `确认关闭 ${formatManagedChannelLabel(channel)} 的群聊接收？`,
             "关闭后，Chat-Codex 将忽略飞书群聊消息；已有群 route、配对、权限和 session 绑定会保留。",
-            "按 y 确认，按 n 取消。",
           ].join(" "),
       yes: async () => {
         try {
@@ -206,7 +205,7 @@ export function createTuiActions({
 
   const confirmRemoveChannel = (channel: LauncherDashboard["channels"][number]): void => {
     setConfirm({
-      message: `确认删除 ${formatManagedChannelLabel(channel)}？会移除渠道配置、聊天记录和绑定占用；不会删除 Codex session。本操作按 y 确认，按 n 取消。`,
+      message: `确认删除 ${formatManagedChannelLabel(channel)}？会移除渠道配置、聊天记录和绑定占用；不会删除 Codex session。`,
       yes: async () => {
         const result = await actions.removeChannel(channel.record.id);
         setConfirm(undefined);
@@ -219,7 +218,7 @@ export function createTuiActions({
 
   const confirmUnbind = (binding: BindingSummary): void => {
     setConfirm({
-      message: `确认解绑 ${binding.label} 当前 session？按 y 确认，按 n 取消。`,
+      message: `确认解绑 ${binding.label} 当前 session？`,
       yes: async () => {
         const result = actions.unbindSession(binding.route.routeKey);
         setConfirm(undefined);
@@ -231,7 +230,7 @@ export function createTuiActions({
 
   const confirmManualTrust = (pairing: PairingRouteSummary): void => {
     setConfirm({
-      message: `确认手动信任 ${pairing.label}？该聊天之后可以使用 Chat-Codex。按 y 确认，按 n 取消。`,
+      message: `确认手动信任 ${pairing.label}？该聊天之后可以使用 Chat-Codex。`,
       yes: async () => {
         const result = actions.trustRouteManually(pairing.route.routeKey);
         setConfirm(undefined);
@@ -245,8 +244,8 @@ export function createTuiActions({
   const confirmRevokeTrust = (pairing: PairingRouteSummary, unbindSession: boolean): void => {
     setConfirm({
       message: unbindSession
-        ? `确认撤销 ${pairing.label} 的信任并解绑当前 session？Codex session 不会删除。按 y 确认，按 n 取消。`
-        : `确认撤销 ${pairing.label} 的信任？session 绑定会保留。按 y 确认，按 n 取消。`,
+        ? `确认撤销 ${pairing.label} 的信任并解绑当前 session？Codex session 不会删除。`
+        : `确认撤销 ${pairing.label} 的信任？session 绑定会保留。`,
       yes: async () => {
         const result = actions.revokeRouteTrust(pairing.route.routeKey, { unbindSession });
         setConfirm(undefined);
@@ -261,10 +260,13 @@ export function createTuiActions({
     if (target.kind === "weixinPrimary") {
       const channel = channels.find((item) => item.record.id === target.channelId)?.record;
       if (!channel) return;
-      await handleWeixinPrimaryResult(actions.setWeixinPrimaryExisting(channel, sessionId));
+      const result = actions.setWeixinPrimaryExisting(channel, sessionId);
+      await handleWeixinPrimaryResult(result);
+      if (result.ok && screen.name === "manualSession") setScreen({ name: "weixinBinding", channelId: channel.id });
       return;
     }
     const result = actions.bindExistingSession(target.routeKey, sessionId);
+    if (result.ok && screen.name === "manualSession") setScreen({ name: "bindingDetail", routeKey: target.routeKey });
     setFlash({ kind: result.ok ? "success" : "error", message: result.ok ? `已绑定 session：${formatSession(result.session)}` : result.message });
     await refresh();
   };

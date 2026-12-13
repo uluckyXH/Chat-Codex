@@ -18,6 +18,8 @@ import type { BindingItem, TuiConfirm } from "./use-chat-codex-tui-controller.js
 
 export interface TuiInputKey {
   escape?: boolean;
+  home?: boolean;
+  end?: boolean;
   return?: boolean;
   leftArrow?: boolean;
   rightArrow?: boolean;
@@ -46,7 +48,7 @@ export interface TuiInputContext {
   currentPairing: PairingRouteSummary | undefined;
   setFlash: Dispatch<SetStateAction<Flash>>;
   refresh(message?: string): Promise<void>;
-  getSessionChoices(target: SessionTarget): SessionChoices;
+  sessionChoices: SessionChoices | undefined;
   getMaxSelectableIndex(): number;
   moveSessionPage(delta: number): boolean;
   openAddWeixinLogin(): Promise<void>;
@@ -59,28 +61,30 @@ export interface TuiInputContext {
   tuiActions: TuiActionHandlers;
 }
 
-export function handleTuiInput(context: TuiInputContext, input: string, key: TuiInputKey): void {
+export async function handleTuiInput(context: TuiInputContext, input: string, key: TuiInputKey): Promise<void> {
   const { screen, confirm } = context;
   if (screen.name === "groupAccess") return;
-  if (screen.name === "addFeishu" || screen.name === "manualSession" || screen.name === "workdirInput" || screen.name === "channelRename") {
-    if (key.escape) context.back();
+  if (context.loading) {
+    if (key.escape && screen.name === "addWeixin") context.back();
     return;
   }
   if (confirm) {
-    if (input.toLowerCase() === "y" || input === "是") void confirm.yes();
-    if (input.toLowerCase() === "n" || key.escape || input === "否") context.setConfirm(undefined);
+    if (input.toLowerCase() === "y" || input === "是") {
+      context.setConfirm(undefined);
+      await confirm.yes();
+    } else if (input.toLowerCase() === "n" || key.escape || input === "否") context.setConfirm(undefined);
+    return;
+  }
+  if (screen.name === "addFeishu" || screen.name === "manualSession" || screen.name === "workdirInput" || screen.name === "channelRename") {
+    if (key.escape) context.back();
     return;
   }
   if (key.escape) {
     context.back();
     return;
   }
-  if (input === "?") {
-    context.setScreen({ name: "help" });
-    return;
-  }
   if (input === "r" && screen.name !== "pairing" && screen.name !== "pairingDetail") {
-    void context.refresh("已刷新。");
+    await context.refresh("已刷新。");
     return;
   }
   if ((key.leftArrow || key.pageUp) && context.moveSessionPage(-1)) {
@@ -89,12 +93,11 @@ export function handleTuiInput(context: TuiInputContext, input: string, key: Tui
   if ((key.rightArrow || key.pageDown) && context.moveSessionPage(1)) {
     return;
   }
-  if (key.upArrow) {
-    context.setSelected((value) => Math.max(0, value - 1));
-    return;
-  }
-  if (key.downArrow) {
-    context.setSelected((value) => Math.min(context.getMaxSelectableIndex(), value + 1));
+  if (key.home || key.end || key.pageUp || key.pageDown || key.upArrow || key.downArrow || input === "j" || input === "k") {
+    if (screen.name === "status" || screen.name === "startConfirm") return;
+    const max = context.getMaxSelectableIndex();
+    const step = key.pageUp ? -10 : key.pageDown ? 10 : key.upArrow || input === "k" ? -1 : 1;
+    context.setSelected((value) => key.home ? 0 : key.end ? max : Math.max(0, Math.min(max, value + step)));
     return;
   }
   if (input === "q") {
@@ -102,18 +105,18 @@ export function handleTuiInput(context: TuiInputContext, input: string, key: Tui
     return;
   }
   if (screen.name === "home") handleHomeInput(context, input, Boolean(key.return));
-  else if (screen.name === "channels") void handleChannelsInput(context, input, Boolean(key.return));
-  else if (screen.name === "channelDetail" && context.currentChannel) void handleChannelDetailInput(context, input, Boolean(key.return), context.currentChannel.record);
-  else if (screen.name === "addWeixin") void handleAddWeixinInput(context, input, Boolean(key.return));
-  else if (screen.name === "weixinBinding") void handleWeixinBindingInput(context, input, Boolean(key.return));
-  else if (screen.name === "bindings") void handleBindingsInput(context, input, Boolean(key.return));
-  else if (screen.name === "bindingDetail" && context.currentBinding) void handleBindingDetailInput(context, input, Boolean(key.return), context.currentBinding);
-  else if (screen.name === "pairing") void handlePairingInput(context, input, Boolean(key.return));
-  else if (screen.name === "pairingDetail" && context.currentPairing) void handlePairingDetailInput(context, input, Boolean(key.return), context.currentPairing);
-  else if (screen.name === "sessionSelect") void handleSessionSelectInput(context, input, Boolean(key.return));
-  else if (screen.name === "permission") void handlePermissionInput(context, input, Boolean(key.return), screen.target);
-  else if (screen.name === "contextRefresh") void handleContextRefreshInput(context, input, Boolean(key.return), screen.target);
-  else if (screen.name === "workdir") void handleWorkdirInput(context, input, Boolean(key.return));
+  else if (screen.name === "channels") await handleChannelsInput(context, input, Boolean(key.return));
+  else if (screen.name === "channelDetail" && context.currentChannel) await handleChannelDetailInput(context, input, Boolean(key.return), context.currentChannel.record);
+  else if (screen.name === "addWeixin") await handleAddWeixinInput(context, input, Boolean(key.return));
+  else if (screen.name === "weixinBinding") await handleWeixinBindingInput(context, input, Boolean(key.return));
+  else if (screen.name === "bindings") await handleBindingsInput(context, input, Boolean(key.return));
+  else if (screen.name === "bindingDetail" && context.currentBinding) await handleBindingDetailInput(context, input, Boolean(key.return), context.currentBinding);
+  else if (screen.name === "pairing") await handlePairingInput(context, input, Boolean(key.return));
+  else if (screen.name === "pairingDetail" && context.currentPairing) await handlePairingDetailInput(context, input, Boolean(key.return), context.currentPairing);
+  else if (screen.name === "sessionSelect") await handleSessionSelectInput(context, input, Boolean(key.return));
+  else if (screen.name === "permission") await handlePermissionInput(context, input, Boolean(key.return), screen.target);
+  else if (screen.name === "contextRefresh") await handleContextRefreshInput(context, input, Boolean(key.return), screen.target);
+  else if (screen.name === "workdir") await handleWorkdirInput(context, input, Boolean(key.return));
   else if ((screen.name === "status" || screen.name === "help") && key.return) context.goHome();
   else if (screen.name === "startConfirm" && key.return) context.start();
 }
@@ -234,7 +237,11 @@ async function handleChannelDetailInput(context: TuiInputContext, input: string,
   const groupSupported = record.type === "feishu" || record.type === "lark";
   const picked = numericPick(input, groupSupported ? 6 : 5);
   const actionIndex = picked ?? selected;
-  const explicitAction = enter || picked !== undefined || input === "b" || input === "c" || input === "e";
+  if (input === "g" && groupSupported && context.currentChannel) {
+    tuiActions.confirmToggleGroupReceive(context.currentChannel);
+    return;
+  }
+  const explicitAction = enter || picked !== undefined || (input === "b" && record.type === "weixin") || (input === "c" && groupSupported) || input === "e";
   if (!explicitAction) return;
   if (input === "e") {
     const updated = await actions.setChannelEnabled(record.id, !record.enabled);
@@ -297,7 +304,7 @@ async function handleWeixinBindingInput(context: TuiInputContext, input: string,
   const { actions, screen, channels, selected, sessionPageIndex, setScreen, setFlash, tuiActions } = context;
   const channel = channels.find((item) => item.record.id === screenChannelId(screen))?.record;
   if (!channel) return;
-  const choices = actions.listWeixinPrimaryChoices(channel);
+  const choices = context.sessionChoices;
   if (!choices) {
     setFlash({ kind: "error", message: "这个微信渠道缺少账号标识，不能设置主聊天绑定。" });
     return;
@@ -478,7 +485,7 @@ async function handleBindingDetailInput(context: TuiInputContext, input: string,
 }
 
 async function handleSessionSelectInput(context: TuiInputContext, input: string, enter: boolean): Promise<void> {
-  const { actions, screen, channels, selected, sessionPageIndex, setScreen, getSessionChoices, tuiActions } = context;
+  const { actions, screen, channels, selected, sessionPageIndex, setScreen, sessionChoices, tuiActions } = context;
   if (!screenIs("sessionSelect", screen)) return;
   const target = screen.target;
   if (input === "m") {
@@ -494,7 +501,8 @@ async function handleSessionSelectInput(context: TuiInputContext, input: string,
     await tuiActions.createAndBind(target.routeKey);
     return;
   }
-  const choices = getSessionChoices(target);
+  if (!sessionChoices) return;
+  const choices = sessionChoices;
   const page = buildSessionPage(choices.selectable, sessionPageIndex);
   const picked = numericPick(input, page.items.length);
   const choice = picked !== undefined ? page.items[picked] : page.items[selected];
@@ -514,7 +522,7 @@ async function handlePermissionInput(context: TuiInputContext, input: string, en
       : { permissionMode: "approval", sandbox: "workspace-write" };
   if (policy.permissionMode === "approve-for-me") {
     setConfirm({
-      message: "Approve for me 会让 Codex 自动审阅审批请求，不等于完全权限。按 y 确认，按 n 取消。",
+      message: "Approve for me 会让 Codex 自动审阅审批请求，不等于完全权限。",
       yes: async () => {
         setConfirm(undefined);
         await tuiActions.savePermission(target, policy);
@@ -524,7 +532,7 @@ async function handlePermissionInput(context: TuiInputContext, input: string, en
   }
   if (policy.permissionMode === "full") {
     setConfirm({
-      message: "完全权限会跳过审批和沙箱，可以直接执行命令并修改文件。按 y 确认，按 n 取消。",
+      message: "完全权限会跳过审批和沙箱，可以直接执行命令并修改文件。",
       yes: async () => {
         setConfirm(undefined);
         await tuiActions.savePermission(target, policy);
