@@ -5,7 +5,8 @@ import type { Logger } from "../logging/logger.js";
 import type { TranscriptSink } from "../logging/transcript.js";
 import type { ChannelRegistry } from "../channels/registry.js";
 import type { CodexEvent } from "../codex/types.js";
-import type { ChannelMedia, ChannelQuestion, ChannelTarget, ChannelToolProgress } from "../protocol/channel.js";
+import { panelText } from "./command-panels.js";
+import type { ChannelPanel, ChannelMedia, ChannelQuestion, ChannelTarget, ChannelToolProgress } from "../protocol/channel.js";
 import { extractBridgeSendFileRefs } from "./media-extractor.js";
 import { PROGRESS_SEND_FAILURE_COOLDOWN_MS, SEND_FILE_MAX_FILES } from "./bridge-types.js";
 import { sleep } from "./formatters.js";
@@ -22,6 +23,7 @@ import os from "node:os";
 export interface Control {
   label: string;
   command:
+    | "progress"
     | "status"
     | "stop"
     | "goal"
@@ -88,14 +90,15 @@ export class BridgeDelivery {
 
   clearFailedReplies() { this.failed.clear(); }
 
-  async offerControls(target: ChannelTarget, title: string, body: string, actions: Control[]): Promise<boolean> {
+  async offerControls(target: ChannelTarget, title: string, body: string | ChannelPanel, actions: Control[]): Promise<boolean> {
     const adapter = this.channels.get?.(target.channelId);
-    if (!adapter?.sendControls || !this.options.bindControl || !actions.length) return false;
+    if (!adapter?.sendControls || !this.options.bindControl || (!actions.length && typeof body === "string")) return false;
     const invoke = this.options.bindControl(target);
     try {
       return await adapter.sendControls(target, {
         title,
-        body,
+        body: typeof body === "string" ? body : panelText(title, body),
+        ...(typeof body === "string" ? {} : { panel: body }),
         labels: actions.map((a) => a.label),
         invoke: (i) => (actions[i] ? invoke(actions[i]) : "操作已失效。"),
       });
@@ -105,8 +108,10 @@ export class BridgeDelivery {
     }
   }
 
-  async sendControls(target: ChannelTarget, title: string, body: string, actions: Control[]) {
-    if (!(await this.offerControls(target, title, body, actions))) await this.sendText(target, body);
+  async sendControls(target: ChannelTarget, title: string, body: string | ChannelPanel, actions: Control[]) {
+    if (await this.offerControls(target, title, body, actions)) return;
+    const text = typeof body === "string" ? body : panelText(title, body);
+    await this.sendText(target, text);
   }
 
   pages(target: ChannelTarget, text: string, ref?: string): string[] {

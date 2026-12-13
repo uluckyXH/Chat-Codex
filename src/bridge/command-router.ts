@@ -1,6 +1,6 @@
 import type { ApprovalDecision } from "../approvals/types.js";
 import type { Logger } from "../logging/logger.js";
-import type { ChannelMessage, ChannelTarget } from "../protocol/channel.js";
+import type { ChannelMessage, ChannelPanel, ChannelTarget } from "../protocol/channel.js";
 import type { ChannelDeliveryPolicy, ChannelRefreshCommandPolicy } from "../protocol/delivery-policy.js";
 import { normalizeDeliveryCommandName } from "../protocol/delivery-policy.js";
 import type { CodexCollaborationMode } from "../codex/types.js";
@@ -9,9 +9,9 @@ import { isRouteBusyMutationCommand } from "./formatters.js";
 import type { BridgeDelivery } from "./delivery.js";
 
 export interface BridgeCommandHandlers {
-  help(message: ChannelMessage): string;
+  help(message: ChannelMessage): string | ChannelPanel;
   createNewSession(message: ChannelMessage, target: ChannelTarget, args: string[], rawText: string): Promise<unknown>;
-  status(message: ChannelMessage): Promise<string>;
+  status(message: ChannelMessage, full: boolean): Promise<string | ChannelPanel>;
   sessions(message: ChannelMessage, args: string[], commandName: string): Promise<string>;
   sessionDetail(message: ChannelMessage, sessionId: string): Promise<string>;
   sessionsCwd(message: ChannelMessage, target: ChannelTarget): Promise<void>;
@@ -96,16 +96,36 @@ export class BridgeCommandRouter {
       return;
     }
     switch (name) {
-      case "help":
-        await this.delivery.sendText(target, this.handlers.help(message));
+      case "help": {
+        const body = this.handlers.help(message);
+        if (typeof body === "string") await this.delivery.sendText(target, body);
+        else {
+          const group = message.groupPolicy === "feishu";
+          await this.delivery.sendControls(target, group ? "群聊帮助" : "命令帮助", body, group ? [] : [
+            { label: "查看状态", command: "status" },
+            ...(deliveryPolicy.progressCommand === "enabled" ? [{ label: "查看进度设置", command: "progress" as const }] : []),
+          ]);
+        }
         return;
+      }
       case "new":
         await this.handlers.createNewSession(message, target, args, rawText);
         return;
       case "status": {
         const busy = await this.isRouteExecutionBusy(message.routeKey);
-        await this.delivery.sendControls(target, "任务状态", await this.handlers.status(message), [
-          { label: "刷新状态", command: "status" },
+        const full = args[0]?.toLowerCase() === "full";
+        const body = await this.handlers.status(message, full);
+        // The model and goal lookups may have outlived a group permission change.
+        const current = this.authorizeCommand?.(message, name);
+        if (current && !current.allowed) {
+          if (current.text) await this.delivery.sendText(target, current.text);
+          return;
+        }
+        await this.delivery.sendControls(target, "任务状态", body, [
+          { label: "刷新状态", command: "status", args: full ? ["full"] : [] },
+          ...(typeof body === "string" ? [] : [{
+            label: full ? "返回概览" : "查看详情", command: "status" as const, args: full ? [] : ["full"],
+          }]),
           ...(busy ? [{ label: "停止当前任务", command: "stop" as const }] : []),
         ]);
         return;

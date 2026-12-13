@@ -107,6 +107,7 @@ const WEIXIN_DELIVERY_POLICY: ChannelDeliveryPolicy = {
   taskStart: "suppress",
   progress: "send",
   toolProgress: "send",
+  commandPanels: true,
   realtimeProgress: "suppress",
   summariesAsTools: true,
   allowedProgressModes: ["tools", "silent", "brief"],

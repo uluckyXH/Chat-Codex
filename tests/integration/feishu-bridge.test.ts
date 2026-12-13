@@ -107,12 +107,15 @@ test("Feishu private chat uses Bridge commands and default progress delivery", a
   await bridge.stop();
 
   const texts = factory.client.sentTexts();
-  assert.ok(texts.some((text) => text.includes("**可用命令**") && text.includes("/status")));
-  assert.ok(texts.some((text) => text.includes("`/progress [realtime|silent|brief]`")));
-  assert.equal(texts.some((text) => text.includes("`detailed`")), false);
-  assert.equal(texts.some((text) => text.includes("`tools`")), false);
-  assert.equal(texts.some((text) => text.includes("/group on|off")), false);
-  assert.equal(texts.some((text) => text.includes("/grop")), false);
+  const help = factory.client.replyPayloads.find((p) => p.path.message_id === "om_help");
+  assert.equal(help?.data.msg_type, "interactive");
+  const guide = JSON.parse(help!.data.content);
+  assert.match(guide.header.title.content, /命令帮助/);
+  assert.match(help!.data.content, /常用操作/);
+  assert.match(help!.data.content, /\/status/);
+  assert.match(help!.data.content, /realtime \/ silent \/ brief/);
+  assert.doesNotMatch(help!.data.content, /detailed|tools|\/group on|\/grop/);
+  assert.deepEqual(guide.body.elements.slice(-2).map((b: {text: { content: string }}) => b.text.content), ["查看状态", "查看进度设置"]);
   assert.ok(texts.some((text) => text.includes("Codex 正在处理这条消息。")));
   assert.ok(texts.some((text) => text.includes("正在分析飞书私聊消息。")));
   assert.equal(texts.some((text) => text.includes("Codex 进度:")), false);
@@ -120,9 +123,11 @@ test("Feishu private chat uses Bridge commands and default progress delivery", a
   const status = factory.client.replyPayloads.find((p) => p.path.message_id === "om_status");
   assert.equal(status?.data.msg_type, "interactive");
   const rendered = JSON.parse(status!.data.content);
-  assert.ok(rendered.body.elements[0].text.content.includes("**Codex 状态**"));
-  assert.ok(rendered.body.elements[0].text.content.includes("- 渠道: `feishu`"));
-  assert.equal(rendered.body.elements[1].text.content, "刷新状态");
+  assert.match(rendered.header.title.content, /任务状态/);
+  assert.equal(rendered.body.elements[0].text.content, "空闲");
+  assert.match(status!.data.content, /feishu · 已连接/);
+  assert.equal(rendered.body.elements.at(-2).text.content, "刷新状态");
+  assert.equal(rendered.body.elements.at(-1).text.content, "查看详情");
   assert.deepEqual(factory.client.reactionCreatePayloads.map((payload) => payload.path.message_id), ["om_prompt"]);
   assert.equal(factory.client.reactionCreatePayloads[0].data.reaction_type.emoji_type, "Typing");
   assert.deepEqual(factory.client.reactionDeletePayloads.map((payload) => payload.path), [{
@@ -466,6 +471,52 @@ test("Feishu can fall back to ordinary text for control cards", async (t) => {
   await bridge.start();
   t.after(() => bridge.stop());
   await factory.dispatcher.emitReceive(feishuInbound("/status", "om_text"));
-  assert.ok(factory.client.sentTexts().some((text) => text.includes("**Codex 状态**")));
+  await factory.dispatcher.emitReceive(feishuInbound("/help", "om_help_text"));
+  assert.ok(factory.client.sentTexts().some((text) => text.includes("【Chat-Codex · 任务状态】")));
+  assert.ok(factory.client.sentTexts().some((text) => text.includes("▸ 回答与审批")));
   assert.ok(factory.client.replyPayloads.every((p) => p.data.msg_type !== "interactive"));
+});
+
+test("Feishu help opens a scoped status card, then details and overview without starting Codex", async (t) => {
+  const factory = new FakeFeishuTransportFactory();
+  const channel = new FeishuAdapter({ ...credentials, transportFactory: factory });
+  const codex = new MockCodexAdapter();
+  const bridge = new Bridge({ channel, codex, cwd: "/chat/example" });
+  t.after(() => bridge.stop());
+  await bridge.start();
+  await factory.dispatcher.emitReceive(feishuInbound("/new", "om_new"));
+  await factory.dispatcher.emitReceive(feishuInbound("/help", "om_help"));
+  const cards = () => factory.client.replyPayloads.filter(p => p.data.msg_type === "interactive");
+  const latest = () => JSON.parse(cards().at(-1)!.data.content);
+  const button = (label: string) => {
+    const element = latest().body.elements.find((e: { tag: string; text?: { content?: string } }) => e.tag === "button" && e.text?.content === label);
+    assert.ok(element, label);
+    return element.behaviors[0].value;
+  };
+  const click = (value: Record<string, unknown>, open_id = "ou_user") =>
+    factory.dispatcher.emitCardAction(sampleFeishuCardActionEvent({
+      app_id: credentials.appId, operator: { open_id },
+      context: { open_chat_id: "oc_private", open_message_id: "om_reply" },
+      action: { value },
+    }));
+  const open = async (label: string) => {
+    const n = cards().length;
+    await click(button(label));
+    const deadline = Date.now() + 1500;
+    while (cards().length === n && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(cards().length, n + 1);
+  };
+  const initial = cards().length;
+  await click(button("查看状态"), "ou_other");
+  assert.equal(cards().length, initial);
+  await open("查看状态");
+  assert.doesNotMatch(JSON.stringify(latest()), /会话 ID|chat\/example/);
+  await open("查看详情");
+  assert.match(JSON.stringify(latest()), /会话 ID/);
+  assert.match(JSON.stringify(latest()), /chat\/example/);
+  await open("刷新状态");
+  assert.match(JSON.stringify(latest()), /详细用量/);
+  await open("返回概览");
+  assert.doesNotMatch(JSON.stringify(latest()), /详细用量/);
+  assert.equal(codex.runs.length, 0);
 });

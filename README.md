@@ -369,6 +369,8 @@ Codex CLI / Codex app-server
 
 ### 私聊命令速查
 
+`/help` 按常用操作、问答审批、进度设置、会话目标和渠道排查分组。`/status` 优先展示运行耗时、排队情况和待办，`/status full` 展开会话 ID、工作目录和用量明细。微信使用分区文字，飞书私聊可以在卡片中查看状态、刷新和切换详情。群聊帮助按发送人的角色显示可用操作。
+
 | 命令 | 用途 |
 | --- | --- |
 | `/help` | 查看当前渠道可用命令 |
@@ -381,7 +383,7 @@ Codex CLI / Codex app-server
 | `/sessions` | 查看当前 route 拥有或绑定过的 session |
 | `/sessions all` | 查看本机可发现的 Codex 历史 session |
 | `/session <id>` | 查看指定 Codex session 详情，不切换绑定 |
-| `/status` | 查看 session、模型、token、队列、审批、权限和渠道状态 |
+| `/status` / `/status full` | 查看任务概览或完整会话、用量和诊断信息 |
 | `/whoami` | 查看当前 channel、route、sender 和 conversation 信息 |
 | `/debug` | 查看调试状态 |
 | `/stop` | 停止当前 route 正在运行的 Codex turn |

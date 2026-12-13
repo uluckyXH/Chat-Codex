@@ -12,7 +12,8 @@ import type {
   CodexSessionStatus,
 } from "../codex/types.js";
 import type { ChannelRegistry } from "../channels/registry.js";
-import type { ChannelMessage } from "../protocol/channel.js";
+import type { ChannelMessage, ChannelPanel } from "../protocol/channel.js";
+import { contextMeter, panel, section } from "./command-panels.js";
 import type { ChannelDeliveryPolicy } from "../protocol/delivery-policy.js";
 import type { MemoryStateStore } from "../state/memory-state-store.js";
 import type { ContextRefreshEffectivePolicy } from "../context-refresh/types.js";
@@ -108,7 +109,7 @@ export class BridgeStatusText {
     this.runPolicyStatus = options.runPolicyStatus;
   }
 
-  async statusText(message: ChannelMessage): Promise<string> {
+  private async collectStatus(message: ChannelMessage) {
     const routeKey = message.routeKey;
     const channelStatus = await this.channels.getStatus(message.channelId);
     const binding = this.state.getBinding(routeKey);
@@ -123,7 +124,12 @@ export class BridgeStatusText {
     const statusFromAdapterOrLocal: CodexSessionStatus = adapterStatus.type === "unknown" && localSession
       ? localSession.status
       : adapterStatus;
-    const sessionStatus = withLocalStartedAt(statusFromAdapterOrLocal, localSession?.status);
+    const local = localSession?.status;
+    const waiting = local?.type === "waiting_input" || local?.type === "waiting_approval";
+    const sessionStatus = withLocalStartedAt(
+      waiting && statusFromAdapterOrLocal.type === "running" ? local : statusFromAdapterOrLocal,
+      local,
+    );
     const environments = sessionStatus.effectiveSettings?.environmentIds;
     const connection = this.codex.getProtocolStatus?.().connection;
     const cwdDiagnostic = sessionStatus.cwdDiagnostic ?? this.codex.getCwdDiagnostic?.(binding?.sessionId);
@@ -142,11 +148,107 @@ export class BridgeStatusText {
       ? await this.codex.getGoal(binding.sessionId).catch(() => undefined)
       : undefined;
     const sessionTitle = formatSessionTitleForStatus(localSession?.session.title);
+    const connectionLabel = connection && ({
+      idle: "未连接", connecting: "连接中", ready: "就绪", failed: "失败，下一次请求会重新连接",
+    })[connection];
+    const collaboration = formatCollaborationModeForStatus(this.collaborationModeForRoute(routeKey, binding?.sessionId));
+    const refresh = formatContextRefreshEffectivePolicyForUser(this.contextRefreshFor(routeKey));
+    const recent = binding ? this.state.listRecentCodexNotifications(binding.sessionId) : [];
+    return {
+      message,
+      routeKey, channelStatus, binding, pendingInitialBinding, localSession, sessionStatus, environments,
+      connectionLabel, cwdDiagnostic, approvals, compactState, compactRunning, workerRunning, queueLength,
+      steerPendingCount, mediaCount, policyStatus, policy, modelPolicy, deliveryPolicy, goal, sessionTitle,
+      collaboration, refresh, recent,
+    };
+  }
+
+  async statusText(message: ChannelMessage, full = false): Promise<string | ChannelPanel> {
+    const snapshot = await this.collectStatus(message);
+    return snapshot.deliveryPolicy.commandPanels ? this.statusPanel(snapshot, full) : this.diagnosticText(snapshot);
+  }
+
+  private statusPanel(snapshot: StatusSnapshot, full: boolean): ChannelPanel {
+    const {
+      message,
+      routeKey, channelStatus, binding, pendingInitialBinding, localSession, sessionStatus, environments,
+      connectionLabel, cwdDiagnostic, approvals, compactState, compactRunning, workerRunning, queueLength,
+      steerPendingCount, mediaCount, policyStatus, policy, modelPolicy, deliveryPolicy, goal, sessionTitle,
+      collaboration, refresh, recent,
+    } = snapshot;
+    const headline = statusHeadline(snapshot);
+    const active = isActiveCodexStatus(sessionStatus.type);
+    const elapsed = active && "startedAt" in sessionStatus && sessionStatus.startedAt
+      ? formatElapsedDurationSince(sessionStatus.startedAt) : undefined;
+    const group = message.groupPolicy === "feishu";
+    const mode = this.progressModeFor(routeKey);
+    const progress = deliveryPolicy.summariesAsTools && mode === "tools"
+      ? "微信原生摘要（试用）"
+      : formatProgressModeForStatus(mode);
+    const model = sessionStatus.model;
+    const channel = formatChannelStateForStatus(channelStatus.state);
+    const goalLines = goal ? formatGoalStatusLines(goal).map(plainStatusLine) : [];
+    const error = "error" in sessionStatus ? sessionStatus.error : undefined;
+    const task = "task" in sessionStatus ? sessionStatus.task : undefined;
+    return panel(
+      [headline, elapsed, queueLength > 0 && `排队 ${queueLength} 条`].filter(Boolean).join(" · "),
+      section("当前任务",
+        full && Boolean(binding) && "detail" in sessionStatus && sessionStatus.detail,
+        task && truncateForChannel(task.replace(/\s+/g, " "), 90),
+        error && truncateForChannel(error, full ? 600 : 120),
+        approvals.length > 0 && `待审批  ${approvals.map(item => item.approvalKey).join("、")}`,
+        approvals.length > 0 && (group ? "请按群内审批消息核对编号和权限。" : "请在原审批消息中核对操作和可选项。"),
+        sessionStatus.type === "waiting_input" && !group && "/q  重看待答问题",
+        !binding && (group ? "请在本机确认群聊绑定。" : pendingInitialBinding
+          ? plainStatusLine(formatUnboundSessionForStatus(pendingInitialBinding))
+          : "发任务开始，或用 /resume 选择已有会话。"),
+        compactState.type === "confirming" && "/compact confirm  开始压缩    /cancel  取消",
+        compactRunning && "等待压缩完成，期间不能取消。",
+        steerPendingCount > 0 && `待投递补充  ${steerPendingCount} 条`,
+        mediaCount > 0 && `待处理附件  ${mediaCount} 个`,
+        workerRunning && !compactRunning && Boolean(binding) && "/stop  终止当前任务"),
+      section("审批详情", ...(full && !group ? formatPendingApprovalStatus(approvals.at(-1), "chat") : [])),
+      section("当前会话",
+        binding && (sessionTitle || `会话  ${binding.sessionId.slice(0, 8)}`),
+        model?.model && `模型  ${model.model}${model.reasoningEffort ? ` · ${model.reasoningEffort}` : ""}`,
+        contextMeter(sessionStatus.context),
+        ...goalLines.slice(0, 1)),
+      section("运行设置",
+        `模式  ${collaboration}`,
+        `进度  ${progress}`,
+        policy && `权限  ${plainStatusLine(formatRunPolicyForStatus(policy))}`,
+        `刷新  ${refresh}`),
+      section("连接与提醒",
+        `${channelStatus.channelId} · ${channel}`,
+        connectionLabel && `Codex  ${connectionLabel}`,
+        channelStatus.lastError && `最近错误  ${truncateForChannel(channelStatus.lastError, full ? 600 : 120)}`,
+        ...recent.slice(full ? 0 : -1).map((item) => `${formatNotificationKindForStatus(item.kind)}  ${truncateForChannel(item.text.split(/\r?\n/)[0] || item.method, 96)}`)),
+      section("会话详情",
+        full && binding && `会话 ID  ${binding.sessionId}`,
+        full && "turnId" in sessionStatus && sessionStatus.turnId && `轮次 ID  ${sessionStatus.turnId}`,
+        full && binding && `目录  ${localSession?.session.cwd ?? "未知"}`,
+        full && model && `当前模型  ${plainStatusLine(formatModelInfoForStatus(model))}`,
+        full && modelPolicy && Boolean(modelPolicy.model || modelPolicy.reasoningEffort || modelPolicy.serviceTier) && `模型覆盖  ${plainStatusLine(formatModelPolicyForStatus(modelPolicy))}`,
+        full && environments !== undefined && `执行环境  ${environments === null ? "服务端未提供" : environments.join("、") || "未选择"}`,
+        full && policyStatus && !policyStatus.interactiveApprovals && "审批需在本机处理。",
+        ...(full ? formatCwdDiagnosticLines(cwdDiagnostic).map(plainStatusLine) : [])),
+      section("详细用量", ...(full && binding ? [...formatContextUsageLines(sessionStatus.context).map(plainStatusLine), ...goalLines.slice(1)] : [])),
+      section("快捷操作", full ? "/status  返回概览" : "/status full  查看详情和用量", !group && "/help  常用命令"),
+    );
+  }
+
+  private diagnosticText(snapshot: StatusSnapshot): string {
+    const {
+      routeKey, channelStatus, binding, pendingInitialBinding, localSession, sessionStatus, environments,
+      connectionLabel, cwdDiagnostic, approvals, compactState, compactRunning, workerRunning, queueLength,
+      steerPendingCount, mediaCount, policyStatus, policy, modelPolicy, deliveryPolicy, goal, sessionTitle,
+      collaboration, refresh, recent,
+    } = snapshot;
     const sessionLines = [
       `- 当前会话: ${binding ? `\`${binding.sessionId}\`` : formatUnboundSessionForStatus(pendingInitialBinding)}`,
       binding && sessionTitle ? `- 会话标题: ${sessionTitle}` : undefined,
       `- 运行状态: ${formatCodexStatus(sessionStatus)}`,
-      connection ? `- Codex 连接: ${({idle:"未连接", connecting:"连接中", ready:"就绪", failed:"失败，下一次请求会重新连接"})[connection]}` : undefined,
+      connectionLabel ? `- Codex 连接: ${connectionLabel}` : undefined,
       `- 当前模型: ${formatModelInfoForStatus(sessionStatus.model)}`,
       environments !== undefined ? `- 执行环境: ${environments === null ? "服务端未提供" : environments.length ? environments.join("、") : "未选择"}` : undefined,
       ...formatContextUsageLines(sessionStatus.context),
@@ -160,8 +262,8 @@ export class BridgeStatusText {
       steerPendingCount > 0 ? `- 待投递补充消息: \`${steerPendingCount}\`` : undefined,
       mediaCount > 0 ? `- 待处理附件: \`${mediaCount}\`` : undefined,
       ...formatCompactStatusLines(compactState),
-      `- 协作模式: ${formatCollaborationModeForStatus(this.collaborationModeForRoute(routeKey, binding?.sessionId))}`,
-      `- 上下文刷新: ${formatContextRefreshEffectivePolicyForUser(this.contextRefreshFor(routeKey))}`,
+      `- 协作模式: ${collaboration}`,
+      `- 上下文刷新: ${refresh}`,
       ...formatGoalStatusLines(goal),
       approvals.length > 0 ? `- 待审批: \`${approvals.length}\`` : undefined,
       ...formatPendingApprovalStatus(approvals.at(-1)),
@@ -169,7 +271,7 @@ export class BridgeStatusText {
       modelPolicy ? `- 模型覆盖: ${formatModelPolicyForStatus(modelPolicy)}` : undefined,
       policy ? `- 权限模式: ${formatRunPolicyForStatus(policy)}` : undefined,
       policyStatus && !policyStatus.interactiveApprovals ? `- 审批入口: ${formatApprovalSupport(policyStatus)}` : undefined,
-      ...formatRecentNotificationLines(binding?.sessionId ? this.state.listRecentCodexNotifications(binding.sessionId) : []),
+      ...formatRecentNotificationLines(recent),
       compactRunning ? "- 可用操作: 等待上下文压缩完成；当前不支持中途取消 /compact" : undefined,
       workerRunning && binding && !compactRunning ? "- 可用操作: 发送 `/stop` 终止当前任务" : undefined,
     ];
@@ -248,7 +350,7 @@ export class BridgeStatusText {
   }
 
   async debugText(message: ChannelMessage): Promise<string> {
-    const status = await this.statusText(message);
+    const status = this.diagnosticText(await this.collectStatus(message));
     const capabilities = this.channels.getCapabilities(message.channelId);
     const sessions = this.state.listSessions(message.routeKey);
     return [
@@ -520,6 +622,26 @@ function formatCwdInspection(inspection: CodexCwdDiagnostic["requestCwd"]): stri
   if (inspection.state === "not_directory") return `${cwd}（不是目录）`;
   if (inspection.state === "not_provided") return "未提供";
   return `${cwd}（不可访问${inspection.error ? `: ${truncateForChannel(inspection.error, 120)}` : ""}）`;
+}
+
+type StatusSnapshot = Awaited<ReturnType<BridgeStatusText["collectStatus"]>>;
+
+function statusHeadline(data: StatusSnapshot): string {
+  const { approvals, sessionStatus, compactState, workerRunning, binding } = data;
+  if (approvals.length) return `等待审批 · ${approvals.length} 项`;
+  if (sessionStatus.type === "waiting_approval") return "等待审批";
+  if (sessionStatus.type === "waiting_input") return "等待回答";
+  if (compactState.type === "running") return "正在压缩上下文";
+  if (compactState.type === "confirming") return "等待压缩确认";
+  if (sessionStatus.type === "failed") return "任务失败";
+  if (workerRunning || sessionStatus.type === "running") return "运行中";
+  if (sessionStatus.type === "interrupted") return "已中断";
+  if (!binding) return "未绑定会话";
+  return sessionStatus.type === "unknown" ? "会话状态未知" : "空闲";
+}
+
+function plainStatusLine(line: string): string {
+  return line.replace(/^- /, "").replace(/`/g, "");
 }
 
 interface HelpCommand {

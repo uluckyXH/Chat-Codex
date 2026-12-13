@@ -18,6 +18,8 @@ export interface ChannelDeliveryPolicy {
   toolProgress?: ChannelToolProgressDelivery;
   /** In tools mode, carry public Codex summaries instead of raw tool invocations. */
   summariesAsTools?: boolean;
+  /** Render short, sectioned command replies on mobile channels. */
+  commandPanels?: boolean;
   realtimeProgress?: ChannelRealtimeProgressDelivery;
   allowedProgressModes?: readonly ChannelDefaultProgressMode[];
   progressCommand: ChannelProgressCommandMode;

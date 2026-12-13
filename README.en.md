@@ -286,6 +286,8 @@ Normal messages for the same route are serialized. Different routes can run diff
 
 ## Chat Commands
 
+Use `/help` for grouped commands and `/status` for current work, pending actions and context usage. `/status full` adds session IDs, the working directory and token details. Weixin uses plain text sections. Feishu DMs include card controls for refreshing and switching views. Group help reflects the sender’s role.
+
 The command table below covers **Weixin and Feishu DMs**. See [Feishu Group Chats](#feishu-group-chats) for role-specific group commands.
 
 The source build uses the default app-server mode for two-way input. Optional questions let work continue. Reply with a digit only when the prompt explicitly offers that shortcut. For blocking questions, use `/a2` to choose the second option, `/a0` to skip, or `/a 2 1 3` to answer three questions together. Use `/q` to review pending questions. When a question includes a selector, copy the full command from its prompt.
@@ -305,7 +307,7 @@ Long replies are paginated. Answers over eight parts can be delivered as a Markd
 | `/use [session\|number]` | Switch the active session for the current route |
 | `/sessions` | List sessions owned or used by the current route |
 | `/sessions all` | List locally discoverable Codex sessions |
-| `/status` | Show session, model, token, queue, approval, permission, and channel status |
+| `/status` / `/status full` | Show a task overview or detailed session, usage and diagnostic information |
 | `/whoami` | Show current channel, route, sender, and conversation identity |
 | `/debug` | Show debug state |
 | `/stop` | Stop the running Codex turn for the current route |

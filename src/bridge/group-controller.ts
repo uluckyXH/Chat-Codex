@@ -1,3 +1,4 @@
+import { panel, section } from "./command-panels.js";
 import { describeGroupMutation } from "../group-access/service.js";
 import { randomBytes } from "node:crypto";
 import type { ChannelMessage, ChannelTarget } from "../protocol/channel.js";
@@ -25,15 +26,37 @@ export class BridgeGroupController {
     }
     return "此命令暂不在群聊开放，请使用本机管理入口。审批请使用 /OK <编号> 或 /NO <编号>。";
   }
-  help(message: ChannelMessage): string {
+  help(message: ChannelMessage) {
     const role = this.access.roleForSender(message.routeKey, message.sender.id);
-    return ["飞书群聊：每次发言、命令和附件都需要 @Bot。", "先 /pair <配对码> 配对，再 /name 名称 登记。", "/help · /name · /whoami",
-      "普通消息和附件由群成员共享；只处理已登记且未拉黑成员的输入。",
-      this.access.canApprove(message).allowed ? "审批：/OK <编号> · /NO <编号>；多条待办必须指定编号。" : "当前审批仅超管和管理员可处理。",
-      role === "admin" || role === "super_admin" ? "管理：/group admins · /group policy · /status · /stop · /cancel（群共享待处理项）· /sendfile 要求\n/group block|unblock <Open ID 或 @成员> · /group blocked" : undefined,
-      role === "super_admin" ? "超管：/group admin add|remove <成员> · /group approval restricted|open\n/model · /permission · /plan · /code · /goal · /compact · /progress · /context-refresh" : undefined,
-    ].filter(Boolean).join("\n");
+    const admin = role === "admin" || role === "super_admin";
+    const roleName = role === "super_admin" ? "超级管理员" : admin ? "管理员" : "群成员";
+    return panel(`${roleName} · 发消息、命令和附件时请 @Bot`,
+      section("开始使用",
+        "/pair 配对码  首次绑定群聊",
+        "/name 名称  登记后即可发任务",
+        "/whoami  查看身份    /help  查看帮助",
+        "本群成员共享会话和附件。"),
+      section("审批", this.access.canApprove(message).allowed
+        ? "/OK <编号>  同意    /NO <编号>  拒绝"
+        : "当前审批仅超管和管理员可处理。"),
+      section("群管理",
+        admin && "/status  查看状态    /stop  停止任务",
+        admin && "/cancel  取消群共享待办",
+        admin && "/sendfile 要求  允许发送文件",
+        admin && "/group admins  管理员    /group policy  策略",
+        admin && "/group block 成员  拉黑",
+        admin && "/group unblock 成员  解除拉黑",
+        admin && "/group blocked  查看黑名单",
+        admin && "成员请用 Open ID 或 @提及。"),
+      section("超级管理员",
+        role === "super_admin" && "/group admin add 成员  设为管理员",
+        role === "super_admin" && "/group admin remove 成员  移除管理员",
+        role === "super_admin" && "/group approval restricted 或 open",
+        role === "super_admin" && "/model · /permission · /plan · /code · /goal",
+        role === "super_admin" && "/compact · /progress · /context-refresh"),
+    );
   }
+
   async command(message: ChannelMessage, target: ChannelTarget, args: string[]): Promise<void> {
     try {
       const record = this.access.get(message.routeKey);

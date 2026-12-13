@@ -114,7 +114,13 @@ export interface ChannelQuestion {
   submit(message: ChannelMessage, answers: Array<{ value: number; note?: string }>): string | undefined;
 }
 
+export interface ChannelPanel {
+  headline: string;
+  sections: Array<{ title: string; lines: string[] }>;
+}
+
 export interface ChannelControls {
+  panel?: ChannelPanel;
   title: string;
   body: string;
   labels: string[];

@@ -6,13 +6,24 @@ const plain = (content: string) => ({ tag: "plain_text", content });
 const actionType = "chat_codex_control";
 
 export function controlCard(controls: ChannelControls, ref: string) {
+  // Only static section names use Markdown. All chat, task and command
+  // values remain plain text, including angle brackets and mentions.
+  const paragraph = (content: string) => ({ tag: "div", text: plain(content) });
+  const content = controls.panel ? [
+    paragraph(controls.panel.headline),
+    ...controls.panel.sections.flatMap(({ title, lines }) => [
+      { tag: "hr" },
+      { tag: "markdown", content: `**${title}**` },
+      paragraph(lines.join("\n")),
+    ]),
+  ] : [paragraph(controls.body)];
   return {
     schema: "2.0",
     config: { update_multi: true },
     header: { title: plain(`【Chat-Codex】${controls.title}`), template: "blue" },
     body: {
       elements: [
-        { tag: "div", text: plain(controls.body) },
+        ...content,
         ...controls.labels.map((label, index) => ({
           tag: "button",
           type: index === 0 ? "primary" : "default",
@@ -45,6 +56,7 @@ export class FeishuActionCards {
     if (Buffer.byteLength(JSON.stringify({ content, receive_id: target.conversation.id })) > 23_800) return false;
     const id = await deliver(content);
     if (!id) return false;
+    if (!controls.labels.length) return true;
     this.active.set(ref, {
       id,
       chat: target.conversation.id,

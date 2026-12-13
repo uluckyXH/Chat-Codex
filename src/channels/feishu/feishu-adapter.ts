@@ -75,6 +75,7 @@ const DEFAULT_DEDUP_TTL_MS = 10 * 60 * 1000;
 const FEISHU_TYPING_EMOJI_TYPE = "Typing";
 const FEISHU_DELIVERY_POLICY: ChannelDeliveryPolicy = {
   ...DEFAULT_CHANNEL_DELIVERY_POLICY,
+  commandPanels: true,
   realtimeProgress: "send",
   allowedProgressModes: ["realtime", "silent", "brief"],
   defaultProgressMode: "brief",

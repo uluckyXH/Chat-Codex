@@ -615,28 +615,33 @@ export function formatApprovalDecision(decision: ApprovalDecision): string {
   return "已取消";
 }
 
-export function formatPendingApprovalStatus(approval: PendingApproval | undefined): Array<string | undefined> {
+export function formatPendingApprovalStatus(
+  approval: PendingApproval | undefined,
+  style: "markdown" | "chat" = "markdown",
+): Array<string | undefined> {
   if (!approval) return [];
   const decisions = availableApprovalDecisions(approval);
   const command = formatApprovalCommandForDisplay(approval);
   const hasTerminalInputDetails = approval.kind === "terminal_input"
     && Boolean(approval.terminalId)
     && approval.terminalInput !== undefined;
+  const chat = style === "chat";
+  const field = (label: string, value: string) => chat ? `${label}  ${value}` : `- ${label}: ${value}`;
+  const block = (body: string, language = "text") => chat ? body : "```" + language + "\n" + body + "\n```";
   return [
-    "",
-    "**待处理审批**",
-    `- 类型: ${formatApprovalKindForUser(approval.kind)}`,
-    approval.kind === "terminal_input" ? "- 说明: 将向已运行的终端输入内容，不会启动新命令。" : undefined,
-    approval.environmentId ? `- 执行环境: ${approval.environmentId}` : undefined,
-    approval.reason ? `- 原因: ${approval.reason}` : undefined,
-    hasTerminalInputDetails ? `- 目标终端: ${approval.terminalId}` : undefined,
-    hasTerminalInputDetails ? `- 输入: ${formatTerminalInputForDisplay(approval.terminalInput ?? "")}` : undefined,
-    approval.cwd ? `- 工作目录: \`${approval.cwd}\`` : undefined,
-    !hasTerminalInputDetails && command ? "```shell\n" + command + "\n```" : undefined,
-    "快捷回复：",
-    decisions.includes("approve") ? "```text\n/OK\n```" : undefined,
-    decisions.includes("approve-session") ? "```text\n/P\n```" : undefined,
-    decisions.includes("deny") || decisions.includes("cancel") ? "```text\n/NO\n```" : undefined,
+    ...(chat ? [] : ["", "**待处理审批**"]),
+    field("类型", formatApprovalKindForUser(approval.kind)),
+    approval.kind === "terminal_input" ? field("说明", "将向已运行的终端输入内容，不会启动新命令。") : undefined,
+    approval.environmentId ? field("执行环境", approval.environmentId) : undefined,
+    approval.reason ? field("原因", approval.reason) : undefined,
+    hasTerminalInputDetails ? field("目标终端", approval.terminalId!) : undefined,
+    hasTerminalInputDetails ? field("输入", formatTerminalInputForDisplay(approval.terminalInput ?? "")) : undefined,
+    approval.cwd ? field("工作目录", chat ? approval.cwd : `\`${approval.cwd}\``) : undefined,
+    !hasTerminalInputDetails && command ? block(command, "shell") : undefined,
+    chat ? "可选回复" : "快捷回复：",
+    decisions.includes("approve") ? block("/OK") : undefined,
+    decisions.includes("approve-session") ? block("/P") : undefined,
+    decisions.includes("deny") || decisions.includes("cancel") ? block("/NO") : undefined,
   ];
 }
 

@@ -3505,3 +3505,56 @@ test("Weixin native summaries work for background goal turns without a real tool
   assert.match(channel.sentToolProgress[0].progress.toolName, /正在推进 Goal/);
   assert.equal(channel.sentToolProgress[0].target.context?.runId, channel.sentToolProgress[1].target.context?.runId);
 });
+
+test("Weixin help and status are concise plain text, with session and token details on demand", async (t) => {
+  const channel = new NativeSummaryChannel();
+  const bridge = new Bridge({ channel, codex: new ContextUsageCodexAdapter(), cwd: "/private/example" });
+  t.after(() => bridge.stop());
+  await bridge.start();
+  const command = async (text: string) => {
+    const before = channel.sentMessages.length;
+    await channel.emitText(text);
+    assert.equal(channel.sentMessages.length, before + 1);
+    const reply = channel.sentMessages.at(-1)!.text;
+    assert.doesNotMatch(reply, /`|\*\*|mock-account:direct/);
+    assert.ok(Buffer.byteLength(reply) < 4000);
+    return reply;
+  };
+  const help = await command("/help");
+  assert.match(help, /命令帮助[\s\S]*常用操作[\s\S]*回答与审批[\s\S]*会话与目标/);
+  assert.match(help, /\/progress tools/);
+  assert.match(help, /\/progress silent/);
+  assert.match(help, /\/fff/);
+  assert.doesNotMatch(help, /realtime|detailed|\/group/);
+  assert.match(await command("/status"), /未绑定会话[\s\S]*\/resume/);
+  await channel.emitText("/new");
+  const status = await command("/status");
+  assert.match(status, /任务状态[\s\S]*空闲/);
+  assert.match(status, /微信原生摘要/);
+  assert.match(status, /▰{6}▱{4}  63\.5%/);
+  assert.match(status, /\/status full/);
+  assert.doesNotMatch(status, /private\/example|mock-codex-1|最近一轮 token/);
+  const details = await command("/status full");
+  assert.match(details, /会话 ID  mock-codex-1/);
+  assert.match(details, /详细用量[\s\S]*164,171[\s\S]*34,375,973/);
+  await command("/progress silent");
+  assert.match(await command("/status"), /静默模式/);
+});
+
+test("Weixin status puts running time and stop first and allows changing progress mid-turn", async (t) => {
+  const channel = new NativeSummaryChannel();
+  const codex = new CancellableCodexAdapter();
+  const bridge = new Bridge({ channel, codex, cwd: process.cwd() });
+  t.after(async () => { await codex.cancel(); await bridge.stop(); });
+  await bridge.start();
+  await channel.emitText("整理测试结果");
+  await waitFor(async () => (await codex.getStatus()).type === "running");
+  await channel.emitText("/progress silent");
+  await channel.emitText("/status");
+  const reply = channel.sentMessages.at(-1)!.text;
+  assert.match(reply, /│ 运行中 · \d+s/);
+  assert.match(reply, /整理测试结果[\s\S]*\/stop[\s\S]*运行设置[\s\S]*静默模式/);
+  await channel.emitText("/stop");
+  await bridge.waitForIdle();
+  assert.equal(codex.cancelled, true);
+});

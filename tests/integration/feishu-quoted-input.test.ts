@@ -85,7 +85,11 @@ for (const group of [false, true]) {
     await f.emit("/help", "om_parent"); await f.bridge.waitForIdle();
     assert.equal(f.factory.client.messageGetPayloads.length, 1);
     assert.equal(f.codex.runs.length, 2);
-    assert.ok(f.factory.client.sentTexts().some((text) => text.includes("/help")));
+    const help = f.factory.client.replyPayloads.at(-1)!;
+    assert.equal(help.data.msg_type, "interactive");
+    assert.match(help.data.content, /\/help/);
+    assert.match(help.data.content, group ? /群聊帮助/ : /命令帮助/);
+    if (group) assert.doesNotMatch(help.data.content, /\/sessions|\/new|chat_codex_control/);
   });
 }
 

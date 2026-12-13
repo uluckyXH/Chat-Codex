@@ -1,5 +1,7 @@
 import { diagnostic, withTrace } from "../logging/runtime-events.js";
 import type { FeishuGroupMessageRaw } from "../channels/feishu/group/group-types.js";
+import { chatHelp } from "./command-panels.js";
+import { FEISHU_GROUP_RECEIVE_PUBLICLY_ENABLED } from "../channels/feishu/feishu-feature-flags.js";
 import { BridgeGroupController } from "./group-controller.js";
 import { groupSenderRole } from "../group-access/policy.js";
 import { withCodexInputText } from "../codex/input.js";
@@ -350,13 +352,20 @@ export class Bridge {
       deliveryPolicyFor: (message) => this.deliveryPolicyFor(message),
       isRouteExecutionBusy: (routeKey) => this.isRouteExecutionBusy(routeKey),
       handlers: {
-        help: (message) => isFeishuGroupMessage(message) ? this.groupController.help(message) : this.statusTextRenderer.helpText(message),
+        help: (message) => {
+          if (isFeishuGroupMessage(message)) return this.groupController.help(message);
+          const policy = this.deliveryPolicyFor(message);
+          if (!policy.commandPanels) return this.statusTextRenderer.helpText(message);
+          const groupSwitch = FEISHU_GROUP_RECEIVE_PUBLICLY_ENABLED && isFeishuDirectMessage(message)
+            && Boolean(options.channelCapabilities) && this.state.isRouteTrusted(message.routeKey);
+          return chatHelp(policy, groupSwitch);
+        },
         createNewSession: (message, target, args, rawText) => handleNewSessionCommand({
           sessionFlow: this.sessionFlow,
           routeQueue: this.routeQueue,
           routeSteering: this.routeSteering,
         }, message, target, args, rawText),
-        status: (message) => this.statusTextRenderer.statusText(message),
+        status: (message, full) => this.statusTextRenderer.statusText(message, full),
         sessions: (message, args, commandName) => this.statusTextRenderer.sessionsText(message, args, commandName),
         sessionDetail: (message, sessionId) => this.statusTextRenderer.sessionDetailText(message, sessionId),
         sessionsCwd: (message, target) => this.sessionFlow.beginSessionCwdSelection(message, target),
