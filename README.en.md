@@ -9,7 +9,7 @@ Use your local Codex CLI in Weixin DMs, Feishu DMs, and Feishu group chats.
 <a href="#feishu-group-chats">Set up a Feishu group</a> ·
 <a href="docs/README.md">Docs</a> ·
 <a href="docs/development-and-test.zh-CN.md">Development Guide</a> ·
-<a href="https://linux.do/t/topic/2190139">LINUX DO Discussion</a>
+<a href="https://linux.do/t/topic/3353862">LINUX DO Discussion</a>
 </p>
 
 <p align="center">
