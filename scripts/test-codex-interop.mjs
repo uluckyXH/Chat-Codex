@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { AppServerCodexAdapter } from "../dist/src/codex/app-server-codex-adapter.js";
+import { WeixinAdapter, weixinMessageToChannelMessage } from "../dist/src/channels/weixin/weixin-adapter.js";
 import { Bridge } from "../dist/src/bridge/bridge.js";
 import { MockChannelAdapter } from "../dist/src/channels/mock/mock-channel-adapter.js";
 import { SilentLogger } from "../dist/src/logging/logger.js";
@@ -30,6 +31,7 @@ const questions = ["scope", "format", "delivery"].map((id, i) => ({
   options: [1, 2, 3].map((v) => ({ label: `${id}-${v}`, description: `choice ${v}` })),
 }));
 const fruit = { title: "你选择哪一种水果？", options: ["1、苹果", "2、香蕉", "3、橙子"] };
+const summaries = ["核对当前协议。", "整理这次变更。", "检查测试结果。", "准备最终说明。"];
 let scenario, counter, bodies, release;
 const server = http.createServer(async (req, res) => {
   if (req.method !== "POST" || !req.url.endsWith("/responses")) return res.writeHead(404).end();
@@ -61,6 +63,12 @@ const server = http.createServer(async (req, res) => {
   res.end(
     [
       { type: "response.created", response: { id } },
+      ...(scenario === "summaries" ? summaries.map((text, index) => ({
+        type: "response.output_item.done",
+        item: index === 0
+          ? { type: "reasoning", id: "rs_demo", summary: [{ type: "summary_text", text }] }
+          : { ...item, phase: "commentary", id: `comment-${index}`, content: [{ type: "output_text", text }] },
+      })) : []),
       { type: "response.output_item.done", item },
       { type: "response.completed", response: { id, usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } } },
     ]
@@ -168,6 +176,52 @@ async function writerHandoff(session) {
   }
 }
 
+async function nativeSummaries() {
+  reset("summaries");
+  // The real CLI receives four distinct summaries and no tool calls. Keep all
+  // Weixin HTTP requests local, including typing and shutdown notifications.
+  const sent = [];
+  const account = { accountId: "bot", token: "fixture", baseUrl: "https://example.invalid" };
+  const channel = new WeixinAdapter({
+    id: "local-chat",
+    store: { loadAccount: () => account, getDefaultAccount: () => account },
+    pollOnStart: false,
+    outboundMinIntervalMs: 0,
+    apiOptions: {
+      fetch: async (url, init) => {
+        if (String(url).endsWith("/sendmessage")) sent.push(JSON.parse(init.body).msg);
+        return Response.json({ ret: 0, typing_ticket: "fixture" });
+      },
+    },
+  });
+  const bridge = new Bridge({ codex: adapter(), channel, cwd, logger: new SilentLogger() });
+  try {
+    await bridge.start();
+    await bridge.handleMessage(weixinMessageToChannelMessage(channel.id, account.accountId, {
+      message_id: "1", from_user_id: "demo", context_token: "local",
+      item_list: [{ type: 1, text_item: { text: "test" } }],
+    }));
+    await until(() => sent.some((msg) => msg.item_list[0].type === 1), "summary result");
+    await bridge.waitForIdle();
+    const items = sent.map((msg) => msg.item_list[0]);
+    assert.deepEqual(items.map((item) => item.type), [...summaries.flatMap(() => [11, 12]), 1]);
+    const ids = new Set();
+    for (const [index, text] of summaries.entries()) {
+      const start = items[2 * index].tool_call_start_item;
+      assert.ok(start.tool_name.includes(text));
+      ids.add(start.tool_call_id);
+      assert.deepEqual(items[2 * index + 1].tool_call_result_item, { ...start, status: "completed" });
+    }
+    assert.equal(ids.size, summaries.length);
+    assert.equal(items.at(-1).text_item.text, "done-summaries");
+    assert.ok(sent.every((msg) => msg.run_id && msg.run_id === sent[0].run_id && msg.context_token === "local"));
+    assert.equal(counter, 1);
+    console.log("summaries ok", summaries.length, "native pairs, one final text, no real tool call");
+  } finally {
+    await bridge.stop();
+  }
+}
+
 async function conversation(name) {
   reset(name);
   const codex = adapter();
@@ -257,6 +311,7 @@ stream_max_retries = 0
   }
   await restoredFirstMessage(session);
   await writerHandoff(session);
+  await nativeSummaries();
   await conversation("rpc");
   await conversation("async");
 } finally {

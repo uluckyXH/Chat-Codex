@@ -228,7 +228,7 @@ npm run chat-codex
 | `npm run test:unit` | Run unit tests |
 | `npm run test:integration` | Run integration tests |
 | `npm run chat-codex` | Start the development Chat-Codex TUI |
-| `npm run test:codex` | Test the installed Codex CLI against a local mock model with isolated sessions |
+| `npm run test:codex` | Test the installed Codex CLI with isolated sessions, a local model fixture and simulated Weixin progress delivery |
 | `npm run cli:chat-codex` | Equivalent development entry |
 | `chat-codex --version` | Show the installed Chat-Codex version |
 | `chat-codex version` | Show Chat-Codex and Node.js versions |

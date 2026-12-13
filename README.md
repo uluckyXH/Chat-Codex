@@ -257,7 +257,7 @@ npm run chat-codex
 | `npm run test:unit` | 运行单元测试 |
 | `npm run test:integration` | 运行集成测试 |
 | `npm run chat-codex` | 启动开发版 Chat-Codex TUI |
-| `npm run test:codex` | 用实装 Codex CLI、临时用户目录及本机回环模拟服务测试首轮、恢复、阻塞题和异步题。 |
+| `npm run test:codex` | 用实装 Codex CLI、临时用户目录及本机回环模拟服务测试首轮、恢复、微信原生摘要、阻塞题和异步题。 |
 | `npm run cli:chat-codex` | `chat-codex` 的等价开发入口 |
 | `chat-codex --version` | 查看已安装 Chat-Codex 版本 |
 | `chat-codex version` | 查看 Chat-Codex 和 Node.js 版本 |
