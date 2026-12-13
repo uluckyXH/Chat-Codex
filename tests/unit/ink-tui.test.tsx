@@ -570,8 +570,8 @@ test("Runtime TUI renders startup summary and transcript logs", async () => {
   await waitForInk();
 
   assert.match(cleanFrame(view), new RegExp(`${escapeRegExp(expectedChatCodexTitle())} 运行中`));
-  assert.match(cleanFrame(view), /已启动\s+Ctrl\+C 停止/);
-  assert.match(cleanFrame(view), /Chat Codex 已启动/);
+  assert.match(cleanFrame(view), /● 实时/);
+  assert.match(cleanFrame(view), /4 条日志/);
   assert.match(cleanFrame(view), /codex-cli 0\.130\.0/);
   assert.match(cleanFrame(view), /feishu-default/);
   assert.match(cleanFrame(view), /收到/);
@@ -1321,5 +1321,92 @@ test("TUI blocks starting when a refresh invalidates the confirmation", async ()
   await press(view, "r", "\r");
   assert.equal(started, false);
   assert.match(cleanFrame(view), /管理渠道/);
+  view.unmount();
+});
+
+function renderRuntime(store: RuntimeLogStore): View {
+  return render(<RuntimeLogView store={store} summary={{
+    title: "Chat-Codex 运行中", channels: ["weixin-work", "feishu-team"],
+    cwd: "/repo/work", policy: { permissionMode: "approval" },
+    routePolicy: "自动创建", codexStatus: codexStatusFixture(),
+  }} />);
+}
+
+test("Runtime TUI keeps a stable history during rollover and resumes at the live tail", async () => {
+  const store = new RuntimeLogStore();
+  for (let i = 0; i < 30; i++) store.add("inbound", "微信", `历史-${i}`);
+  const view = renderRuntime(store);
+  await resize(view, 80, 24);
+  assertFits(view, 80, 24);
+  assert.equal(cleanFrame(view).match(/历史-/g)?.length, 15);
+  await press(view, "\u001b[H");
+  assert.match(cleanFrame(view), /历史-0/);
+  for (let i = 0; i < 305; i++) store.add("outbound", "飞书", `最新-${i}`);
+  await waitForInk();
+  assert.match(cleanFrame(view), /历史-0/);
+  assert.match(cleanFrame(view), /\+305 条新日志/);
+  assert.doesNotMatch(cleanFrame(view), /最新-/);
+  await press(view, "\u001b[F");
+  assert.match(cleanFrame(view), /最新-304/);
+  assert.match(cleanFrame(view), /实时/);
+  await press(view, " ");
+  store.add("warn", "飞书", "断线重连");
+  await waitForInk();
+  assert.match(cleanFrame(view), /暂停显示/);
+  assert.doesNotMatch(cleanFrame(view), /断线重连/);
+  await press(view, " ");
+  assert.match(cleanFrame(view), /断线重连/);
+  view.unmount();
+});
+
+test("Runtime TUI filters, searches and shows service details without losing the current view", async () => {
+  const store = new RuntimeLogStore();
+  store.add("inbound", "微信", "收到测试");
+  store.add("warn", "飞书", "重试请求");
+  store.add("error", "微信", "channel 1");
+  store.add("commentary", "Codex", "本地旁白");
+  store.add("system", "INFO", "已连接");
+  const view = renderRuntime(store);
+  await resize(view, 80, 24);
+  await press(view, "4");
+  assert.match(cleanFrame(view), /重试请求/);
+  assert.match(cleanFrame(view), /channel 1/);
+  assert.doesNotMatch(cleanFrame(view), /收到测试/);
+  await press(view, "/", "c", "hannel ", "1", "\r");
+  assert.equal(store.snapshot().length, 5);
+  assert.match(cleanFrame(view), /channel 1/);
+  assert.doesNotMatch(cleanFrame(view), /重试请求/);
+  assertFits(view, 80, 24);
+  await press(view, "i");
+  assert.match(cleanFrame(view), /已启动/);
+  assert.match(cleanFrame(view), /工作目录\s+\/repo\/work/);
+  assert.match(cleanFrame(view), /darwin arm64/);
+  assert.match(cleanFrame(view), /审批模式/);
+  await press(view, "\u001b");
+  assert.match(cleanFrame(view), /1 条日志/);
+  await press(view, "\u001b", "\t");
+  assert.match(cleanFrame(view), /已连接/);
+  assert.doesNotMatch(cleanFrame(view), /重试请求/);
+  await press(view, "3");
+  assert.match(cleanFrame(view), /本地旁白/);
+  await press(view, "2");
+  assert.match(cleanFrame(view), /收到测试/);
+  await press(view, "?", "\u001b", "1");
+  assert.match(cleanFrame(view), /5 条日志/);
+  view.unmount();
+});
+
+test("Runtime TUI wraps long sources and keeps the full message tail on resize", async () => {
+  const store = new RuntimeLogStore();
+  store.add("inbound", "微信" + "私聊标识".repeat(20), "👩🏽‍💻任务\n" + "中".repeat(120) + "\nlong-log-tail");
+  const view = renderRuntime(store);
+  for (const [columns, rows] of [[100, 24], [60, 18], [40, 14]]) {
+    await resize(view, columns, rows);
+    assertFits(view, columns, rows);
+    assert.match(cleanFrame(view), /long-log-tail/);
+    await press(view, "\u001b[H");
+    assert.match(cleanFrame(view), /收到\s+微信/);
+    await press(view, "\u001b[F");
+  }
   view.unmount();
 });

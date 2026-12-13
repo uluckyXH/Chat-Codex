@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import { Text, useWindowSize, type Key } from "ink";
 import { dropLastCharacter, plainText, truncate } from "./cells.js";
 import { THEME } from "./ui-components.js";
@@ -7,7 +7,8 @@ export function useSearch() {
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState(false);
   const needle = query.trim().toLowerCase();
-  const matches = (...parts: (string | undefined)[]) => !needle || parts.some((part) => part?.toLowerCase().includes(needle));
+  const matches = useCallback((...parts: (string | undefined)[]) =>
+    !needle || parts.some((part) => part?.toLowerCase().includes(needle)), [needle]);
   function reset(value = "") {
     setQuery(value);
     setEditing(false);
