@@ -93,12 +93,22 @@ try {
   }
   assert.deepEqual(seen, ["in", "value", "button", "form"]);
   checks.push("installed SDK dispatches synthetic messages and all three form callback shapes");
+  // Resolve from each consumer, including versions nested inside the SDK bundle.
+  const fromSdk = createRequire(requireInstalled.resolve("@larksuiteoapi/node-sdk"));
+  const fromAxios = createRequire(fromSdk.resolve("axios"));
   const dependencies = {};
-  for (const name of ["@larksuiteoapi/node-sdk", "axios", "qs"]) {
-    dependencies[name] = requireInstalled(`${name}/package.json`).version;
-    assert.equal(dependencies[name], shrinkwrap.packages[`node_modules/${name}`].version);
+  for (const [name, resolveFrom] of [
+    ["@larksuiteoapi/node-sdk", requireInstalled],
+    ["axios", fromSdk],
+    ["qs", fromSdk],
+    ["protobufjs", fromSdk],
+    ["ws", fromSdk],
+    ["follow-redirects", fromAxios],
+  ]) {
+    dependencies[name] = resolveFrom(`${name}/package.json`).version;
+    assert.equal(dependencies[name], shrinkwrap.packages[`node_modules/${name}`].version, `Unexpected installed ${name} version`);
   }
-  checks.push("bundled Feishu SDK loads and installed SDK/axios/qs versions match shrinkwrap");
+  checks.push("installed Feishu SDK and its HTTP, protobuf and WebSocket dependencies match shrinkwrap");
 
   const modules = [
     "codex/app-server/turn-controller.js", "codex/app-server/assistant-messages.js",
