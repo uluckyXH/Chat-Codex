@@ -45,7 +45,7 @@ Use your local Codex CLI in Weixin DMs, Feishu DMs, and Feishu group chats.
 
 ## Overview
 
-Chat-Codex connects Weixin and Feishu to the Codex CLI on your computer. Start a task from your phone, add instructions, answer questions, and review approvals. Progress, results, and files return to the chat where you started the task.
+Chat-Codex connects Weixin and Feishu to the Codex CLI on your computer. Start a task from your phone, add instructions, answer questions, and review approvals. Replies, files and optional Codex commentary return to the chat where you started the task.
 
 In a **Feishu group**, one teammate can upload a screenshot, another can add steps to reproduce the issue, and an admin can review the requested action. Members share the group's Codex session. Other groups and direct messages keep their own context.
 
@@ -109,7 +109,7 @@ Select an image to open it at full size.
 
 ## Installation
 
-Feishu group support starts with `0.1.6`. The `0.1.7` npm release includes group pairing, roles, and text approvals. For native Weixin progress summaries, the updated terminal interface, question forms, group approval cards, log queries, and delivery retries, [run the source build](#development-quick-start) from `main`.
+Feishu group support starts with `0.1.6`. The `0.1.7` npm release includes group pairing, roles, and text approvals. For commentary-only progress on Weixin and Feishu, the updated terminal interface, question forms, group approval cards, log queries, and delivery retries, [run the source build](#development-quick-start) from `main`.
 
 ```bash
 # Install Chat-Codex globally
@@ -328,18 +328,19 @@ Long replies are paginated. Answers over eight parts can be delivered as a Markd
 | `/model default` | Clear the current session model override |
 | `/sendfile <task>` | Allow Codex to declare files for this turn |
 | `/compact` | Compact the current session history; requires `/compact confirm` |
-| `/progress` | Weixin supports `tools / silent / brief / default`. Feishu supports `realtime / silent / brief`. |
+| `/progress` | Check commentary settings. Weixin defaults to `silent` and Feishu to `brief`. |
 | `/fff` | Weixin-only silent refresh |
 
-### Weixin progress trial
+### Commentary on Weixin and Feishu
 
-The source build defaults to `/progress tools` on Weixin. Each completed Codex commentary, public summary or plan update is carried by a matching pair of native progress events, even when no tool runs. Commands and raw tool output stay off this path. Approvals, questions and final answers are delivered separately.
+Weixin starts in **silent** mode. Feishu starts in **brief** mode. Both channels keep reasoning summaries, plan updates, searches, file changes, commands and tool events in the local transcript. There is no automatic task-start message.
 
-In a paired Weixin DM, send `/progress test` once to try the four-byte name `read`. This command does not read files, start Codex or change your progress mode. Check for a native progress indicator separately from the text report. Normal summaries use `Agent` followed by a space and the summary.
+- `/progress silent` suppresses routine commentary. Plan mode still sends occasional commentary.
+- `/progress brief` sends only Codex’s own progress notes as text and combines nearby notes.
+- `/progress realtime` sends each complete note separately on Feishu.
+- `/progress default` clears the saved override for this Weixin chat. Set `CHAT_CODEX_WEIXIN_PROGRESS=brief` to enable commentary by default for chats without an override.
 
-Use `/progress silent` to restore the previous behavior, including low-frequency commentary in plan mode. Use `/progress brief` for ordinary text summaries. The setting persists per chat. `/progress default` follows the startup default again. To change the default for chats without an override, start with `CHAT_CODEX_WEIXIN_PROGRESS=silent npm run chat-codex`.
-
-Each pair still uses two `sendmessage` requests. Weixin may collapse or hide these events, and delivery limits can still apply. Check the phone against the local log before relying on this mode.
+Warnings, errors, approval requests, questions and final replies are delivered separately. If a turn ends successfully with no final answer, the last undelivered note serves as the answer. Weixin text limits still apply. Weixin remembers each chat’s settings across restarts. Feishu settings last for the current service run. In groups, only the super admin can change the mode.
 
 ## File Sending
 

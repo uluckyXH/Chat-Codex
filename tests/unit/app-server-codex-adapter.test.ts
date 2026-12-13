@@ -671,7 +671,8 @@ test("AppServerCodexAdapter cancels writeStdin when the input cannot be safely d
   await adapter.stop();
 
   assert.equal(events.some((event) => event.type === "approval.requested"), false);
-  assert.ok(events.some((event) => event.type === "assistant.progress" && /未提供可安全展示的输入/.test(event.text)));
+  assert.ok(events.some((event) => event.type === "codex.notification"
+    && event.notification.kind === "warning" && /未提供可安全展示的输入/.test(event.notification.text)));
   assert.ok(events.some((event) => event.type === "assistant.completed" && event.text === "stdin decision cancel"));
 });
 

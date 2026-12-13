@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { MixedCommentaryCodex } from "../helpers/commentary-codex.js";
 import { Bridge } from "../../src/bridge/bridge.js";
 import { FeishuAdapter } from "../../src/channels/feishu/feishu-adapter.js";
 import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
@@ -17,18 +18,6 @@ class FeishuProgressCodexAdapter extends MockCodexAdapter {
     const turnId = `feishu-turn-${prompt}`;
     yield { type: "turn.started", sessionId, turnId };
     yield { type: "assistant.progress", sessionId, turnId, kind: "reasoning", text: "正在分析飞书私聊消息。" };
-    yield { type: "assistant.completed", sessionId, turnId, text: `完成: ${prompt}` };
-    yield { type: "turn.completed", sessionId, turnId };
-  }
-}
-
-class FeishuManyProgressCodexAdapter extends MockCodexAdapter {
-  override async *run(sessionId: string, prompt: string): AsyncIterable<CodexEvent> {
-    const turnId = `feishu-many-progress-turn-${prompt}`;
-    yield { type: "turn.started", sessionId, turnId };
-    yield { type: "assistant.progress", sessionId, turnId, kind: "reasoning", text: "飞书第一段进度。" };
-    yield { type: "assistant.progress", sessionId, turnId, kind: "reasoning", text: "飞书第二段进度。" };
-    yield { type: "assistant.progress", sessionId, turnId, kind: "reasoning", text: "飞书第三段进度。" };
     yield { type: "assistant.completed", sessionId, turnId, text: `完成: ${prompt}` };
     yield { type: "turn.completed", sessionId, turnId };
   }
@@ -113,11 +102,12 @@ test("Feishu private chat uses Bridge commands and default progress delivery", a
   assert.match(guide.header.title.content, /命令帮助/);
   assert.match(help!.data.content, /常用操作/);
   assert.match(help!.data.content, /\/status/);
-  assert.match(help!.data.content, /realtime \/ silent \/ brief/);
+  assert.match(help!.data.content, /\/progress realtime\s+只发旁白/);
+  assert.match(help!.data.content, /\/progress brief\s+只发旁白/);
   assert.doesNotMatch(help!.data.content, /detailed|tools|\/group on|\/grop/);
   assert.deepEqual(guide.body.elements.slice(-2).map((b: {text: { content: string }}) => b.text.content), ["查看状态", "查看进度设置"]);
-  assert.ok(texts.some((text) => text.includes("Codex 正在处理这条消息。")));
-  assert.ok(texts.some((text) => text.includes("正在分析飞书私聊消息。")));
+  assert.ok(!texts.some((text) => text.includes("Codex 正在处理这条消息。")));
+  assert.ok(!texts.some((text) => text.includes("正在分析飞书私聊消息。")));
   assert.equal(texts.some((text) => text.includes("Codex 进度:")), false);
   assert.ok(texts.some((text) => text.includes("完成: 请处理这个任务")));
   const status = factory.client.replyPayloads.find((p) => p.path.message_id === "om_status");
@@ -160,7 +150,7 @@ test("Feishu private chat honors /progress silent through the shared Bridge", as
   const channel = new FeishuAdapter({ ...credentials, transportFactory: factory });
   const bridge = new Bridge({
     channel,
-    codex: new FeishuProgressCodexAdapter(),
+    codex: new MixedCommentaryCodex(),
     logger: new SilentLogger(),
     cwd: process.cwd(),
   });
@@ -173,9 +163,7 @@ test("Feishu private chat honors /progress silent through the shared Bridge", as
   await bridge.stop();
 
   const textsAfterPrompt = factory.client.sentTexts().slice(beforePrompt);
-  assert.ok(textsAfterPrompt.some((text) => text.includes("Codex 正在处理这条消息。")));
-  assert.ok(textsAfterPrompt.some((text) => text.includes("完成: 静默任务")));
-  assert.equal(textsAfterPrompt.some((text) => text.includes("Codex 进度:")), false);
+  assert.deepEqual(textsAfterPrompt, ["服务警告", "任务最终结果"]);
 });
 
 test("Feishu private chat sends commentary in default brief mode", async () => {
@@ -198,12 +186,12 @@ test("Feishu private chat sends commentary in default brief mode", async () => {
   assert.ok(texts.some((text) => text.includes("完成: 旁白任务")));
 });
 
-test("Feishu private chat sends every text progress in realtime mode", async () => {
+test("Feishu realtime keeps analysis off the chat", async () => {
   const factory = new FakeFeishuTransportFactory();
   const channel = new FeishuAdapter({ ...credentials, transportFactory: factory });
   const bridge = new Bridge({
     channel,
-    codex: new FeishuManyProgressCodexAdapter(),
+    codex: new MixedCommentaryCodex(),
     logger: new SilentLogger(),
     cwd: process.cwd(),
   });
@@ -215,9 +203,8 @@ test("Feishu private chat sends every text progress in realtime mode", async () 
   await bridge.stop();
 
   const texts = factory.client.sentTexts();
-  const progressTexts = texts.filter((text) => text.includes("飞书") && text.includes("段进度。"));
-  assert.ok(texts.some((text) => text.includes("当前模式: `realtime`")));
-  assert.deepEqual(progressTexts, ["飞书第一段进度。", "飞书第二段进度。", "飞书第三段进度。"]);
+  assert.match(texts[0], /当前模式\s+realtime/);
+  assert.deepEqual(texts.slice(1), ["我在核对测试结果。", "服务警告", "任务最终结果"]);
 });
 
 test("Feishu private chat sends every commentary in realtime mode", async () => {
@@ -238,7 +225,7 @@ test("Feishu private chat sends every commentary in realtime mode", async () => 
 
   const texts = factory.client.sentTexts();
   const commentaryTexts = texts.filter((text) => text.includes("飞书") && text.includes("段旁白。"));
-  assert.ok(texts.some((text) => text.includes("当前模式: `realtime`")));
+  assert.ok(texts.some((text) => /当前模式\s+realtime/.test(text)));
   assert.deepEqual(commentaryTexts, ["飞书第一段旁白。", "飞书第二段旁白。", "飞书第三段旁白。"]);
 });
 

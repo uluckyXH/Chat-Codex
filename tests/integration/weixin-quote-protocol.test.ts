@@ -9,7 +9,7 @@ import { FileWeixinAccountStore } from "../../src/channels/weixin/weixin-account
 import type { ChannelMessage, ChannelTarget } from "../../src/protocol/channel.js";
 import type { FetchLike } from "../../src/channels/weixin/weixin-api.js";
 import type { WeixinMessage } from "../../src/channels/weixin/weixin-types.js";
-import { MemoryStateStore } from "../../src/state/memory-state-store.js";
+import { MixedCommentaryCodex } from "../helpers/commentary-codex.js";
 import { Bridge } from "../../src/bridge/bridge.js";
 import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
 import type { CodexEvent, CodexUserInputResponse } from "../../src/codex/types.js";
@@ -362,110 +362,35 @@ test("a broken quoted file does not hide the current request or reorder working 
   );
 });
 
-for (const rejected of [false, true]) {
-  test(`Weixin wire uses only native summary pairs and a separate final text (reject progress: ${rejected})`, async (t) => {
-    class SummaryCodex extends MockCodexAdapter {
-      override async *run(sessionId: string): AsyncIterable<CodexEvent> {
-        const key = { sessionId, turnId: "summary-turn" };
-        yield { ...key, type: "turn.started" };
-        yield { ...key, type: "assistant.progress", kind: "reasoning", text: "正在分析..." };
-        yield { ...key, type: "assistant.progress", kind: "reasoning", text: "核对协议的第一步。" };
-        yield { ...key, type: "assistant.commentary", itemId: "second", text: "没有调用工具也会显示。" };
-        yield { ...key, type: "assistant.progress", kind: "todo", text: "计划更新: 测试回执" };
-        yield { ...key, type: "assistant.progress", kind: "reasoning", text: "核对协议的第一步。" };
-        yield { ...key, type: "assistant.completed", text: "任务最终结果" };
-        yield { ...key, type: "turn.completed" };
-      }
-    }
-    const f = makeFixture(t);
-    f.packets.push(JSON.stringify({ ret: 0, msgs: [{ message_id: "123", from_user_id: "user", context_token: "ctx",
-      item_list: [{ type: 1, text_item: { text: "核对" } }] }] }));
-    const sent: Array<{ run_id: string; context_token: string; item_list: {
-      type: number; text_item?: { text: string };
-      tool_call_start_item?: { tool_name: string; tool_call_id: string };
-      tool_call_result_item?: { tool_name: string; tool_call_id: string; status: string };
-    }[] }> = [];
-    const fetch: FetchLike = async (url, init) => {
-      if (String(url).includes("sendmessage")) {
-        const { msg } = JSON.parse(String(init?.body));
-        sent.push(msg);
-        if (rejected && msg.item_list[0].type !== 1) return Response.json({ ret: -2, errmsg: "rate limited" });
-      }
-      return f.fetch(url, init);
-    };
-    const channel = f.create({ apiOptions: { fetch }, outboundMaxRetries: 2, outboundRetryBaseDelayMs: 0 });
-    const bridge = new Bridge({ channel, codex: new SummaryCodex(), cwd: process.cwd() });
-    t.after(() => bridge.stop());
-    await bridge.start();
-    await waitFor(() => sent.some((m) => m.item_list[0].text_item?.text === "任务最终结果"));
-    await bridge.waitForIdle();
-    const items = sent.map(m => m.item_list[0]);
-    assert.deepEqual(items.map(i => i.type), rejected ? [11, 11, 11, 1] : [11, 12, 11, 12, 11, 12, 11, 12, 1]);
-    assert.ok(sent.every(m => m.context_token === "ctx" && m.run_id && m.run_id === sent[0].run_id));
-    assert.equal(items.at(-1)?.text_item?.text, "任务最终结果");
-    if (!rejected) {
-      assert.equal(new Set(items.flatMap(i => i.tool_call_start_item?.tool_call_id ?? [])).size, 4);
-      for (let i = 0; i < 8; i += 2) {
-        assert.deepEqual(items[i + 1].tool_call_result_item, { ...items[i].tool_call_start_item, status: "completed" });
-      }
-      assert.equal(items[2].tool_call_start_item!.tool_name, "Agent 没有调用工具也会显示。");
-    }
-  });
-}
-
-for (const scenario of ["ok", "no-id", "empty-start", "empty-end", "invalid-json", "reject"] as const) {
-  test(`Weixin /progress test sends only the short read label, preserves mode and reports ${scenario}`, async (t) => {
-    const f = makeFixture(t);
-    const sent: WeixinMessage[] = [];
-    const fetch: FetchLike = async (url, init) => {
-      if (String(url).includes("sendmessage")) {
-        const { msg } = JSON.parse(String(init?.body));
-        sent.push(msg);
-        const type = msg.item_list[0].type;
-        if (type !== 1) {
-          if (scenario === "no-id") return Response.json({ ret: 0 });
-          if (scenario === "empty-start" && type === 11) return new Response("");
-          if (scenario === "empty-end" && type === 12) return new Response("  ");
-          if (scenario === "invalid-json") return new Response("{");
-          if (scenario === "reject") return Response.json({ ret: -2, errmsg: "private-error" });
-        }
-      }
-      return f.fetch(url, init);
-    };
-    const channel = f.create({ pollOnStart: false, apiOptions: { fetch }, outboundMaxRetries: 2 });
-    const codex = new MockCodexAdapter();
-    const state = new MemoryStateStore();
-    const bridge = new Bridge({ channel, codex, state, cwd: f.root });
-    t.after(() => bridge.stop());
-    await bridge.start();
-    const message = weixinMessageToChannelMessage(channel.id, "bot", {
-      message_id: "123", from_user_id: "user", context_token: "fresh-context",
-      item_list: [{ type: 1, text_item: { text: "/progress test" } }],
+for (const mode of ["silent", "brief"] as const) {
+  for (const fail of [false, true]) {
+    test(`Weixin ${mode} sends text only, preserves alerts and ${fail ? "errors" : "results"}`, async (t) => {
+      const f = makeFixture(t);
+      const channel = f.create({ pollOnStart: false });
+      const logs = new RuntimeLogStore();
+      const bridge = new Bridge({
+        channel, codex: new MixedCommentaryCodex(fail), cwd: f.root,
+        transcript: new RuntimeTuiTranscriptSink(logs),
+      });
+      t.after(() => bridge.stop());
+      await bridge.start();
+      const input = (text: string, id: string) => weixinMessageToChannelMessage(channel.id, "bot", {
+        message_id: id, from_user_id: "user", context_token: "ctx", item_list: [{ type: 1, text_item: { text } }],
+      });
+      if (mode === "brief") await bridge.handleMessage(input("/progress brief", "123"));
+      const before = f.sends.length;
+      await bridge.handleMessage(input("检查", "124"));
+      await bridge.waitForIdle();
+      const sent = f.sends.slice(before).map(body => (body as { msg: WeixinMessage }).msg);
+      const items = sent.flatMap(msg => msg.item_list ?? []);
+      assert.ok(sent.every(m => m.context_token === "ctx" && m.run_id && m.run_id === sent[0].run_id));
+      assert.ok(items.every(item => item.type === 1));
+      assert.deepEqual(items.map(item => item.text_item?.text), [
+        ...(mode === "brief" ? ["我在核对测试结果。"] : []),
+        "服务警告",
+        fail ? "Codex 执行失败: 验证失败" : "任务最终结果",
+      ]);
+      assert.ok(logs.snapshot().some(entry => entry.message.includes("local-only-search")));
     });
-    state.setRouteProgressMode(message.routeKey, "silent");
-    await bridge.handleMessage(message);
-    await bridge.waitForIdle();
-
-    assert.equal(state.getRouteProgressMode(message.routeKey), "silent");
-    assert.equal(state.getBinding(message.routeKey), undefined);
-    assert.deepEqual(codex.runs, []);
-    const items = sent.map(m => m.item_list![0]);
-    const skipped = scenario === "empty-start" || scenario === "invalid-json" || scenario === "reject";
-    assert.deepEqual(items.map(i => i.type), skipped ? [11, 1] : [11, 12, 1]);
-    assert.ok(sent.every(m => m.run_id && m.run_id === sent[0].run_id && m.context_token === "fresh-context"));
-    const start = items[0].tool_call_start_item!;
-    assert.ok(start.tool_call_id);
-    assert.deepEqual(start, { tool_name: "read", tool_call_id: start.tool_call_id });
-    if (!skipped) assert.deepEqual(items[1].tool_call_result_item, { ...start, status: "completed" });
-    const report = items.at(-1)!.text_item!.text!;
-    assert.match(report, /微信进度测试 · read/);
-    assert.doesNotMatch(report, /private-error|fresh-context|已送达/);
-    if (skipped) assert.match(report, /结束  未发送/);
-    if (scenario === "ok") assert.equal(report.match(/接口已返回消息 ID/g)?.length, 2);
-    if (scenario === "no-id") assert.equal(report.match(/无消息 ID/g)?.length, 2);
-    if (scenario === "empty-start") assert.match(report, /开始  空响应，送达未知/);
-    if (scenario === "empty-end") assert.match(report, /结束  空响应，送达未知/);
-    if (scenario === "invalid-json") assert.match(report, /开始  送达未知/);
-    if (scenario === "reject") assert.match(report, /开始  发送失败/);
-  });
+  }
 }

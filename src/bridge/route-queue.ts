@@ -529,13 +529,9 @@ function isTerminalLifecycleStatus(status: CodexSessionStatus | undefined): bool
 }
 
 function attachTurnRunId(target: ChannelTarget, turnId: string, policy: ChannelDeliveryPolicy): void {
-  if (!turnId || (!policy.summariesAsTools && !isWeixinChannelId(target.channelId))) return;
+  if (!turnId || !policy.turnRunId) return;
   target.context = {
     ...target.context,
     runId: randomUUID(),
   };
-}
-
-function isWeixinChannelId(channelId: string): boolean {
-  return channelId === "weixin" || channelId.startsWith("weixin-");
 }

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { MixedCommentaryCodex } from "../helpers/commentary-codex.js";
 import { Bridge } from "../../src/bridge/bridge.js";
 import { FeishuAdapter } from "../../src/channels/feishu/feishu-adapter.js";
 import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
@@ -54,6 +55,23 @@ async function fixture(t: TestContext, options: {
   if (options.group && options.trusted !== false && options.register !== false) await emit("/name 成员");
   const parent = (text: string, messageId = "om_parent") => ({ message_id: messageId, chat_id: conversationId, msg_type: "text", body: { content: JSON.stringify({ text }) } });
   return { factory, channel, codex, state, service, bridge, root, emit, parent, routeKey, conversationId, trust, logs, recovered };
+}
+
+for (const group of [false, true]) {
+  for (const fail of [false, true]) {
+    test(`Feishu ${group ? "group" : "DM"} keeps commentary, warnings and ${fail ? "errors" : "results"} only`, async (t) => {
+      const f = await fixture(t, { group, codex: new MixedCommentaryCodex(fail) });
+      const before = f.factory.client.sentTexts().length;
+      await f.emit("检查");
+      await f.bridge.waitForIdle();
+      assert.deepEqual(f.factory.client.sentTexts().slice(before), [
+        "我在核对测试结果。",
+        "服务警告",
+        fail ? "Codex 执行失败: 验证失败" : "任务最终结果",
+      ]);
+      assert.ok(f.logs.snapshot().some(entry => entry.message.includes("local-only-search")));
+    });
+  }
 }
 
 for (const group of [false, true]) {

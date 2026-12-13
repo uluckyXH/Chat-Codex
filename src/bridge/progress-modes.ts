@@ -9,6 +9,7 @@ export function isProgressModeAllowedByPolicy(
 ): boolean {
   if (!configuredProgressModes(policy).includes(mode)) return false;
   if (mode === "silent") return true;
+  if (policy.progress === "commentary" && mode !== "brief" && mode !== "realtime") return false;
   if (mode === "tools") return policy.toolProgress === "send";
   if (mode === "realtime") return policy.progress !== "suppress" && policy.realtimeProgress !== "suppress";
   if (mode === "detailed") return policy.progress !== "suppress";
@@ -37,4 +38,15 @@ function configuredProgressModes(policy: ChannelDeliveryPolicy): ProgressDeliver
 
 function isKnownProgressMode(value: string): value is ProgressDeliveryMode {
   return value === "brief" || value === "detailed" || value === "realtime" || value === "tools" || value === "silent";
+}
+
+/** Share the actual channel choices between /help and /progress. */
+export function commentaryCommands(policy: ChannelDeliveryPolicy): string[] {
+  const entries = [
+    isProgressModeAllowedByPolicy("silent", policy) && "/progress silent  静默",
+    isProgressModeAllowedByPolicy("brief", policy) && "/progress brief  只发旁白，短时间内合并",
+    isProgressModeAllowedByPolicy("realtime", policy) && "/progress realtime  只发旁白，逐条发送",
+    policy.persistProgressMode && "/progress default  恢复渠道默认",
+  ];
+  return entries.filter((entry): entry is string => typeof entry === "string");
 }

@@ -205,7 +205,7 @@ export interface SendResult {
 }
 
 export class ChannelDeliveryUnknownError extends Error {
-  constructor(cause: unknown, readonly reason?: "empty_body") {
+  constructor(cause: unknown) {
     super("渠道未返回可确认的发送结果，请先核对是否收到。", {cause});
     this.name = "ChannelDeliveryUnknownError";
   }

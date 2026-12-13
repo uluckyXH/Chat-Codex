@@ -1,7 +1,7 @@
 import type { ChannelPanel } from "../protocol/channel.js";
 import type { ChannelDeliveryPolicy } from "../protocol/delivery-policy.js";
 import type { CodexSessionContextUsage } from "../codex/types.js";
-import { formatProgressModeChoices } from "./progress-modes.js";
+import { commentaryCommands, formatProgressModeChoices } from "./progress-modes.js";
 
 type Line = string | undefined | false;
 
@@ -35,13 +35,8 @@ export function chatHelp(policy: ChannelDeliveryPolicy, canToggleGroups: boolean
       "/P  允许本会话内的同类操作",
       "/retry 编号  补发未送达的结果"),
     section("进度与设置",
-      progress && policy.summariesAsTools && "/progress tools  微信原生摘要（试用）",
-      progress && policy.summariesAsTools && "/progress test  单次测试 read 进度",
-      progress && policy.summariesAsTools && "/progress silent  恢复静默",
-      progress && (policy.summariesAsTools
-        ? "/progress brief  文字摘要"
-        : `/progress  ${formatProgressModeChoices(policy, " / ")}`),
-      progress && policy.summariesAsTools && "/progress default  跟随启动配置",
+      ...(progress && policy.progress === "commentary" ? commentaryCommands(policy) : []),
+      progress && policy.progress !== "commentary" && `/progress  ${formatProgressModeChoices(policy, " / ")}`,
       "/model  模型与思考程度",
       "/permission  查看和设置权限",
       "/context-refresh  发送前刷新策略"),

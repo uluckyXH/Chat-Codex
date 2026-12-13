@@ -105,14 +105,15 @@ const DEFAULT_OUTBOUND_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_MEDIA_REQUEST_TIMEOUT_MS = 60_000;
 const WEIXIN_DELIVERY_POLICY: ChannelDeliveryPolicy = {
   taskStart: "suppress",
-  progress: "send",
-  toolProgress: "send",
+  progress: "commentary",
+  toolProgress: "suppress",
   commandPanels: true,
   realtimeProgress: "suppress",
-  summariesAsTools: true,
-  allowedProgressModes: ["tools", "silent", "brief"],
+  persistProgressMode: true,
+  turnRunId: true,
+  allowedProgressModes: ["silent", "brief"],
   progressCommand: "enabled",
-  defaultProgressMode: "tools",
+  defaultProgressMode: "silent",
   refreshCommands: [
     {
       command: "fff",
@@ -319,7 +320,7 @@ export class WeixinAdapter implements ChannelAdapter {
 
   getDeliveryPolicy(): ChannelDeliveryPolicy {
     const mode = process.env.CHAT_CODEX_WEIXIN_PROGRESS?.trim().toLowerCase();
-    return mode === "silent" || mode === "brief"
+    return mode === "brief"
       ? { ...WEIXIN_DELIVERY_POLICY, defaultProgressMode: mode }
       : WEIXIN_DELIVERY_POLICY;
   }
@@ -898,15 +899,14 @@ export class WeixinAdapter implements ChannelAdapter {
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        const emptyBody = message.includes("empty response body");
         if (
           isAbortError(error) ||
           error instanceof SyntaxError ||
           error instanceof WeixinNetworkError ||
-          emptyBody
+          message.includes("empty response body")
         ) {
           diagnostic("delivery.unknown", { channelId: this.id, route: target.routeKey, error });
-          throw new ChannelDeliveryUnknownError(error, emptyBody ? "empty_body" : undefined);
+          throw new ChannelDeliveryUnknownError(error);
         }
         if (signal.aborted || attempt >= retries || !isRetryableSendMessageError(error)) throw error;
         contextRejected = !!token && isContextTokenFallbackSendError(error);

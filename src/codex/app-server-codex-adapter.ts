@@ -14,7 +14,6 @@ import type {
   CodexModelOption,
   CodexModelPolicy,
   CodexNotification,
-  CodexProgressKind,
   CodexRunPolicyStatus,
   CodexSession,
   CodexSessionDetail,
@@ -43,7 +42,7 @@ import { approvalFromServerRequest, responseForApprovalDecision } from "./app-se
 import { goalFromResponse, goalFromSetResponse } from "./app-server/goal-api.js";
 import { appServerUserInput } from "./app-server/input-mapper.js";
 import { appServerErrorMessage, isTransientAppServerError, notificationText } from "./app-server/notification-mapper.js";
-import { unsupportedServerRequestResponse, userInputRequestFromServerRequest } from "./app-server/server-request-mapper.js";
+import { unsupportedServerRequestResponse, userInputRequestFromServerRequest, type UnsupportedServerRequestNotice } from "./app-server/server-request-mapper.js";
 import { mergeSessionSummaries, sessionDetailFromThread } from "./app-server/thread-list.js";
 import { readLastAssistantMessageFromPages } from "./app-server/thread-history.js";
 import { applyEffectiveSettings, effectiveSandboxName } from "./app-server/effective-settings.js";
@@ -1136,7 +1135,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
     const approval = approvalFromServerRequest(request.method, request.id, params);
     if (!approval) {
       const fallback = unsupportedServerRequestResponse(request.method, params);
-      if (fallback.notice) this.emitProgressNotice(fallback.notice);
+      if (fallback.notice) this.emitRequestNotice(request.method, fallback.notice);
       this.writeMessage({
         id: request.id,
         ...(fallback.result ? { result: fallback.result } : {}),
@@ -1163,10 +1162,12 @@ export class AppServerCodexAdapter implements CodexAdapter {
         id: request.id,
         result: responseForApprovalDecision(request.method, params, "cancel"),
       });
-      this.emitProgressNotice({
+      this.emitCodexNotification({
+        method: request.method,
         sessionId,
         turnId,
-        kind: "other",
+        kind: "warning",
+        dedupeWindowMs: 0,
         text: "Codex 请求向终端输入内容，但未提供可安全展示的输入；Chat-Codex 已取消该请求。",
       });
       return;
@@ -1263,12 +1264,18 @@ export class AppServerCodexAdapter implements CodexAdapter {
     this.rpc.writeMessage(message);
   }
 
-  private emitProgressNotice(notice: { sessionId?: string; turnId?: string; text: string; kind?: CodexProgressKind }): void {
+  private emitRequestNotice(method: string, notice: UnsupportedServerRequestNotice): void {
     if (!notice.sessionId && !notice.turnId) return;
     const sessionId = notice.sessionId ? this.sessionStore.resolveThreadSession(notice.sessionId) : undefined;
     const stored = sessionId ? this.sessionStore.get(sessionId) : undefined;
     const turnId = notice.turnId ?? stored?.currentTurnId;
     if (!sessionId || !turnId) return;
+    // Rejected protocol requests are warnings. Keep actual tool descriptions
+    // on the progress path so chat channels never receive their arguments.
+    if (notice.kind === "warning") {
+      this.emitCodexNotification({ method, sessionId, turnId, kind: "warning", text: notice.text, dedupeWindowMs: 0 });
+      return;
+    }
     this.turns.get(turnId) ?? this.turns.createBackgroundTurn(sessionId, turnId);
     this.turns.pushTurnEvent(turnId, {
       type: "assistant.progress",

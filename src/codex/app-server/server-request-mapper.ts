@@ -1,4 +1,4 @@
-import type { CodexProgressKind, CodexUserInputRequest } from "../types.js";
+import type { CodexUserInputRequest } from "../types.js";
 import { arrayValue, objectValue, stringValue } from "./value-parsers.js";
 
 export interface ServerRequestContext {
@@ -9,7 +9,7 @@ export interface ServerRequestContext {
 
 export interface UnsupportedServerRequestNotice extends ServerRequestContext {
   text: string;
-  kind?: CodexProgressKind;
+  kind: "tool" | "warning";
 }
 
 export interface UnsupportedServerRequestResponse {
@@ -63,7 +63,7 @@ export function unsupportedServerRequestResponse(
       notice: {
         ...context,
         text: "Codex 请求刷新 ChatGPT 登录 token，但 Chat-Codex 不管理账号认证；本次请求已拒绝。",
-        kind: "other",
+        kind: "warning",
       },
     };
   }
@@ -73,7 +73,7 @@ export function unsupportedServerRequestResponse(
       notice: {
         ...context,
         text: "Codex 请求生成 attestation token，但 Chat-Codex 当前未提供该客户端能力；本次请求已拒绝。",
-        kind: "other",
+        kind: "warning",
       },
     };
   }
@@ -83,7 +83,7 @@ export function unsupportedServerRequestResponse(
       ? {
           ...context,
           text: `Codex 发起了 Chat-Codex 未分类的 app-server 请求：${method}。本次请求已拒绝。`,
-          kind: "other",
+          kind: "warning",
         }
       : undefined,
   };

@@ -1,5 +1,7 @@
 # Codex Commentary 旁白投递设计
 
+> 本文保留早期设计。当前微信和飞书的投递范围见[旁白投递说明](chat-commentary.zh-CN.md)。
+
 2026-10-15 更新：旁白独立投递已实现；本次进一步修复同一 item 的小 delta 被切成多条日志／消息的问题，改为在 `item/completed` 时发布一次完整正文。详见[修复进度](2026-10-15-codex-commentary-fragmentation-fix.zh-CN.md)、[修复前排查](2026-10-15-codex-commentary-fragmentation-analysis.zh-CN.md)。
 
 ## 背景

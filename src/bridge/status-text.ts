@@ -41,7 +41,7 @@ import {
   truncateForChannel,
   formatUnboundSessionForStatus,
 } from "./formatters.js";
-import { formatProgressModeChoices, isProgressModeAllowedByPolicy } from "./progress-modes.js";
+import { commentaryCommands, formatProgressModeChoices, isProgressModeAllowedByPolicy } from "./progress-modes.js";
 import {
   buildSessionList,
   formatSessionListPage,
@@ -181,10 +181,7 @@ export class BridgeStatusText {
     const elapsed = active && "startedAt" in sessionStatus && sessionStatus.startedAt
       ? formatElapsedDurationSince(sessionStatus.startedAt) : undefined;
     const group = message.groupPolicy === "feishu";
-    const mode = this.progressModeFor(routeKey);
-    const progress = deliveryPolicy.summariesAsTools && mode === "tools"
-      ? "微信原生摘要（试用）"
-      : formatProgressModeForStatus(mode);
+    const progress = this.progressLabel(routeKey, deliveryPolicy);
     const model = sessionStatus.model;
     const channel = formatChannelStateForStatus(channelStatus.state);
     const goalLines = goal ? formatGoalStatusLines(goal).map(plainStatusLine) : [];
@@ -430,7 +427,7 @@ export class BridgeStatusText {
           isProgressModeAllowedByPolicy("realtime", deliveryPolicy)
             ? "`realtime`: 普通文本进度逐条实时投递到聊天渠道，不做 Bridge 层节流、合并、去重、截断和失败冷却。"
             : undefined,
-          deliveryPolicy.summariesAsTools ? "tools 使用微信原生进度传递每条 Codex 摘要，/progress silent 切回静默。" : isProgressModeAllowedByPolicy("tools", deliveryPolicy) ? "`tools`: 只发送结构化工具生命周期，不发送普通文本进度。" : undefined,
+          isProgressModeAllowedByPolicy("tools", deliveryPolicy) ? "`tools`: 只发送结构化工具生命周期，不发送普通文本进度。" : undefined,
           isProgressModeAllowedByPolicy("silent", deliveryPolicy) ? "`silent`: 不发送进度文本和结构化工具生命周期；仍发送审批、错误、安全通知、输入请求、命令回复和最终回复。" : undefined,
         ].filter((line): line is string => Boolean(line)),
       },
@@ -470,19 +467,16 @@ export class BridgeStatusText {
       progressCommand: "enabled" as const,
       refreshCommands: [],
     };
-    if (effectivePolicy.summariesAsTools) {
+    if (effectivePolicy.progress === "commentary") {
       return [
         "【Chat-Codex · 进度投递】",
-        `当前模式: ${mode}    默认: ${effectivePolicy.defaultProgressMode}`,
+        `当前模式  ${mode}  ·  默认  ${effectivePolicy.defaultProgressMode}`,
         "",
-        "/progress tools   原生摘要（试用）",
-        "/progress test    测一次 read 短名，不切换模式",
-        "/progress silent  恢复静默（计划模式仍有旁白）",
-        "/progress brief   普通文字摘要",
-        "/progress default 跟随启动配置",
+        ...commentaryCommands(effectivePolicy),
         "",
-        "设置只影响当前聊天，重启后保留。",
-        "原生摘要使用微信进度消息，最终回复单独发送。",
+        "旁白是 Codex 主动写出的进展说明。分析、搜索和工具细节只在本机显示。",
+        "静默时仍发送警告、报错、审批、问答和最终回复。计划模式保留低频旁白。",
+        effectivePolicy.persistProgressMode ? "当前聊天设置重启后保留。" : "当前聊天设置在本次服务运行期间生效。",
       ].join("\n");
     }
     const supportsBriefProgress = isProgressModeAllowedByPolicy("brief", effectivePolicy);
@@ -569,15 +563,23 @@ export class BridgeStatusText {
     return kind === "reasoning" || kind === "todo" || kind === "search" || kind === "file_change" || kind === "other";
   }
 
+  private progressLabel(routeKey: string, policy: ChannelDeliveryPolicy): string {
+    const mode = this.progressModeFor(routeKey);
+    if (policy.progress === "commentary") {
+      if (mode === "brief") return "仅旁白（合并）";
+      if (mode === "realtime") return "仅旁白（逐条）";
+    }
+    return formatProgressModeForStatus(mode);
+  }
+
   progressStatusLine(routeKey: string, policy: ChannelDeliveryPolicy): string {
     if (policy.progress === "suppress") {
       const label = policy.statusProgressLabel ?? "disabled";
       const detail = policy.statusProgressDescription ? `（${policy.statusProgressDescription}）` : "";
       return `- 进度投递: ${formatProgressLabelForStatus(label)}${detail}`;
     }
-    if (policy.summariesAsTools && this.progressModeFor(routeKey) === "tools") return "- 进度投递: 原生摘要（试用）";
     const suffix = policy.progress === "aggregate" ? "（渠道聚合）" : "";
-    return `- 进度投递: ${formatProgressModeForStatus(this.progressModeFor(routeKey))}${suffix}`;
+    return `- 进度投递: ${this.progressLabel(routeKey, policy)}${suffix}`;
   }
 }
 

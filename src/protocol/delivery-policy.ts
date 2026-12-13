@@ -1,5 +1,6 @@
 export type ChannelTaskStartDelivery = "send" | "suppress";
-export type ChannelProgressDelivery = "send" | "suppress" | "aggregate";
+/** "commentary" permits assistant.commentary only, never assistant.progress or tool events. */
+export type ChannelProgressDelivery = "send" | "suppress" | "aggregate" | "commentary";
 export type ChannelProgressCommandMode = "enabled" | "disabled";
 export type ChannelToolProgressDelivery = "send" | "suppress";
 export type ChannelRealtimeProgressDelivery = "send" | "suppress";
@@ -16,8 +17,10 @@ export interface ChannelDeliveryPolicy {
   taskStart: ChannelTaskStartDelivery;
   progress: ChannelProgressDelivery;
   toolProgress?: ChannelToolProgressDelivery;
-  /** In tools mode, carry public Codex summaries instead of raw tool invocations. */
-  summariesAsTools?: boolean;
+  /** Store an explicit mode on the chat, independent of its current session. */
+  persistProgressMode?: boolean;
+  /** Correlate outbound messages in a turn with a fresh UUID. */
+  turnRunId?: boolean;
   /** Render short, sectioned command replies on mobile channels. */
   commandPanels?: boolean;
   realtimeProgress?: ChannelRealtimeProgressDelivery;

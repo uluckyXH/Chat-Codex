@@ -176,10 +176,10 @@ async function writerHandoff(session) {
   }
 }
 
-async function nativeSummaries() {
+async function weixinCommentary(mode) {
   reset("summaries");
-  // The real CLI receives four distinct summaries and no tool calls. Keep all
-  // Weixin HTTP requests local, including typing and shutdown notifications.
+  // Send the real CLI a reasoning summary, three commentary items and an
+  // answer. Capture all Weixin requests locally without contacting a real bot.
   const sent = [];
   const account = { accountId: "bot", token: "fixture", baseUrl: "https://example.invalid" };
   const channel = new WeixinAdapter({
@@ -197,26 +197,27 @@ async function nativeSummaries() {
   const bridge = new Bridge({ codex: adapter(), channel, cwd, logger: new SilentLogger() });
   try {
     await bridge.start();
-    await bridge.handleMessage(weixinMessageToChannelMessage(channel.id, account.accountId, {
-      message_id: "1", from_user_id: "demo", context_token: "local",
-      item_list: [{ type: 1, text_item: { text: "test" } }],
+    const emit = (text, messageId) => bridge.handleMessage(weixinMessageToChannelMessage(channel.id, account.accountId, {
+      message_id: messageId, from_user_id: "demo", context_token: "local",
+      item_list: [{ type: 1, text_item: { text } }],
     }));
-    await until(() => sent.some((msg) => msg.item_list[0].type === 1), "summary result");
-    await bridge.waitForIdle();
-    const items = sent.map((msg) => msg.item_list[0]);
-    assert.deepEqual(items.map((item) => item.type), [...summaries.flatMap(() => [11, 12]), 1]);
-    const ids = new Set();
-    for (const [index, text] of summaries.entries()) {
-      const start = items[2 * index].tool_call_start_item;
-      assert.ok(start.tool_name.includes(text));
-      ids.add(start.tool_call_id);
-      assert.deepEqual(items[2 * index + 1].tool_call_result_item, { ...start, status: "completed" });
+    if (mode === "brief") {
+      await emit("/progress brief", "1");
+      assert.match(sent[0].item_list[0].text_item.text, /当前模式\s+brief/);
+      sent.length = 0;
     }
-    assert.equal(ids.size, summaries.length);
-    assert.equal(items.at(-1).text_item.text, "done-summaries");
+    await emit("test", "2");
+    await until(() => sent.some((msg) => msg.item_list[0].text_item?.text === "done-summaries"), "commentary result");
+    await bridge.waitForIdle();
+    const items = sent.flatMap((msg) => msg.item_list);
+    assert.ok(items.every((item) => item.type === 1));
+    const texts = items.map((item) => item.text_item.text);
+    assert.equal(texts.at(-1), "done-summaries");
+    // Brief may coalesce adjacent messages, but must retain every commentary in order.
+    assert.deepEqual(texts.slice(0, -1).flatMap((text) => text.split("\n\n")), mode === "brief" ? summaries.slice(1) : []);
     assert.ok(sent.every((msg) => msg.run_id && msg.run_id === sent[0].run_id && msg.context_token === "local"));
     assert.equal(counter, 1);
-    console.log("summaries ok", summaries.length, "native pairs, one final text, no real tool call");
+    console.log("weixin", mode, "ok", texts.length - 1, "commentary messages, no analysis or tool events, one final text");
   } finally {
     await bridge.stop();
   }
@@ -311,7 +312,8 @@ stream_max_retries = 0
   }
   await restoredFirstMessage(session);
   await writerHandoff(session);
-  await nativeSummaries();
+  await weixinCommentary("silent");
+  await weixinCommentary("brief");
   await conversation("rpc");
   await conversation("async");
 } finally {

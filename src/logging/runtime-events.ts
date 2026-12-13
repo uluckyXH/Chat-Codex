@@ -44,8 +44,6 @@ type Stage =
   | "delivery.accepted"
   | "delivery.failed"
   | "delivery.unknown"
-  | "progress.start"
-  | "progress.end"
   | "progress.suppressed";
 type Fields = {
   channelId?: string;
@@ -63,8 +61,6 @@ type Fields = {
   attempt?: number;
   code?: number;
   blocking?: boolean;
-  probe?: boolean;
-  hasServerId?: boolean;
 };
 
 const filePattern = /^(runtime|crash)-(\d{8})-(\d+)-([0-9a-f]{16})-(\d+)\.jsonl$/;
@@ -204,8 +200,6 @@ export class RuntimeEvents {
           method: data.method && /^[a-zA-Z]+(?:\/[a-zA-Z]+){0,4}$/.test(data.method) ? data.method : undefined,
           cliVersion: data.cliVersion?.match(/\b\d+\.\d+\.\d+\b/)?.[0],
           blocking: typeof data.blocking === "boolean" ? data.blocking : undefined,
-          probe: typeof data.probe === "boolean" ? data.probe : undefined,
-          hasServerId: typeof data.hasServerId === "boolean" ? data.hasServerId : undefined,
           reason: failure(data.error),
           ...numbers,
           ...((event === "runtime.failed" || event === "runtime.fatal") && data.error instanceof Error

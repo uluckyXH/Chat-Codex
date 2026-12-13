@@ -1,5 +1,7 @@
 # 进度模式精简设计
 
+> 本文保留早期设计。当前微信和飞书的投递范围见[旁白投递说明](chat-commentary.zh-CN.md)。
+
 ## 背景
 
 当前 `/progress` 暴露了 `brief`、`detailed`、`realtime`、`tools`、`silent` 多个模式，但这些模式混合了不同维度：

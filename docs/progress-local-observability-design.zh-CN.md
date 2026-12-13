@@ -1,5 +1,7 @@
 # Codex 进度本地实时可观测与渠道节流投递设计
 
+> 本文保留早期设计。当前微信和飞书的投递范围见[旁白投递说明](chat-commentary.zh-CN.md)。
+
 > 2026-06-08 更新：用户可见 `/progress` 模式已按 `progress-mode-simplification-design.zh-CN.md` 收敛。微信只公开 `silent`、`brief`；飞书只公开 `realtime`、`silent`、`brief`；`detailed` 和 `tools` 保留内部能力但不再作为普通 `/progress` 选项。
 
 ## 背景

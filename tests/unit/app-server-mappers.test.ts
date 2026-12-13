@@ -223,6 +223,7 @@ test("app-server unsupported server request mapper fails closed with visible not
   });
   assert.deepEqual(elicitation.result, { action: "cancel", content: null, _meta: null });
   assert.match(elicitation.notice?.text ?? "", /MCP elicitation/);
+  assert.equal(elicitation.notice?.kind, "tool");
 
   const toolCall = unsupportedServerRequestResponse("item/tool/call", {
     threadId: "thread-1",
@@ -237,6 +238,7 @@ test("app-server unsupported server request mapper fails closed with visible not
 
   const auth = unsupportedServerRequestResponse("account/chatgptAuthTokens/refresh", {});
   assert.equal(auth.error?.code, -32000);
+  assert.equal(auth.notice?.kind, "warning");
   assert.match(auth.error?.message ?? "", /不接管/);
 });
 

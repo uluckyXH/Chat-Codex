@@ -38,6 +38,9 @@ test("FeishuAdapter starts websocket and declares private media capabilities", a
   assert.equal(factory.wsClient?.starts, 1);
   assert.deepEqual(adapter.getDeliveryPolicy().allowedProgressModes, ["realtime", "silent", "brief"]);
   assert.equal(adapter.getDeliveryPolicy().realtimeProgress, "send");
+  assert.equal(adapter.getDeliveryPolicy().progress, "commentary");
+  assert.equal(adapter.getDeliveryPolicy().toolProgress, "suppress");
+  assert.equal(adapter.getDeliveryPolicy().taskStart, "suppress");
   assert.equal(adapter.getDeliveryPolicy().defaultProgressMode, "brief");
   assert.deepEqual(adapter.getCapabilities(), {
     text: true,

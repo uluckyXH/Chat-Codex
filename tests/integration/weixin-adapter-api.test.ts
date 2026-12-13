@@ -63,7 +63,7 @@ class WeixinTerminalInputCodexAdapter extends MockCodexAdapter {
   }
 }
 
-test("WeixinAdapter enables summaries by default and accepts a global rollback", (t) => {
+test("WeixinAdapter defaults to silent with a commentary-only opt-in", (t) => {
   const previous = process.env.CHAT_CODEX_WEIXIN_PROGRESS;
   t.after(() => {
     if (previous === undefined) delete process.env.CHAT_CODEX_WEIXIN_PROGRESS;
@@ -76,12 +76,13 @@ test("WeixinAdapter enables summaries by default and accepts a global rollback",
   });
   const policy = adapter.getDeliveryPolicy();
 
-  assert.equal(policy.progress, "send");
-  assert.equal(policy.toolProgress, "send");
+  assert.equal(policy.progress, "commentary");
+  assert.equal(policy.toolProgress, "suppress");
   assert.equal(policy.realtimeProgress, "suppress");
-  assert.deepEqual(policy.allowedProgressModes, ["tools", "silent", "brief"]);
-  assert.equal(policy.summariesAsTools, true);
-  assert.equal(policy.defaultProgressMode, "tools");
+  assert.deepEqual(policy.allowedProgressModes, ["silent", "brief"]);
+  assert.equal(policy.defaultProgressMode, "silent");
+  process.env.CHAT_CODEX_WEIXIN_PROGRESS = "tools";
+  assert.equal(adapter.getDeliveryPolicy().defaultProgressMode, "silent");
   process.env.CHAT_CODEX_WEIXIN_PROGRESS = "silent";
   assert.equal(adapter.getDeliveryPolicy().defaultProgressMode, "silent");
   process.env.CHAT_CODEX_WEIXIN_PROGRESS = "brief";
