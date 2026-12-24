@@ -1,21 +1,14 @@
 import type { PendingApproval } from "./types.js";
 import { availableApprovalDecisions, formatApprovalCommandForDisplay } from "./approval-policy.js";
-import type { ChannelApprovalDecision, ChannelApprovalRequest } from "../protocol/channel.js";
-
-const LEGACY_CHANNEL_APPROVAL_DECISIONS: ChannelApprovalDecision[] = [
-  "approve",
-  "approve-session",
-  "deny",
-];
-const TERMINAL_INPUT_CHANNEL_APPROVAL_DECISIONS: ChannelApprovalDecision[] = ["approve", "cancel"];
+import type { ChannelApprovalRequest } from "../protocol/channel.js";
 
 export function channelApprovalRequestFromPending(pending: PendingApproval): ChannelApprovalRequest {
-  const allowed = new Set(availableApprovalDecisions(pending));
-  const supported = pending.kind === "terminal_input"
-    ? TERMINAL_INPUT_CHANNEL_APPROVAL_DECISIONS
-    : pending.kind === "human_command" ? (["approve", "deny", "cancel"] as ChannelApprovalDecision[])
-    : LEGACY_CHANNEL_APPROVAL_DECISIONS;
-  const availableDecisions = supported.filter((decision) => allowed.has(decision));
+  const allowed = availableApprovalDecisions(pending);
+  // A legacy internal cancel is not a button. Never hide the only negative choice.
+  const availableDecisions = allowed.filter((decision) => {
+    if (pending.kind === "terminal_input") return decision === "approve" || decision === "cancel";
+    return decision !== "cancel" || !allowed.includes("deny") || pending.distinctCancel || pending.kind === "human_command";
+  });
   return {
     approvalKey: pending.approvalKey,
     routeKey: pending.routeKey,
@@ -28,6 +21,7 @@ export function channelApprovalRequestFromPending(pending: PendingApproval): Cha
     environmentId: pending.environmentId,
     cwd: pending.cwd,
     reason: pending.reason,
+    accessDetails: pending.accessDetails,
     terminalId: pending.terminalId,
     terminalInput: pending.terminalInput,
     risk: pending.risk,

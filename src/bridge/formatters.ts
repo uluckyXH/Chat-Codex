@@ -631,6 +631,7 @@ export function formatPendingApprovalStatus(
   return [
     ...(chat ? [] : ["", "**待处理审批**"]),
     field("类型", formatApprovalKindForUser(approval.kind)),
+    ...(approval.accessDetails ?? []),
     approval.kind === "terminal_input" ? field("说明", "将向已运行的终端输入内容，不会启动新命令。") : undefined,
     approval.environmentId ? field("执行环境", approval.environmentId) : undefined,
     approval.reason ? field("原因", approval.reason) : undefined,
@@ -638,6 +639,7 @@ export function formatPendingApprovalStatus(
     hasTerminalInputDetails ? field("输入", formatTerminalInputForDisplay(approval.terminalInput ?? "")) : undefined,
     approval.cwd ? field("工作目录", chat ? approval.cwd : `\`${approval.cwd}\``) : undefined,
     !hasTerminalInputDetails && command ? block(command, "shell") : undefined,
+    decisions.includes("cancel") && !decisions.includes("deny") ? "回复 /NO 会中止当前任务。" : undefined,
     chat ? "可选回复" : "快捷回复：",
     decisions.includes("approve") ? block("/OK") : undefined,
     decisions.includes("approve-session") ? block("/P") : undefined,

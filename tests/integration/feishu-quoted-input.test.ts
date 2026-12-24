@@ -6,6 +6,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { MixedCommentaryCodex } from "../helpers/commentary-codex.js";
 import { AsyncQuestionsCodex } from "../helpers/async-questions-codex.js";
+import { NetworkApprovalCodex } from "../helpers/network-approval-codex.js";
 import { Bridge } from "../../src/bridge/bridge.js";
 import { FeishuAdapter } from "../../src/channels/feishu/feishu-adapter.js";
 import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
@@ -339,6 +340,38 @@ for (const group of [false, true]) {
     ]);
     await submit("ou_member", "o1");
     assert.equal(codex.responses.length, 1);
+  });
+}
+
+for (const group of [false, true]) {
+  test(`Feishu ${group ? "group" : "DM"} network card displays the target and routes a real cancel button once`, async (t) => {
+    const codex = new NetworkApprovalCodex(group ? ["accept", "acceptForSession", "cancel"] : ["accept", "cancel"]);
+    const f = await fixture(t, { group, codex });
+    if (group) f.service.mutate(f.routeKey, { kind: "local" }, { action: "admin_add", target: "ou_member" });
+    await f.emit("下载依赖");
+    await f.bridge.waitForIdle();
+    const sent = f.factory.client.replyPayloads.find((p) => p.data.msg_type === "interactive");
+    assert.ok(sent);
+    assert.match(sent.data.content, /网络访问审批/);
+    assert.match(sent.data.content, /packages\.example.*HTTPS.*8443.*额外权限.*写入\s+\/cache/);
+    assert.doesNotMatch(sent.data.content, /approve-session|\/P\b|networkApprovalContext|additionalPermissions/);
+    const card = JSON.parse(sent.data.content);
+    const actions = card.elements.find((el: { tag: string }) => el.tag === "action").actions;
+    assert.deepEqual(actions.map((a: { value: { decision: string } }) => a.value.decision), ["approve", "cancel"]);
+    const cancel = actions[1].value;
+    assert.match(sent.data.content, group ? /@机器人 \/OK g\w+ 或 \/NO g\w+/ : /\/OK 或 \/NO/);
+    const click = (decision: string) => f.factory.dispatcher.emitCardAction(sampleFeishuCardActionEvent({
+      app_id: "cli_test", operator: { open_id: "ou_member" },
+      context: { open_chat_id: f.conversationId, open_message_id: "om_reply" },
+      action: { value: { ...cancel, decision } },
+    }));
+    await click("approve-session");
+    await click("deny");
+    assert.equal(codex.resolvedApprovals.length, 0);
+    const response = await click("cancel");
+    assert.match(JSON.stringify(response), /审批已取消/);
+    await click("cancel");
+    assert.deepEqual(codex.resolvedApprovals, [{ approvalKey: "network-request", decision: "cancel" }]);
   });
 }
 

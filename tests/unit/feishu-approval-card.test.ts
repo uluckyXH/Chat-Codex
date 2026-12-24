@@ -7,6 +7,9 @@ import {
   parseFeishuApprovalCardAction,
 } from "../../src/channels/feishu/feishu-approval-card.js";
 import type { ChannelApprovalRequest } from "../../src/protocol/channel.js";
+import { ApprovalManager } from "../../src/approvals/approval-manager.js";
+import { channelApprovalRequestFromPending } from "../../src/approvals/channel-approval.js";
+import { approvalFromServerRequest } from "../../src/codex/app-server/approval-handler.js";
 import { sampleFeishuCardActionEvent } from "../helpers/feishu-fakes.js";
 
 function approvalRequest(): ChannelApprovalRequest {
@@ -41,6 +44,36 @@ test("Feishu approval card presents only supported decisions with stable action 
     { action: FEISHU_APPROVAL_CARD_ACTION, approvalKey: "a001", decision: "approve-session" },
     { action: FEISHU_APPROVAL_CARD_ACTION, approvalKey: "a001", decision: "deny" },
   ]);
+});
+
+test("Feishu renders each command decision and advertises only working text shortcuts", () => {
+  const choices = [
+    ["accept", "approve", "/OK"],
+    ["acceptForSession", "approve-session", "/P"],
+    ["decline", "deny", "/NO"],
+    ["cancel", "cancel", "/NO"],
+  ] as const;
+  for (let mask = 1; mask < 1 << choices.length; mask++) {
+    const selected = choices.filter((_, i) => mask & (1 << i));
+    const approval = approvalFromServerRequest("item/commandExecution/requestApproval", "cmd", {
+      command: "npm test", availableDecisions: selected.map(([wire]) => wire),
+    })!;
+    const request = channelApprovalRequestFromPending(new ApprovalManager().create("r", "u", approval));
+    const card = buildFeishuApprovalCard(request) as {
+      elements: Array<{
+        tag: string;
+        actions?: Array<{ value: { decision: string }; text: { content: string } }>;
+        elements?: Array<{ content: string }>;
+      }>;
+    };
+    const actions = card.elements.find((el) => el.tag === "action")!.actions!;
+    const hint = card.elements.find((el) => el.tag === "note")!.elements![0]!.content;
+    assert.deepEqual(actions.map((a) => a.value.decision), selected.map(([, decision]) => decision));
+    assert.deepEqual(new Set(hint.match(/\/(?:OK|P|NO)\b/g)), new Set(selected.map(([, , cmd]) => cmd)));
+    if (request.availableDecisions.includes("cancel") && request.availableDecisions.includes("deny")) {
+      assert.deepEqual(actions.slice(-2).map((a) => a.text.content), ["拒绝并继续", "取消并中止任务"]);
+    }
+  }
 });
 
 test("Feishu terminal-input approval card presents allow and cancel without session approval", () => {

@@ -296,6 +296,8 @@ For blocking questions, use `/a2` to choose the second option, `/a0` to skip, or
 
 Feishu supports buttons, multi-question forms, plan actions and single-use group approvals. Subscribe to `card.action.trigger` for button callbacks. Set `CHAT_CODEX_FEISHU_QUESTION_CARDS=0` to use text for questions and controls. Mandatory human decisions require fresh approval each time.
 
+On `main`, network approvals show the target host, protocol and port when provided. The prompt also lists any extra network and file permissions the command requests. Use `/status full` in a DM to review the latest pending request. If Chat-Codex cannot interpret the target or permission scope, check Codex locally. Feishu buttons and text shortcuts reflect the decisions available for that request.
+
 Long replies are paginated. Answers over eight parts can be delivered as a Markdown file when permitted. Use `/retry <id>` in the original chat and session to resend unfinished parts. Check for duplicates before confirming an uncertain delivery. Failed replies expire after 30 minutes or a restart. Weixin can recover undispatched ordinary messages from an encrypted local journal when the original trusted session still matches.
 
 | Command | Purpose |
@@ -315,7 +317,7 @@ Long replies are paginated. Answers over eight parts can be delivered as a Markd
 | `/stop` | Stop the running Codex turn for the current route |
 | `/OK` | Approve the latest pending approval for the current route |
 | `/P` | Approve for this session only when the server allows it in a private chat |
-| `/NO` | Deny the latest pending approval |
+| `/NO` | Decline the latest request and let the turn continue. If cancellation is the only negative choice, this stops the turn. |
 | `/permission` | Show current session permission |
 | `/permission approval` | Switch back to approval mode |
 | `/permission approve-for-me confirm` | Switch to auto-review approval mode |

@@ -13,12 +13,16 @@ export interface ApprovalRequest {
   environmentId?: string;
   cwd?: string;
   reason?: string;
+  /** Display-only target and permission lines. Never forward the raw RPC payload. */
+  accessDetails?: string[];
   /** Target terminal for a `terminal_input` approval, normalized from Codex's request. */
   terminalId?: string;
   /** Exact input that Codex proposes to write to that existing terminal. */
   terminalInput?: string;
   risk?: "low" | "medium" | "high" | "unknown";
   availableDecisions?: ApprovalDecision[];
+  /** The server offers both "decline and continue" and "cancel this turn". */
+  distinctCancel?: boolean;
   raw?: unknown;
 }
 

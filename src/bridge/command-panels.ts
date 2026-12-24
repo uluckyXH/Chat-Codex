@@ -32,7 +32,7 @@ export function chatHelp(policy: ChannelDeliveryPolicy, canToggleGroups: boolean
     section("回答与审批",
       "/q  重看问题    按提示回复数字，如 1 2",
       "/a 2 1 3  按题序回答暂停中的问题",
-      "/OK  允许一次    /NO  拒绝",
+      "/OK  允许一次    /NO  按提示拒绝或中止",
       "/P  允许本会话内的同类操作",
       "/retry 编号  补发未送达的结果"),
     section("进度与设置",

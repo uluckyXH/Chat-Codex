@@ -1,13 +1,15 @@
 import type { ApprovalDecision, ApprovalKind, ApprovalRequest } from "../../approvals/types.js";
 import { terminalInputApprovalDetailsFromCommand } from "./terminal-input-approval.js";
-import { arrayValue, objectValue, stringValue } from "./value-parsers.js";
+import { arrayValue, stringValue } from "./value-parsers.js";
 import { supportedPermissionProfile } from "./permission-profile.js";
+import { commandApprovalAccess } from "./approval-access.js";
 
 export function approvalKindForMethod(method: string, params: Record<string, unknown> = {}): ApprovalKind | undefined {
   if (method === "item/commandExecution/requestApproval") {
     if (params.kind === "humanCommand") return "human_command";
     if (params.kind === "writeStdin") return "terminal_input";
-    return params.kind == null || params.kind === "command" ? "command" : undefined;
+    if (params.kind != null && params.kind !== "command") return undefined;
+    return params.networkApprovalContext != null ? "network" : "command";
   }
   if (method === "execCommandApproval") return "command";
   if (method === "item/fileChange/requestApproval" || method === "applyPatchApproval") return "file_change";
@@ -50,8 +52,16 @@ export function approvalFromServerRequest(
     : undefined;
   const environmentId = stringValue(params.environmentId);
   const cwd = stringValue(params.cwd) ?? stringValue(params.grantRoot);
+  const access = method === "item/commandExecution/requestApproval" ? commandApprovalAccess(params) : undefined;
   const permissionSupported = kind !== "permissions" || supportedPermissionProfile(params.permissions);
-  const reason = kind === "permissions" ? [stringValue(params.reason), permissionSupported ? "请求权限范围：" : "无法识别的权限结构，仅允许拒绝：", JSON.stringify(params.permissions)].filter(Boolean).join("\n") : stringValue(params.reason);
+  const decisions = availableDecisionsFromParams(params, kind);
+  const reason = kind === "permissions"
+    ? [
+        stringValue(params.reason),
+        permissionSupported ? "请求权限范围：" : "无法识别的权限结构，仅允许拒绝：",
+        JSON.stringify(params.permissions),
+      ].filter(Boolean).join("\n")
+    : stringValue(params.reason);
   return {
     kind,
     adapterApprovalId: String(requestId),
@@ -62,12 +72,18 @@ export function approvalFromServerRequest(
     ...(environmentId ? { environmentId } : {}),
     cwd,
     reason,
+    ...(access?.lines.length ? { accessDetails: access.lines } : {}),
     ...(terminalInput ? {
       terminalId: terminalInput.terminalId,
       terminalInput: terminalInput.input,
     } : {}),
     risk: command && riskyCommand(command) ? "high" : undefined,
-    availableDecisions: permissionSupported ? availableDecisionsFromParams(params, kind) : ["deny", "cancel"],
+    availableDecisions: permissionSupported && access?.complete !== false
+      ? decisions
+      : decisions.filter((decision) => decision === "deny" || decision === "cancel"),
+    ...(method === "item/commandExecution/requestApproval" && params.availableDecisions != null &&
+        decisions.includes("deny") && decisions.includes("cancel")
+      ? { distinctCancel: true } : {}),
     raw: params,
   };
 }
@@ -91,9 +107,9 @@ function availableDecisionsFromParams(
     return params.availableDecisions == null ? allowed : allowed.filter((d) => fromServer.includes(d));
   }
   if (params.availableDecisions != null) return [...new Set(fromServer)];
-  return kind === "terminal_input"
-    ? ["approve", "cancel"]
-    : ["approve", "approve-session", "deny", "cancel"];
+  if (kind === "network") return ["approve", "approve-session", "cancel"];
+  if (kind === "terminal_input" || (kind === "command" && params.additionalPermissions != null)) return ["approve", "cancel"];
+  return ["approve", "approve-session", "deny", "cancel"];
 }
 
 function approvalDecisionFromServer(value: unknown): ApprovalDecision | undefined {
@@ -120,7 +136,7 @@ function legacyReviewDecision(decision: ApprovalDecision): "approved" | "approve
 
 function grantedPermissionsFromRequest(params: Record<string, unknown>): Record<string, unknown> {
   if (!supportedPermissionProfile(params.permissions)) throw new Error("unsupported permission profile");
-  const requested = objectValue(params.permissions);
+  const requested = params.permissions;
   const granted: Record<string, unknown> = {};
   if (requested.network !== undefined && requested.network !== null) granted.network = requested.network;
   if (requested.fileSystem !== undefined && requested.fileSystem !== null) granted.fileSystem = requested.fileSystem;

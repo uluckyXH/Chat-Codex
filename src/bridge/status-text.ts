@@ -441,7 +441,7 @@ export class BridgeStatusText {
       { command: "/permission [approval|approve-for-me confirm|full confirm]", description: "查看或切换当前绑定 Codex session 的权限模式。" },
       { command: "/OK", description: "批准当前审批。" },
       { command: "/P", description: "按当前会话批准审批，后续同类操作尽量不再询问。" },
-      { command: "/NO", description: "拒绝当前审批。" },
+      { command: "/NO", description: "拒绝当前审批。若提示为取消，会中止当前任务。" },
       { command: "/stop", description: "终止当前正在处理的 Codex 任务。" },
     ];
     const visibleCommands = [

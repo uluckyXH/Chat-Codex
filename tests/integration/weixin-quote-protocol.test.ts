@@ -11,6 +11,7 @@ import type { FetchLike } from "../../src/channels/weixin/weixin-api.js";
 import type { WeixinMessage } from "../../src/channels/weixin/weixin-types.js";
 import { MixedCommentaryCodex } from "../helpers/commentary-codex.js";
 import { AsyncQuestionsCodex } from "../helpers/async-questions-codex.js";
+import { NetworkApprovalCodex } from "../helpers/network-approval-codex.js";
 import { Bridge } from "../../src/bridge/bridge.js";
 import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
 import type { CodexEvent, CodexUserInputResponse } from "../../src/codex/types.js";
@@ -280,6 +281,39 @@ test("Weixin HTTP receive/send completes three Codex questions with custom text 
     scope: { answers: ["协议"] }, verify: { answers: ["自动", "user_note: 先保留配置"] }, note: { answers: ["user_note: 我希望先完成协议适配"] },
   });
   assert.equal(texts().filter((text) => text.includes("问题 ")).length, 3);
+});
+
+test("Weixin shows the network scope in the prompt and full status and maps /NO to the advertised cancel", async (t) => {
+  const f = makeFixture(t);
+  const channel = f.create({ pollOnStart: false });
+  const codex = new NetworkApprovalCodex();
+  const bridge = new Bridge({ channel, codex, cwd: f.root });
+  t.after(() => bridge.stop());
+  await bridge.start();
+  let seq = 0;
+  const send = (text: string) => bridge.handleMessage(weixinMessageToChannelMessage(channel.id, "bot", {
+    message_id: String(++seq), from_user_id: "user", context_token: "ctx",
+    item_list: [{ type: 1, text_item: { text } }],
+  }));
+  await send("下载依赖");
+  await bridge.waitForIdle();
+  await send("/status full");
+  const messages = f.sends.map((body) => (body as { msg: WeixinMessage }).msg.item_list?.[0]?.text_item?.text ?? "");
+  const prompts = messages.filter((text) => text.includes("packages.example"));
+  assert.equal(prompts.length, 2);
+  for (const text of prompts) {
+    assert.match(text, /网络协议\s+HTTPS/);
+    assert.match(text, /目标端口\s+8443/);
+    assert.match(text, /写入\s+\/cache/);
+    assert.match(text, /\/OK/);
+    assert.match(text, /\/NO/);
+    assert.doesNotMatch(text, /\/P\b|additionalPermissions|networkApprovalContext/);
+  }
+  assert.match(prompts[0]!, /网络访问审批/);
+  await send("/P");
+  assert.equal(codex.resolvedApprovals.length, 0);
+  await send("/NO");
+  assert.deepEqual(codex.resolvedApprovals, [{ approvalKey: "network-request", decision: "cancel" }]);
 });
 
 test("Weixin delivers a single optional sheet and accepts a space-separated reply over HTTP", async (t) => {

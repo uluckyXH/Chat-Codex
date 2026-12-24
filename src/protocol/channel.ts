@@ -89,6 +89,7 @@ export interface ChannelApprovalRequest {
   environmentId?: string;
   cwd?: string;
   reason?: string;
+  accessDetails?: string[];
   terminalId?: string;
   terminalInput?: string;
   risk?: "low" | "medium" | "high" | "unknown";

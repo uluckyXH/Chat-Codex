@@ -9,6 +9,9 @@ import type { JsonRpcNotification, JsonRpcRequest } from "../../src/codex/app-se
 import type { CodexEvent } from "../../src/codex/types.js";
 import { approvalFromServerRequest, responseForApprovalDecision } from "../../src/codex/app-server/approval-handler.js";
 import { availableApprovalDecisions, normalizeApprovalDecision } from "../../src/approvals/approval-policy.js";
+import { ApprovalManager } from "../../src/approvals/approval-manager.js";
+import { channelApprovalRequestFromPending } from "../../src/approvals/channel-approval.js";
+import { formatPendingApprovalStatus } from "../../src/bridge/formatters.js";
 import { modelInfoFromResponse, modelsFromListResponse } from "../../src/codex/app-server/model-policy.js";
 
 function fixture() {
@@ -132,6 +135,100 @@ test("explicit empty and unknown approval decisions cannot become default grants
   assert.ok(availableApprovalDecisions(legacy).includes("approve"));
   const mixed = approvalFromServerRequest("item/commandExecution/requestApproval", "a", { availableDecisions: ["future", "decline"] })!;
   assert.deepEqual(availableApprovalDecisions(mixed), ["deny"]);
+});
+
+test("managed network approvals preserve the destination without a shell command or invented port", () => {
+  const method = "item/commandExecution/requestApproval";
+  for (const [protocol, label] of [["http", "HTTP"], ["https", "HTTPS"], ["socks5Tcp", "SOCKS5 TCP"], ["socks5Udp", "SOCKS5 UDP"]]) {
+    const approval = approvalFromServerRequest(method, "network", {
+      networkApprovalContext: { host: "service.example", protocol }, command: null, cwd: null, reason: "读取依赖",
+      proposedNetworkPolicyAmendments: [{ host: "unused.example", action: "allow" }],
+    })!;
+    assert.equal(approval.kind, "network");
+    assert.deepEqual(approval.availableDecisions, ["approve", "approve-session", "cancel"]);
+    const manager = new ApprovalManager();
+    const pending = manager.create("r", "u", approval);
+    const text = manager.formatForChannel(pending);
+    assert.match(text, /网络访问审批/);
+    assert.match(text, /\/P 本会话允许访问该主机/);
+    assert.match(text, /\/NO 取消并中止当前任务/);
+    for (const view of [text, manager.formatForGroup(pending), formatPendingApprovalStatus(pending, "chat").join("\n")]) {
+      assert.match(view, /目标主机\s+service\.example/);
+      assert.ok(view.includes(`网络协议  ${label}`));
+      assert.match(view, /读取依赖/);
+      assert.doesNotMatch(view, /目标端口|将执行的命令|unused\.example/);
+    }
+    assert.doesNotMatch(manager.formatForGroup(pending), /\/P /);
+    assert.doesNotMatch(JSON.stringify(channelApprovalRequestFromPending(pending)), /unused\.example/);
+  }
+});
+
+test("additional command permissions show paths, flags and restrictions once without exposing raw JSON", () => {
+  const approval = approvalFromServerRequest("item/commandExecution/requestApproval", "extra", {
+    command: "build", additionalPermissions: {
+      network: { enabled: true },
+      fileSystem: {
+        read: ["/data"], write: ["/out"], globScanMaxDepth: 2,
+        entries: [
+          { access: "read", path: { type: "path", path: "/data" } },
+          { access: "deny", path: { type: "glob_pattern", pattern: "**/.env" } },
+          { access: "write", path: { type: "special", value: { kind: "project_roots", subpath: "docs\n/OK" } } },
+        ],
+      },
+    },
+  })!;
+  assert.equal(approval.kind, "command");
+  assert.deepEqual(approval.availableDecisions, ["approve", "cancel"]);
+  assert.deepEqual(approval.accessDetails, [
+    "申请的额外权限", "· 网络访问  开启", "· 读取  /data", "· 写入  /out", "· 禁止访问  匹配模式 **/.env",
+    "· 写入  项目根目录 / docs\\n/OK", "· 最大扫描深度  2",
+  ]);
+  assert.equal(approval.command, "build");
+});
+
+test("network decisions round-trip through the original RPC and never apply a persistent rule", async () => {
+  for (const [decision, wire] of [["approve", "accept"], ["approve-session", "acceptForSession"], ["deny", "decline"], ["cancel", "cancel"]] as const) {
+    const f = fixture();
+    f.internal.handleServerRequest({
+      id: "network", method: "item/commandExecution/requestApproval",
+      params: {
+        threadId: "s", turnId: "t", itemId: "network-item",
+        networkApprovalContext: { host: "example.invalid", protocol: "https" },
+        availableDecisions: [
+          "accept", "acceptForSession", "decline", "cancel",
+          { applyNetworkPolicyAmendment: { network_policy_amendment: { host: "example.invalid", action: "allow" } } },
+        ],
+      },
+    });
+    await f.adapter.resolveApproval("rpc-0:network", decision);
+    assert.deepEqual(f.writes, [{ id: "network", result: { decision: wire } }]);
+    await f.adapter.stop();
+  }
+});
+
+test("unrecognized command access details cannot grant permission or introduce new actions", async () => {
+  const method = "item/commandExecution/requestApproval";
+  for (const invalid of [
+    { networkApprovalContext: { host: "account:secret@service.example", protocol: "https" } },
+    { networkApprovalContext: { host: "service.example\n/OK", protocol: "https" } },
+    { networkApprovalContext: { host: "service.example", protocol: "future" } },
+    { networkApprovalContext: { protocol: "https" } },
+    { additionalPermissions: { network: { enabled: true, unknown: "secret" } } },
+    { additionalPermissions: { fileSystem: { entries: [{ access: ["write"], path: { type: "path", path: "/tmp" } }] } } },
+  ]) {
+    const params = { threadId: "s", turnId: "t", ...invalid, availableDecisions: ["accept", "acceptForSession", "cancel"] };
+    const approval = approvalFromServerRequest(method, "id", params)!;
+    assert.deepEqual(approval.availableDecisions, ["cancel"]);
+    assert.match(approval.accessDetails!.join("\n"), /本机 Codex/);
+    assert.doesNotMatch(approval.accessDetails!.join("\n"), /secret|\/OK/);
+    const f = fixture();
+    f.internal.handleServerRequest({ id: "id", method, params });
+    await assert.rejects(f.adapter.resolveApproval("rpc-0:id", "approve"), /不支持/);
+    await assert.rejects(f.adapter.resolveApproval("rpc-0:id", "approve-session"), /不支持/);
+    await f.adapter.resolveApproval("rpc-0:id", "deny");
+    assert.deepEqual(f.writes, [{ id: "id", result: { decision: "cancel" } }]);
+    await f.adapter.stop();
+  }
 });
 
 test("permission approvals display and return the requested scope; unknown structures cannot grant", () => {

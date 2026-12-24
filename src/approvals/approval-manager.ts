@@ -141,6 +141,7 @@ export class ApprovalManager {
       const lines = [
         "Codex 请求终端输入审批",
         "类型: 终端输入（不会启动新命令）",
+        ...(pending.accessDetails ?? []),
       ];
       if (pending.environmentId) lines.push(`执行环境: ${pending.environmentId}`);
       if (pending.reason) lines.push(`原因: ${pending.reason}`);
@@ -159,10 +160,11 @@ export class ApprovalManager {
       if (decisions.includes("cancel")) lines.push("/NO 取消输入并中止当前任务");
       return lines.join("\n");
     }
-    const lines = [
-      "Codex 请求审批",
-      pending.kind === "human_command" ? "本次操作必须由你单独确认，仅本次生效。" : `类型: ${pending.kind}`,
-    ];
+    const network = pending.kind === "network";
+    const lines = [network ? "Codex 请求网络访问审批" : "Codex 请求审批"];
+    if (pending.kind === "human_command") lines.push("本次操作必须由你单独确认，仅本次生效。");
+    else if (!network) lines.push(`类型: ${pending.kind}`);
+    lines.push(...(pending.accessDetails ?? []));
     if (pending.environmentId) lines.push(`执行环境: ${pending.environmentId}`);
     if (pending.reason) lines.push(`原因: ${pending.reason}`);
     if (command) lines.push("将执行的命令:", command);
@@ -171,10 +173,12 @@ export class ApprovalManager {
     lines.push(`Turn: ${shortId(pending.turnId)}`);
     if (pending.risk) lines.push(`风险: ${pending.risk}`);
     lines.push("", "快捷回复:");
-    if (decisions.includes("approve")) lines.push("/OK 通过当前审批");
-    if (decisions.includes("approve-session")) lines.push("/P 本会话通过，后续同类操作尽量不再询问");
-    if (decisions.includes("deny")) lines.push("/NO 拒绝当前审批");
-    else if (decisions.includes("cancel")) lines.push("/NO 取消当前审批");
+    if (decisions.includes("approve")) lines.push(network ? "/OK 仅允许本次访问" : "/OK 通过当前审批");
+    if (decisions.includes("approve-session")) {
+      lines.push(network ? "/P 本会话允许访问该主机" : "/P 本会话通过，后续同类操作尽量不再询问");
+    }
+    if (decisions.includes("deny")) lines.push(pending.distinctCancel ? "/NO 拒绝当前审批，继续任务" : "/NO 拒绝当前审批");
+    else if (decisions.includes("cancel")) lines.push("/NO 取消并中止当前任务");
     return lines.join("\n");
   }
 

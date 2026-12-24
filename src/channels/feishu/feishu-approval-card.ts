@@ -56,7 +56,7 @@ export function buildFeishuApprovalCard(request: ChannelApprovalRequest, group =
         tag: "note",
         elements: [{
           tag: "plain_text",
-          content: group ? `请由有权限的群成员操作。文字审批请 @机器人 并附编号 ${request.approvalKey}。` : approvalTextCommandHint(request),
+          content: approvalTextCommandHint(request, group),
         }],
       },
     ],
@@ -150,6 +150,7 @@ function approvalCardBody(request: ChannelApprovalRequest): string {
   if (request.kind === "terminal_input") {
     const lines = [
       requiredApprovalLine("类型", approvalKindForCard(request)),
+      ...(request.accessDetails ?? []),
       optionalApprovalLine("执行环境", request.environmentId),
       optionalApprovalLine("原因", request.reason),
       optionalApprovalLine("目标终端", request.terminalId),
@@ -164,6 +165,7 @@ function approvalCardBody(request: ChannelApprovalRequest): string {
   }
   const lines = [
     requiredApprovalLine("类型", approvalKindForCard(request)),
+    ...(request.accessDetails ?? []),
     optionalApprovalLine("执行环境", request.environmentId),
     optionalApprovalLine("原因", request.reason),
     optionalApprovalLine("将执行的命令", request.command),
@@ -182,6 +184,7 @@ function approvalResultBody(
   return [
     normalizedPlainText(result.text) ?? "审批已处理。",
     requiredApprovalLine("类型", approvalKindForCard(request)),
+    ...(request.accessDetails ?? []),
     requiredApprovalLine("会话", shortId(request.sessionId)),
   ].join("\n");
 }
@@ -190,12 +193,16 @@ function approvalDecisionPresentation(request: ChannelApprovalRequest, decision:
   label: string;
   type: "primary" | "default" | "danger";
 } {
+  if (request.kind === "network") {
+    if (decision === "approve") return { label: "仅本次允许", type: "primary" };
+    if (decision === "approve-session") return { label: "本会话允许此主机", type: "default" };
+  }
   if (decision === "approve") {
     return { label: request.kind === "terminal_input" ? "本次允许" : "通过一次", type: "primary" };
   }
   if (decision === "approve-session") return { label: "本会话通过", type: "default" };
   if (decision === "cancel") return { label: "取消并中止任务", type: "danger" };
-  return { label: "拒绝", type: "danger" };
+  return { label: request.availableDecisions.includes("cancel") ? "拒绝并继续" : "拒绝", type: "danger" };
 }
 
 function approvalResultTitle(request: ChannelApprovalRequest, decision: ChannelApprovalDecision): string {
@@ -218,22 +225,31 @@ function approvalDecisionTemplate(decision: ChannelApprovalDecision): string {
 }
 
 function approvalCardTitle(request: ChannelApprovalRequest): string {
+  if (request.kind === "network") return "Codex 请求网络访问审批";
   if (request.kind === "human_command") return "【Chat-Codex 提示】需本人单次确认";
   return request.kind === "terminal_input" ? "Codex 请求终端输入审批" : "Codex 请求审批";
 }
 
-function approvalTextCommandHint(request: ChannelApprovalRequest): string {
-  if (request.kind === "human_command") {
-    const commands = [request.availableDecisions.includes("approve") ? "/OK" : "",
-      request.availableDecisions.some((d) => d === "deny" || d === "cancel") ? "/NO" : ""].filter(Boolean);
-    return `仅本次生效。也可发送 ${commands.join(" 或 ")}。`;
+export function approvalTextCommandHint(request: ChannelApprovalRequest, group: boolean): string {
+  const allowed = new Set(request.availableDecisions);
+  const suffix = group ? ` ${request.approvalKey}` : "";
+  const choices: string[] = [];
+  if (allowed.has("approve")) choices.push(`/OK${suffix}`);
+  if (allowed.has("approve-session") && !group) choices.push(`/P${suffix}`);
+  if (allowed.has("deny") || allowed.has("cancel")) {
+    let effect = "";
+    if (allowed.has("cancel") && request.kind !== "terminal_input") {
+      effect = allowed.has("deny") ? "（拒绝并继续）" : "（中止当前任务）";
+    }
+    choices.push(`/NO${suffix}${effect}`);
   }
-  return request.kind === "terminal_input"
-    ? "也可直接发送 /OK 或 /NO。"
-    : "也可直接发送 /OK、/P 或 /NO。";
+  const list = choices.length < 3 ? choices.join(" 或 ") : `${choices[0]}、${choices[1]} 或 ${choices[2]}`;
+  if (group) return `请由有权限的群成员操作。文字审批请 @机器人 ${list}。`;
+  return request.kind === "human_command" ? `仅本次生效。也可发送 ${list}。` : `也可直接发送 ${list}。`;
 }
 
 function approvalKindForCard(request: ChannelApprovalRequest): string {
+  if (request.kind === "network") return "网络访问";
   if (request.kind === "human_command") return "人工确认（仅本次）";
   return request.kind === "terminal_input" ? "终端输入（不会启动新命令）" : request.kind;
 }

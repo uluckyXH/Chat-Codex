@@ -776,7 +776,7 @@ test("FeishuAdapter allows retrying an approval card after a transient handler f
   });
 
   await adapter.start();
-  await adapter.sendApprovalRequest(approvalTarget(), approvalRequest());
+  await adapter.sendApprovalRequest(approvalTarget(), { ...approvalRequest(), availableDecisions: ["approve", "cancel"] });
   const event = sampleFeishuCardActionEvent({
     context: { open_message_id: "om_reply", open_chat_id: "oc_user" },
     operator: { open_id: "ou_user" },
@@ -792,6 +792,8 @@ test("FeishuAdapter allows retrying an approval card after a transient handler f
   assert.equal(attempts, 2);
   assert.equal(firstResponse.toast?.type, "error");
   assert.match(firstResponse.toast?.content ?? "", /审批处理失败/);
+  assert.match(firstResponse.toast?.content ?? "", /\/OK 或 \/NO/);
+  assert.doesNotMatch(firstResponse.toast?.content ?? "", /\/P\b/);
   assert.equal(secondResponse.toast?.type, "success");
   assert.equal(secondResponse.card?.type, "raw");
   await adapter.stop();
