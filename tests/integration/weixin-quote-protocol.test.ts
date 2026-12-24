@@ -10,6 +10,7 @@ import type { ChannelMessage, ChannelTarget } from "../../src/protocol/channel.j
 import type { FetchLike } from "../../src/channels/weixin/weixin-api.js";
 import type { WeixinMessage } from "../../src/channels/weixin/weixin-types.js";
 import { MixedCommentaryCodex } from "../helpers/commentary-codex.js";
+import { AsyncQuestionsCodex } from "../helpers/async-questions-codex.js";
 import { Bridge } from "../../src/bridge/bridge.js";
 import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
 import type { CodexEvent, CodexUserInputResponse } from "../../src/codex/types.js";
@@ -281,13 +282,41 @@ test("Weixin HTTP receive/send completes three Codex questions with custom text 
   assert.equal(texts().filter((text) => text.includes("问题 ")).length, 3);
 });
 
+test("Weixin delivers a single optional sheet and accepts a space-separated reply over HTTP", async (t) => {
+  const f = makeFixture(t);
+  const codex = new AsyncQuestionsCodex();
+  const texts = () => f.sends.map((body) => (body as { msg: WeixinMessage }).msg.item_list?.[0]?.text_item?.text);
+  const messages = ["开始提问", "1 2 3"];
+  const fetch: FetchLike = async (url, init) => {
+    if (!String(url).includes("getupdates") || !messages.length) return f.fetch(url, init);
+    const text = messages.shift();
+    if (text === "1 2 3") await waitFor(() => texts().some((s) => s?.includes("范围？")));
+    return Response.json({ msgs: [{
+      message_id: String(messages.length + 1), from_user_id: "user", context_token: "ctx",
+      item_list: [{ type: 1, text_item: { text } }],
+    }] });
+  };
+  const channel = f.create({ apiOptions: { fetch } });
+  const bridge = new Bridge({ channel, codex, cwd: f.root });
+  t.after(() => bridge.stop());
+  await bridge.start();
+  await waitFor(() => texts().includes("答题完成"));
+  await bridge.waitForIdle();
+  const prompts = texts().filter((s) => s?.includes("可选问答"));
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0]!, /❶ 范围？[\s\S]*❷ 格式？[\s\S]*❸ 语言？[\s\S]*例如 1 2 3/);
+  assert.doesNotMatch(prompts[0]!, /\/[aq]|Q[0-9a-f]{10}/);
+  assert.equal(codex.submissions.length, 1);
+  assert.match(codex.submissions[0]!, /"answer":"接口".*"answer":"2、表格".*"answer":"双语"/);
+});
+
 test("Weixin file adapter drains an interrupted poll before asking for the next page", async (t) => {
   const f = makeFixture(t);
   const { WeixinInbox } = await import("../../src/channels/weixin/weixin-inbox.js");
   const inbox = new WeixinInbox(f.store.getStateDir(), f.store.loadAccount("bot")!, "wx");
   inbox.stage(
     "safe-cursor",
-    ["恢复这条消息", "/OK", "/a1", "3"].map((text, i) => ({
+    ["恢复这条消息", "/OK", "/a1", "3", "1 2", " 2\n1　3 "].map((text, i) => ({
       message_id: String(i + 1),
       from_user_id: "user",
       item_list: [{ type: 1, text_item: { text } }],

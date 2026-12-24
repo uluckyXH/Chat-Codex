@@ -4,7 +4,7 @@ import { ApprovalManager } from "../../src/approvals/approval-manager.js";
 import { BridgeDelivery } from "../../src/bridge/delivery.js";
 import { BridgePendingInputManager } from "../../src/bridge/pending-input.js";
 import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
-import type { CodexUserInputRequest, CodexUserInputResponse } from "../../src/codex/types.js";
+import type { CodexPromptInput, CodexUserInputRequest, CodexUserInputResponse } from "../../src/codex/types.js";
 import { SilentLogger } from "../../src/logging/logger.js";
 import type { ChannelRegistry } from "../../src/channels/registry.js";
 import type { ChannelMessage, ChannelTarget } from "../../src/protocol/channel.js";
@@ -99,7 +99,7 @@ function delivery(texts?: string[]): BridgeDelivery {
     channels: {
       sendText: async (_target: ChannelTarget, text: string) => {
         texts?.push(text);
-        return { channelId: "mock", messageId: "mock-message", deliveredAt: new Date().toISOString() };
+        return { channelId: "mock", messageId: `mock-${texts?.length}`, deliveredAt: new Date().toISOString() };
       },
     } as unknown as ChannelRegistry,
     approvals,
@@ -201,16 +201,34 @@ test("three questions are visible together and an invalid batch cannot partially
   ]);
 });
 
-test("async number replies preserve original labels, item identity and expected turn", async () => {
+const twoQuestions = [
+  { title: "格式？", options: ["文字", "表格"] },
+  { title: "语言？", options: ["1、中文", "2、英文", "3、双语"] },
+];
+
+function asyncQuestions() {
   const input = startInput("r", "s", "t", "rpc");
-  const calls: unknown[][] = [];
+  const calls: [string, CodexPromptInput, string?][] = [];
   const codex = Object.assign(new InputCapableCodexAdapter(), {
-    async steer(...args: unknown[]) {
+    async steer(...args: [string, CodexPromptInput, string?]) {
       calls.push(args);
     },
   });
   const texts: string[] = [];
-  const manager = new BridgePendingInputManager({ codex, delivery: delivery(texts) });
+  const flags = { approval: false, allowed: true };
+  const manager = new BridgePendingInputManager({
+    codex, delivery: delivery(texts), hasApproval: () => flags.approval, canAnswer: () => flags.allowed,
+  });
+  const ask = (itemId: string, questions = twoQuestions) =>
+    manager.presentAssistant(input.target, input.message, "s", "t", { itemId, delivery: "async", text: "", questions });
+  let sequence = 0;
+  const reply = (rawText: string, extra: Partial<ChannelMessage> = {}) =>
+    manager.handleMessage({ ...input, rawText, message: { ...input.message, id: String(++sequence), ...extra } });
+  return { input, manager, codex, calls, texts, flags, ask, reply };
+}
+
+test("async number replies preserve original labels, item identity and expected turn", async () => {
+  const { input, calls, texts, manager, codex } = asyncQuestions();
   await manager.presentAssistant(input.target, input.message, "s", "t", {
     itemId: "m",
     delivery: "async",
@@ -219,6 +237,7 @@ test("async number replies preserve original labels, item identity and expected 
   });
   assert.equal(manager.has("r"), false);
   assert.match(texts[0]!, /直接回复 1、2、3/);
+  assert.doesNotMatch(texts[0]!, /\/[aq]|Q[0-9a-f]{10}/);
   assert.equal(await manager.handleMessage({ ...input, rawText: "9" }), false);
   await manager.handleMessage({ ...input, rawText: "3" });
   assert.equal(calls.length, 1);
@@ -228,6 +247,113 @@ test("async number replies preserve original labels, item identity and expected 
   ]);
   assert.equal(codex.answers.length, 0);
   assert.equal(await manager.handleMessage({ ...input, rawText: "3" }), false);
+});
+
+test("a compact two-question prompt accepts one ordered reply, with no partial or duplicate steer", async () => {
+  const { ask, reply, calls, texts } = asyncQuestions();
+  await ask("two");
+  assert.match(texts[0]!, /❶ 格式？\n1\. 文字\n2\. 表格\n\n❷ 语言？\n1、中文\n2、英文\n3、双语/);
+  assert.match(texts[0]!, /按题序回复数字，例如 1 2/);
+  assert.doesNotMatch(texts[0]!, /\/[aq]|Q[0-9a-f]{10}/);
+  for (const rawText of ["12", "1 2 加个标题", "2027", "直接写正文"]) assert.equal(await reply(rawText), false);
+  assert.equal(await reply("1 2", { attachments: [{ id: "img-1", type: "image" }] }), false);
+  assert.equal(await reply("1 0"), true);
+  assert.match(texts.at(-1)!, /第 2 题/);
+  await reply("1 9");
+  assert.match(texts.at(-1)!, /第 2 题只有 3 个选项/);
+  await reply("1 2 3");
+  assert.match(texts.at(-1)!, /共 2 题/);
+  await reply("/q");
+  assert.equal(texts.at(-1), texts[0]);
+  assert.equal(calls.length, 0);
+  await Promise.all([reply(" 2　 3 "), reply("1 1")]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]![0], "s");
+  assert.equal(calls[0]![2], "t");
+  assert.deepEqual(JSON.parse(String(calls[0]![1]).split("\n")[1]!), [
+    { questionItemId: JSON.stringify(["request_user_input_async", "two", 0]), question: "格式？", answer: "表格" },
+    { questionItemId: JSON.stringify(["request_user_input_async", "two", 1]), question: "语言？", answer: "3、双语" },
+  ]);
+});
+
+test("the answer example follows each question's choices and supports more than three questions", async () => {
+  const { ask, reply, calls, texts } = asyncQuestions();
+  await ask("many", [...twoQuestions, ...twoQuestions]);
+  assert.match(texts[0]!, /例如 1 2 2 3/);
+  await reply("1\n2\n2\n3");
+  const answers = JSON.parse(String(calls[0]![1]).split("\n")[1]!);
+  assert.deepEqual(answers.map((a: { answer: string }) => a.answer), ["文字", "2、英文", "表格", "3、双语"]);
+});
+
+test("overlapping and recently closed questions need a live matching quote for numeric replies", async () => {
+  const { ask, reply, calls, texts } = asyncQuestions();
+  const quote = (n: number) => ({ quotedMessage: { messageId: `mock-${n}`, text: "2 3" } });
+  await ask("first");
+  assert.equal(await reply("1 2", quote(99)), false);
+  assert.equal(await reply("1 2", { quotedMessage: { text: "上条消息" } }), false);
+  await ask("second");
+  assert.match(texts[1]!, /引用本条消息/);
+  await reply("1 2");
+  assert.match(texts.at(-1)!, /有多组/);
+  assert.equal(calls.length, 0);
+  await reply("/q", quote(2));
+  assert.match(texts.at(-1)!, /无法引用时可发送 \/a@Q\w+ 1 2/);
+  await reply("1 2", quote(2));
+  assert.match(String(calls[0]![1]), /second/);
+  assert.doesNotMatch(String(calls[0]![1]), /first|3、双语/);
+  await reply("1 2", quote(2));
+  assert.match(texts.at(-1)!, /问题已失效/);
+  await reply("1 2");
+  assert.match(texts.at(-1)!, /请引用/);
+  assert.equal(calls.length, 1);
+  await reply("2 3", quote(1));
+  assert.match(String(calls[1]![1]), /first/);
+});
+
+test("reviewing a new sheet immediately after submission offers a working fallback without quotes", async () => {
+  const { ask, reply, calls, texts } = asyncQuestions();
+  await ask("old");
+  await reply("1 2");
+  await ask("new");
+  assert.match(texts.at(-1)!, /引用本条消息/);
+  assert.doesNotMatch(texts.at(-1)!, /@Q/);
+  await reply("/q");
+  await reply(`/a@Q${questionSelector(texts.at(-1))} 2 3`);
+  assert.equal(calls.length, 2);
+  assert.match(String(calls[1]![1]), /new.*表格.*3、双语/);
+});
+
+test("numbers cannot bypass approval, sender or session checks, or answer an ambiguous sheet", async () => {
+  const { ask, reply, flags, calls, texts } = asyncQuestions();
+  await ask("auth");
+  flags.approval = true;
+  assert.equal(await reply("1 2"), false);
+  flags.approval = false;
+  flags.allowed = false;
+  await reply("1 2");
+  assert.match(texts.at(-1)!, /无法回答/);
+  flags.allowed = true;
+  await reply("1 2", { sender: { id: "someone-else" } });
+  assert.match(texts.at(-1)!, /无法回答/);
+  assert.equal(calls.length, 0);
+  for (const options of [[], ["2、甲", "1、乙"], Array(10).fill("文字")]) {
+    const f = asyncQuestions();
+    await f.ask("mixed", [twoQuestions[0]!, { title: "如何补充？", options }]);
+    assert.doesNotMatch(f.texts[0]!, /按题序回复数字/);
+    assert.equal(await f.reply("1 2"), false);
+    assert.equal(f.calls.length, 0);
+  }
+});
+
+test("group answers still require an explicit selector and preserve the original choice labels", async () => {
+  const { input, ask, reply, texts, calls } = asyncQuestions();
+  input.target.conversation.kind = "group";
+  await ask("group");
+  const selector = questionSelector(texts[0]);
+  assert.equal(await reply("1 2"), false);
+  assert.equal(calls.length, 0);
+  await reply(`/a@Q${selector} 1 2`);
+  assert.match(String(calls[0]![1]), /文字.*2、英文/);
 });
 
 test("a failed first prompt releases the RPC without selecting an answer", async () => {

@@ -290,7 +290,9 @@ Use `/help` for grouped commands and `/status` for current work, pending actions
 
 The command table below covers **Weixin and Feishu DMs**. See [Feishu Group Chats](#feishu-group-chats) for role-specific group commands.
 
-Use the default `codex app-server` mode for two-way input. Optional questions let work continue. Reply with a digit only when the prompt explicitly offers that shortcut. For blocking questions, use `/a2` to choose the second option, `/a0` to skip, or `/a 2 1 3` to answer three questions together. Use `/q` to review pending questions. When a question includes a selector, copy the full command from its prompt.
+Use the default `codex app-server` mode for two-way input. Optional questions let work continue. In Weixin and Feishu DMs, follow the prompt to reply with `2` for the second option or `1 2` to choose the first option for question one and the second for question two. If several sets are open or you just answered another set, quote the relevant message when prompted. Multi-question numeric replies are available on `main`. On npm `0.2.0`, use the full command shown for multiple questions.
+
+For blocking questions, use `/a2` to choose the second option, `/a0` to skip, or `/a 2 1 3` to answer three questions together. Use `/q` to review pending questions. When a question includes a selector, copy the full command from its prompt.
 
 Feishu supports buttons, multi-question forms, plan actions and single-use group approvals. Subscribe to `card.action.trigger` for button callbacks. Set `CHAT_CODEX_FEISHU_QUESTION_CARDS=0` to use text for questions and controls. Mandatory human decisions require fresh approval each time.
 

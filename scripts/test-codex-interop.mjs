@@ -31,6 +31,11 @@ const questions = ["scope", "format", "delivery"].map((id, i) => ({
   options: [1, 2, 3].map((v) => ({ label: `${id}-${v}`, description: `choice ${v}` })),
 }));
 const fruit = { title: "你选择哪一种水果？", options: ["1、苹果", "2、香蕉", "3、橙子"] };
+const format = { title: "用哪种格式？", options: ["短文", "表格"] };
+const asyncSheets = {
+  async: [fruit],
+  "async-batch": [format, fruit],
+};
 const summaries = ["核对当前协议。", "整理这次变更。", "检查测试结果。", "准备最终说明。"];
 let scenario, counter, bodies, release;
 const server = http.createServer(async (req, res) => {
@@ -39,7 +44,7 @@ const server = http.createServer(async (req, res) => {
   for await (const chunk of req) chunks.push(chunk);
   bodies.push(Buffer.concat(chunks).toString());
   const n = ++counter;
-  if (scenario === "async" && n === 2)
+  if (asyncSheets[scenario] && n === 2)
     await new Promise((resolve) => {
       release = resolve;
     });
@@ -51,12 +56,12 @@ const server = http.createServer(async (req, res) => {
     id: `msg-${n}`,
     content: [{ type: "output_text", text: `done-${scenario}` }],
   };
-  if (n === 1 && (scenario === "rpc" || scenario === "async")) {
+  if (n === 1 && (scenario === "rpc" || asyncSheets[scenario])) {
     item = {
       type: "function_call",
       call_id: `ask-${scenario}`,
       name: scenario === "rpc" ? "request_user_input" : "request_user_input_async",
-      arguments: JSON.stringify({ questions: scenario === "rpc" ? questions : [fruit] }),
+      arguments: JSON.stringify({ questions: asyncSheets[scenario] ?? questions }),
     };
   }
   res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -232,7 +237,7 @@ async function conversation(name) {
   try {
     await bridge.start();
     await channel.emitText(name === "rpc" ? "/plan test" : "test");
-    const title = name === "rpc" ? "Question 1?" : fruit.title;
+    const title = asyncSheets[name]?.[0].title ?? "Question 1?";
     await until(() => texts().some((text) => text.includes(title)), name + " question");
     const prompt = texts().find((text) => text.includes(title));
     assert.equal(prompt.split(title).length, 2);
@@ -245,21 +250,26 @@ async function conversation(name) {
       for (const label of ["scope-2", "format-1", "delivery-3"]) assert.ok(result.includes(label), label);
     } else {
       assert.equal(prompt.split("橙子").length, 2);
-      assert.ok(prompt.includes("直接回复 1、2、3"));
+      const batch = name === "async-batch";
+      assert.ok(prompt.includes(batch ? "按题序回复数字，例如 1 2" : "直接回复 1、2、3"));
+      assert.doesNotMatch(prompt, /\/[aq]|Q[0-9a-f]{10}/);
       await until(() => !!release, "continuing turn");
-      await channel.emitText("3");
+      await channel.emitText(batch ? "1 2" : "3");
       await until(() => texts().some((s) => s.includes("已提交 Codex 输入")), "async submission");
       release();
     }
     await until(() => texts().some((s) => s === "done-" + name), name + " result");
     await bridge.waitForIdle();
     assert.equal(texts().filter((s) => s === "done-" + name).length, 1);
-    if (name === "async") {
-      const history = bodies.slice(2).join("\n");
-      assert.ok(
-        history.includes("send_user_message_question_reply") && history.includes("3、橙子"),
-        "turn must consume structured steer",
-      );
+    if (asyncSheets[name]) {
+      const reply = JSON.parse(bodies[2]).input
+        .flatMap((item) => Array.isArray(item.content) ? item.content : [])
+        .find((part) => part.text?.startsWith("<send_user_message_question_reply>"));
+      assert.ok(reply, "turn must consume structured steer");
+      const pairs = JSON.parse(reply.text.split("\n")[1]).map(({ question, answer }) => [question, answer]);
+      assert.deepEqual(pairs, name === "async-batch"
+        ? [[format.title, "短文"], [fruit.title, "2、香蕉"]]
+        : [[fruit.title, "3、橙子"]]);
     }
     console.log(name, "ok", counter, "local requests");
   } finally {
@@ -316,6 +326,7 @@ stream_max_retries = 0
   await weixinCommentary("brief");
   await conversation("rpc");
   await conversation("async");
+  await conversation("async-batch");
 } finally {
   server.closeAllConnections();
   server.close();

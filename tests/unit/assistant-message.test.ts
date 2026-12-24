@@ -25,7 +25,7 @@ test("async formatting preserves separate context and numeric quantities, even w
   assert.match(text, /请确认单位/);
   assert.equal(text.split("数量").length, 3);
   assert.match(text, /1\. 1\.5 升\n2\. 2 天后/);
-  assert.match(text, /问题 2\/2/);
+  assert.match(text, /❶ 数量\n1\. 1\.5 升\n2\. 2 天后\n\n❷ 数量/);
   assert.equal(formatAssistantMessage({ text: "1、示例\n2、示例" }), "1、示例\n2、示例");
   assert.match(formatAssistantMessage({ delivery: "async", text: "开始检查" }), /任务通知.*无需作答/);
 });

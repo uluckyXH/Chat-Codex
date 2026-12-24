@@ -105,6 +105,8 @@ export interface ChannelQuestion {
   ref: string;
   blocking: boolean;
   context?: string;
+  /** Present only when the bridge can map numeric text to the displayed choices. */
+  numberHint?: string;
   questions: Array<{
     title: string;
     options: Array<{ label: string; description?: string }>;
@@ -241,6 +243,11 @@ export interface ChannelAdapter {
   sendMedia?(target: ChannelTarget, media: ChannelMedia, options?: SendOptions): Promise<SendResult>;
   sendTyping?(target: ChannelTarget, typing: boolean, options?: SendOptions): Promise<void>;
   sendToolProgress?(target: ChannelTarget, progress: ChannelToolProgress, options?: SendOptions): Promise<SendResult>;
+}
+
+/** Match the entire trimmed message. Never split a number such as "213" into separate answers. */
+export function isNumberReply(text: string): boolean {
+  return /^\d(?:\s+\d)*$/.test(text);
 }
 
 export function isChannelApprovalDecision(value: unknown): value is ChannelApprovalDecision {

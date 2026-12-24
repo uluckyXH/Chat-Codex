@@ -53,20 +53,54 @@ export function answerFor(sheet: QuestionSheet, index: number, selection: Select
   return [selected.answer, ...(note ? [`user_note: ${note}`] : [])];
 }
 
-export function canUseDigit(sheet: QuestionSheet): boolean {
-  const [q] = sheet.request.questions;
+export type NumberReply = "direct" | "quote";
+
+export function canUseNumberReply(sheet: QuestionSheet): boolean {
   return (
     !!sheet.assistant &&
     sheet.target.conversation.kind === "direct" &&
-    sheet.request.questions.length === 1 &&
-    !!q?.options.length &&
-    q.options.length <= 9 &&
-    optionNumbering(q.options.map((o) => o.label)) !== "mixed"
+    sheet.request.questions.length > 0 &&
+    sheet.request.questions.every(
+      ({ options }) =>
+        options.length > 0 && options.length <= 9 && optionNumbering(options.map((o) => o.label)) !== "mixed",
+    )
   );
 }
 
-export function questionText(sheet: QuestionSheet, all: boolean, digit: boolean): string {
+function batchExample(questions: CodexUserInputQuestion[]): string {
+  return questions.map((q, i) => Math.min(i + 1, q.options.length)).join(" ");
+}
+
+export function numberReplyHint(sheet: QuestionSheet, mode: NumberReply, review: boolean): string {
+  const { questions } = sheet.request;
+  const prefix = mode === "quote" ? "引用本条消息，" : "";
+  const example = batchExample(questions);
+  const hint = questions.length === 1
+    ? `${prefix}直接回复 ${questions[0]!.options.map((_, i) => i + 1).join("、")} 选择，也可以直接写答案。`
+    : `💡 ${prefix}按题序回复数字，例如 ${example}\n也可以直接用文字回答。`;
+  if (mode === "quote" && review) {
+    // Keep an explicit fallback for clients that cannot supply a quoted message ID.
+    return `${hint}\n无法引用时可发送 /a@Q${sheet.ref} ${example}`;
+  }
+  return hint;
+}
+
+export function numberReplyError(sheet: QuestionSheet, selections: Selection[]): string | undefined {
+  const { questions } = sheet.request;
+  if (selections.length !== questions.length) {
+    if (questions.length === 1) return "这道题只能选一项，请回复一个选项数字。";
+    return `本组共 ${questions.length} 题，每题选一项，请按题序回复，例如 ${batchExample(questions)}。`;
+  }
+  // A bare zero must not silently skip a question as the explicit /a0 command does.
+  const invalid = selections.findIndex(({ value }, i) => value < 1 || value > questions[i]!.options.length);
+  if (invalid >= 0) {
+    return `第 ${invalid + 1} 题只有 ${questions[invalid]!.options.length} 个选项，请重新回复${questions.length > 1 ? "整组" : ""}数字。`;
+  }
+}
+
+export function questionText(sheet: QuestionSheet, all: boolean, numberHint?: string): string {
   const { questions, isBlocking } = sheet.request;
+  if (sheet.assistant && all && numberHint) return formatAssistantMessage(sheet.assistant, numberHint);
   const group = sheet.target.conversation.kind === "group";
   const optional = isBlocking === false;
   const suffix = optional || group ? `@Q${sheet.ref}` : "";
@@ -74,16 +108,14 @@ export function questionText(sheet: QuestionSheet, all: boolean, digit: boolean)
   const n = questions.length;
   const batch =
     n > 1 && questions.every((q) => q.options.length)
-      ? `按题序回复 /a${suffix} ${questions.map((q, i) => Math.min(i + 1, q.options.length)).join(" ")}`
+      ? `按题序回复 /a${suffix} ${batchExample(questions)}`
       : "";
   const command = `/a1${suffix}`;
   const review = `/q Q${sheet.ref} 重看`;
   if (sheet.assistant && all) {
-    const hint = digit
-      ? `直接回复 ${questions[0]!.options.map((_, i) => i + 1).join("、")} 选择，也可以直接写答案。`
-      : questions[0]!.options.length
-        ? `用 ${command} 选择当前题第一项，或回复选项内容。`
-        : `用 ${command} 你的回答 补充文字。`;
+    const hint = questions[0]!.options.length
+      ? `用 ${command} 选择当前题第一项，或回复选项内容。`
+      : `用 ${command} 你的回答 补充文字。`;
     return formatAssistantMessage(
       sheet.assistant,
       [group ? "群聊请 @机器人 回复。" : "", batch, hint, review].filter(Boolean).join("\n"),

@@ -366,7 +366,7 @@ export class BridgeStatusText {
     const deliveryPolicy = this.deliveryPolicyFor(message);
     const commands: HelpCommand[] = [
       { command: "/help", description: "查看命令。" },
-      { command: "/q [问题编号]", description: "重看待答问题。多题可按顺序回复 /a 2 1 3，也可逐题回复 /a1。" },
+      { command: "/q [问题编号]", description: "重看待答问题。按提示回复数字，如 1 2。任务暂停时可用 /a 2 1 3 或逐题回复 /a1。" },
       { command: "/retry <编号>", description: "补发本聊天未完成的回复，不重跑任务。记录最多保留 30 分钟，重启后失效。" },
       { command: "/new", description: "创建新 Codex 会话。" },
       { command: "/status", description: "查看状态、运行耗时、队列、审批和上下文 token 用量。" },

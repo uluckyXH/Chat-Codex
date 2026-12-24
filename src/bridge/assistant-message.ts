@@ -45,9 +45,10 @@ export function formatAssistantMessage(message: CodexAssistantMessage, hint?: st
   const questions = message.questions ?? [];
   if (!questions.length)
     return message.delivery === "async" ? [interactionHeader("notice"), message.text].join("\n\n") : message.text;
+  const markers = "❶❷❸❹❺❻❼❽❾❿";
   const rows = questions.map((question, index) =>
     [
-      questions.length > 1 ? `问题 ${index + 1}/${questions.length}  ${question.title}` : question.title,
+      questions.length > 1 ? `${markers[index] ?? `第 ${index + 1} 题`} ${question.title}` : question.title,
       ...numberedOptions(question.options),
     ].join("\n"),
   );

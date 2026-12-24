@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isNumberReply } from "../../protocol/channel.js";
 import { writeJsonFileAtomic } from "../../state/state-files.js";
 import type { StoredWeixinAccount } from "./weixin-account-store.js";
 import { weixinMessageId } from "./weixin-json.js";
@@ -24,6 +25,11 @@ interface Snapshot {
   pending: Entry[];
   seen: string[];
   dispatched?: string;
+}
+
+function isControlMessage(raw: WeixinMessage): boolean {
+  const text = raw.item_list?.map((i) => i.text_item?.text ?? i.voice_item?.text).find(Boolean)?.trim() ?? "";
+  return text.startsWith("/") || /^\d+$/.test(text) || isNumberReply(text);
 }
 
 export class InboxError extends Error {
@@ -86,11 +92,7 @@ export class WeixinInbox {
       const key = id ? hash(JSON.stringify([raw.from_user_id, raw.group_id, id])) : randomBytes(16).toString("hex");
       if (seen.has(key)) continue;
       if (id) seen.add(key);
-      const text = raw.item_list
-        ?.map((i) => i.text_item?.text ?? i.voice_item?.text)
-        .find(Boolean)
-        ?.trim();
-      const recoverable = id && raw.from_user_id && !raw.group_id && !/^(?:\/|\d+$)/.test(text ?? "");
+      const recoverable = id && raw.from_user_id && !raw.group_id && !isControlMessage(raw);
       pending.push({ key, at: this.now(), raw, scope: recoverable ? scope(raw) : undefined });
     }
     this.save({ cursor, pending, seen: [...seen].slice(-1024) });
@@ -105,7 +107,10 @@ export class WeixinInbox {
     while (this.state.pending.length && !signal.aborted) {
       const entry = this.state.pending[0]!;
       const raw = entry.raw;
-      const valid = raw && (!recovered || (entry.scope && this.now() - entry.at < retention && scope(raw) === entry.scope));
+      // A journal from an older version may contain a newly recognized answer.
+      const valid = raw && (!recovered || (
+        entry.scope && this.now() - entry.at < retention && !isControlMessage(raw) && scope(raw) === entry.scope
+      ));
       const claim = () => {
         if (signal.aborted || this.state.pending[0] !== entry) throw new Error("inbound dispatch was cancelled");
         this.save({ ...this.state, pending: this.state.pending.slice(1), dispatched: valid ? entry.key : undefined });

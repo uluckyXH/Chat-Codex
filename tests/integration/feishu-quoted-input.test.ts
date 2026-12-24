@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { MixedCommentaryCodex } from "../helpers/commentary-codex.js";
+import { AsyncQuestionsCodex } from "../helpers/async-questions-codex.js";
 import { Bridge } from "../../src/bridge/bridge.js";
 import { FeishuAdapter } from "../../src/channels/feishu/feishu-adapter.js";
 import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
@@ -241,6 +242,27 @@ for (const group of [false, true]) {
     assert.ok(f.factory.client.sentTexts().includes("已收到三个答案"));
   });
 }
+
+test("Feishu DM keeps the form and accepts the displayed numbers as a reply to the card", async (t) => {
+  const codex = new AsyncQuestionsCodex();
+  const f = await fixture(t, { codex });
+  const client = f.factory.client;
+  await f.emit("开始提问");
+  const getCard = () => client.replyPayloads.find((p) => p.data.msg_type === "interactive")?.data.content;
+  await waitFor(() => !!getCard());
+  const content = getCard()!;
+  assert.match(content, /select_static/);
+  assert.match(content, /1\. 接口/);
+  assert.match(content, /2、表格/);
+  assert.doesNotMatch(content, /2\. 2、表格|\/q Q| · Q[0-9a-f]{10}/);
+  assert.match(content, /按题序回复数字，例如 1 2 3/);
+  await f.emit("2 1 3", "om_reply");
+  await waitFor(() => client.sentTexts().includes("答题完成"));
+  await f.bridge.waitForIdle();
+  assert.equal(client.messageGetPayloads.length, 0);
+  assert.equal(codex.submissions.length, 1);
+  assert.match(codex.submissions[0]!, /"answer":"文档".*"answer":"1、短文".*"answer":"双语"/);
+});
 
 async function waitFor(predicate: () => boolean): Promise<void> {
   const deadline = Date.now() + 3000;

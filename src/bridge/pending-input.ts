@@ -5,16 +5,19 @@ import type { BridgeDelivery } from "./delivery.js";
 import { asyncAnswerText, assistantQuestionRequest } from "../codex/async-questions.js";
 import {
   answerFor,
-  canUseDigit,
+  canUseNumberReply,
   choices,
+  numberReplyError,
+  numberReplyHint,
   parseAnswer,
   questionText,
+  type NumberReply,
   type QuestionSheet,
   type Selection,
 } from "./question-sheet.js";
-import { formatAssistantMessage, interactionHeader, questionContext } from "./assistant-message.js";
+import { formatAssistantMessage, interactionHeader, numberedOptions, questionContext } from "./assistant-message.js";
 import { diagnostic } from "../logging/runtime-events.js";
-import { ChannelDeliveryUnknownError } from "../protocol/channel.js";
+import { ChannelDeliveryUnknownError, isNumberReply } from "../protocol/channel.js";
 
 export interface BridgePendingInputOptions {
   codex: CodexAdapter;
@@ -44,7 +47,7 @@ interface PendingInputState extends QuestionSheet {
   routeKey: string;
   owner?: string;
   displayed: boolean;
-  digit: boolean;
+  numberReply?: NumberReply;
   receipts: Set<string>;
   seen: Set<string>;
   timer?: ReturnType<typeof setTimeout>;
@@ -160,7 +163,6 @@ export class BridgePendingInputManager {
       ref,
       assistant: input.assistant,
       displayed: false,
-      digit: false,
       receipts: new Set(),
       seen: new Set(),
       ...(input.request.isBlocking === false ? { selector: ref } : {}),
@@ -194,23 +196,28 @@ export class BridgePendingInputManager {
 
   private async present(state: PendingInputState, all: boolean): Promise<void> {
     const route = state.routeKey;
-    state.digit =
-      canUseDigit(state) &&
-      this.sheets(route).length === 1 &&
-      !this.options.hasApproval?.(route) &&
-      !this.recentlyResolved(route);
-    const text = questionText(state, all, state.digit);
+    let numberReply: NumberReply | undefined;
+    if (all && !state.owner && canUseNumberReply(state) && !this.options.hasApproval?.(route)) {
+      numberReply = this.sheets(route).length === 1 && !this.recentlyResolved(route) ? "direct" : "quote";
+    }
+    const numberHint = numberReply && numberReplyHint(state, numberReply, state.displayed);
+    const text = questionText(state, all, numberHint);
     try {
       const card = !state.displayed
         ? await this.delivery.sendQuestion(state.target, {
             ref: state.ref,
             blocking: !state.selector,
+            numberHint,
             context: state.assistant ? questionContext(state.assistant) : undefined,
-            questions: state.request.questions.map((q) => ({
-              title: q.header ? `${q.header} · ${q.question}` : q.question,
-              options: choices(q).map((choice) => ({ label: choice.label, description: choice.description })),
-              allowText: !!state.assistant || !q.options.length,
-            })),
+            questions: state.request.questions.map((q) => {
+              const options = choices(q);
+              const labels = numberHint ? numberedOptions(options.map((o) => o.label)) : undefined;
+              return {
+                title: q.header ? `${q.header} · ${q.question}` : q.question,
+                options: options.map(({ label, description }, i) => ({ label: labels?.[i] ?? label, description })),
+                allowText: !!state.assistant || !q.options.length,
+              };
+            }),
             submit: (message, answers) => {
               if (!this.sheets(route).includes(state) || !state.displayed || state.resolving)
                 return "问题已失效或正在提交。";
@@ -227,7 +234,7 @@ export class BridgePendingInputManager {
         this.delivery.closeQuestion(state.target, state.ref, "expired");
         return;
       }
-      if (card) state.receipts.add(card.messageId);
+      if (card) state.receipts.add(card.serverMessageId ?? card.messageId);
       else {
         const pages = this.delivery.pages(state.target, text, `Q${state.ref}`);
         if (pages.length > 32) throw new RangeError("问题超出展示预算");
@@ -247,9 +254,11 @@ export class BridgePendingInputManager {
         if (!state.selector) await this.startNextQueued(route);
         return;
       }
+      numberReply = undefined;
       await this.delivery.sendText(state.target, `问题送达情况未知，请用 /q Q${state.ref} 重看。`);
     }
     if (!this.sheets(route).includes(state)) return;
+    state.numberReply = numberReply;
     state.displayed = true;
     if (!state.selector && !state.timer) {
       state.expiresAt = Date.now() + this.timeoutMs;
@@ -275,23 +284,36 @@ export class BridgePendingInputManager {
     };
     let command = parseAnswer(input.rawText);
     const text = input.rawText.trim();
+    const numeric = !message.attachments?.length && isNumberReply(text);
     if (
       quote &&
       !quoted &&
-      (command || /^[1-9]$/.test(text)) &&
+      (command || numeric) &&
       (this.closedReceipts.get(JSON.stringify([route, quote])) ?? 0) > Date.now()
     ) {
       return respond(`${interactionHeader("expired")}\n请用 /q 查看当前待答问题。`);
     }
-    if (!command && !message.attachments?.length && /^[1-9]$/.test(text) && !this.options.hasApproval?.(route)) {
-      const sheet = quote ? quoted : sheets.length === 1 ? sheets[0] : undefined;
+    if (numeric && sheets.length && !this.options.hasApproval?.(route)) {
+      const values = text.split(/\s+/).map(Number);
+      // An unknown or ID-less quote must never target a different live question.
+      const sheet = message.quotedMessage ? quoted : sheets.length === 1 ? sheets[0] : undefined;
       if (
-        sheet?.digit &&
-        sheet.displayed &&
-        (!this.recentlyResolved(route) || quoted) &&
-        Number(text) <= sheet.request.questions[0]!.options.length
+        !message.quotedMessage &&
+        sheets.length > 1 &&
+        sheets.some((s) => s.numberReply && s.request.questions.length === values.length)
       ) {
-        command = { type: "one", ref: sheet.ref, selection: { value: Number(text) } };
+        return respond("有多组待答问题，请引用要回答的那条消息再回复数字。用 /q 查看待答问题。");
+      }
+      if (sheet?.numberReply && sheet.displayed) {
+        const { questions } = sheet.request;
+        // Keep unrelated single numbers available for ordinary conversation.
+        if (!quoted && values.length === 1 && (questions.length !== 1 || !questions[0]?.options[values[0]! - 1])) {
+          return false;
+        }
+        if (!quoted && (sheet.numberReply === "quote" || this.recentlyResolved(route))) {
+          return respond("请引用要回答的那条消息再回复数字，或用 /q 重看。");
+        }
+        command = { type: "batch", ref: sheet.ref, selections: values.map((value) => ({ value })) };
       }
     }
     if (!command) {
@@ -300,10 +322,9 @@ export class BridgePendingInputManager {
         "Codex 正在等待你的选择。请按上一条提示回复 /a1、/a2，或 /a0 跳过这个问题；如需停止整个任务，请回复 /stop。",
       );
     }
-    if (command.type === "invalid")
-      return respond("当前不支持多选。请单题回复 /a1，整组回复 /a 后按题序输入序号，或回复 /q 重看。");
+    if (command.type === "invalid") return respond("每题选一项。请按题目中的示例回复，或用 /q 重看。");
     const ref = command.ref;
-    if (command.type === "review" && !ref && sheets.length > 1) {
+    if (command.type === "review" && !ref && !quoted && sheets.length > 1) {
       return respond(
         sheets
           .map((s) => `/q Q${s.ref} · ${s.selector ? "可选问答" : "等待回答"} · ${s.request.questions.length} 题`)
@@ -326,6 +347,10 @@ export class BridgePendingInputManager {
     }
     if (command.type === "batch" && !ref && (sheets.length > 1 || target.conversation.kind === "group")) {
       return respond(`请使用 /a@Q${pending.ref} 指定题组。`);
+    }
+    if (numeric && command.type === "batch") {
+      const error = numberReplyError(pending, command.selections);
+      if (error) return respond(error);
     }
     if (message.id && pending.seen.has(message.id)) return true;
     const result = this.select(
@@ -372,6 +397,7 @@ export class BridgePendingInputManager {
     for (const [key, answersForKey] of answers) pending.answers[key] = { answers: answersForKey };
     const next = questions.findIndex((q) => !Object.hasOwn(pending.answers, q.id));
     if (next < 0) return this.complete(pending);
+    pending.numberReply = undefined;
     pending.currentQuestionIndex = next;
     return this.present(pending, false);
   }
