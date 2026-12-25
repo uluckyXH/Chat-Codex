@@ -48,6 +48,8 @@ export interface ChannelAttachment {
 }
 
 export interface ChannelMessage {
+  /** Local monotonic clock at receipt, shared by all items from one poll. */
+  receivedAt?: number;
   /** Assigned by the registered adapter, never inferred from channel names. */
   groupPolicy?: "feishu";
   id: string;
@@ -58,7 +60,7 @@ export interface ChannelMessage {
   conversation: ChannelConversation;
   text?: string;
   /** Historical content, kept separate so it cannot become a chat command or answer. */
-  quotedMessage?: { messageId?: string; text: string; selectedText?: string };
+  quotedMessage?: { messageId?: string; text: string; selectedText?: string; conflictingIds?: boolean };
   /** Content-free diagnostics for local logs, not part of the model's quoted context. */
   quoteDiagnostics?: ChannelQuoteDiagnostics;
   attachments?: ChannelAttachment[];

@@ -371,7 +371,7 @@ export class BridgeRouteQueue {
               });
             } else if (event.type === "input.resolved") {
               await this.pendingInput?.handleResolved(message.routeKey, event.adapterRequestId);
-              if (!this.pendingInput?.has(message.routeKey) && !this.approvals.list(message.routeKey).length) this.state.setSessionStatus(session.id, {
+              if (!this.pendingInput?.has(message.routeKey) && !this.approvals.open(message.routeKey).length) this.state.setSessionStatus(session.id, {
                 type: "running",
                 turnId: event.turnId,
                 task: truncateForChannel(promptText || codexInputPlainText(prompt), 120),
@@ -395,12 +395,13 @@ export class BridgeRouteQueue {
               const pending = this.approvals.create(message.routeKey, message.sender.id, event.approval, message.groupPolicy === "feishu");
               await this.delivery.sendApprovalUntilDelivered(message.routeKey, target, pending);
             } else if (event.type === "approval.resolved") {
-              this.approvals.resolveAdapterApproval(
-                message.routeKey,
-                event.adapterApprovalId,
-                "Codex 已在 app-server 侧解决该请求。",
-              );
-              this.state.setSessionStatus(session.id, {
+              if (event.turnEnded) {
+                this.approvals.cancelTurn(message.routeKey, event.sessionId, event.turnId, "本轮任务已结束。");
+              } else {
+                this.approvals.resolveAdapterApproval(message.routeKey, event.adapterApprovalId, "Codex 已在本机处理该请求。");
+              }
+              await this.delivery.advanceApprovals(message.routeKey);
+              if (!this.approvals.open(message.routeKey).length) this.state.setSessionStatus(session.id, {
                 type: "running",
                 turnId: event.turnId,
                 task: truncateForChannel(promptText || codexInputPlainText(prompt), 120),
@@ -416,6 +417,7 @@ export class BridgeRouteQueue {
             } else if (event.type === "turn.interrupted") {
               turnFailed = true;
               this.approvals.cancelTurn(message.routeKey, event.sessionId, event.turnId, "Codex 当前任务已中断。");
+              await this.delivery.advanceApprovals(message.routeKey);
               this.pendingInput?.clearTurn(message.routeKey, event.sessionId, event.turnId);
               this.state.setSessionStatus(session.id, { type: "interrupted" });
               await this.delivery.sendText(target, "Codex 当前任务已中断。");
@@ -427,6 +429,7 @@ export class BridgeRouteQueue {
                 event.turnId,
                 "Codex 当前任务已失败，审批不可再处理。",
               );
+              await this.delivery.advanceApprovals(message.routeKey);
               this.pendingInput?.clearTurn(message.routeKey, event.sessionId, event.turnId);
               this.logTransportDiagnostic(new Error(event.error));
               this.state.setSessionStatus(session.id, { type: "failed", error: event.error });

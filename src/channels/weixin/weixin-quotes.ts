@@ -25,11 +25,14 @@ export function weixinInlineQuoteText(ref: WeixinRefMessage): string {
 export function resolveWeixinQuote(raw: WeixinMessage, cachedText?: string): ChannelMessage["quotedMessage"] {
   const ref = weixinReference(raw);
   if (!ref) return undefined;
-  const messageId = weixinMessageId(ref.svr_id) ?? weixinMessageId(ref.message_item?.msg_id);
+  const serverId = weixinMessageId(ref.svr_id);
+  const itemId = weixinMessageId(ref.message_item?.msg_id);
+  const messageId = serverId ?? itemId;
   const inline = weixinInlineQuoteText(ref);
   const text = inline || cachedText || "[引用消息未附带原文，尚未取得缓存内容，请重新发送原文]";
   const selectedText = ref.partial_text ? resolveWeixinPartialQuote(inline || cachedText || "", ref.partial_text) : undefined;
-  return { messageId, text, ...(selectedText ? { selectedText } : {}) };
+  return { messageId, text, ...(selectedText ? { selectedText } : {}),
+    ...(serverId && itemId && serverId !== itemId ? { conflictingIds: true } : {}) };
 }
 
 export function weixinQuoteDiagnostics(

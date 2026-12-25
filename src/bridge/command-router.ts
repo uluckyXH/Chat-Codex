@@ -209,7 +209,7 @@ export class BridgeCommandRouter {
         return;
       case "ok":
       case "yes":
-        await this.handlers.approval(message, target, message.groupPolicy === "feishu" ? args : [], "approve");
+        await this.handlers.approval(message, target, args, "approve");
         return;
       case "p":
       case "yes-session":
@@ -218,7 +218,7 @@ export class BridgeCommandRouter {
         await this.handlers.approval(message, target, args, "approve-session");
         return;
       case "no":
-        await this.handlers.approval(message, target, message.groupPolicy === "feishu" ? args : [], "deny");
+        await this.handlers.approval(message, target, args, "deny");
         return;
       case "approve":
         await this.handlers.approval(message, target, args, "approve");

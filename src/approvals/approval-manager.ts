@@ -12,7 +12,6 @@ export interface ApprovalManagerOptions {
 
 export class ApprovalManager {
   private readonly approvals = new Map<string, PendingApproval>();
-  private sequence = 0;
   private readonly ttlMs?: number;
 
   constructor(options: ApprovalManagerOptions = {}) {
@@ -21,7 +20,13 @@ export class ApprovalManager {
 
   create(routeKey: string, requestedBy: string, request: ApprovalRequest, scoped = false): PendingApproval {
     const now = new Date();
-    const approvalKey = scoped ? `g${randomBytes(6).toString("hex")}` : this.nextKey();
+    if (request.adapterApprovalId) {
+      for (const previous of this.approvals.values()) {
+        if (previous.routeKey === routeKey && previous.sessionId === request.sessionId &&
+            previous.turnId === request.turnId && previous.adapterApprovalId === request.adapterApprovalId) return previous;
+      }
+    }
+    const approvalKey = `${scoped ? "g" : "a"}${randomBytes(6).toString("hex")}`;
     const pending: PendingApproval = {
       ...request,
       approvalKey,
@@ -36,9 +41,14 @@ export class ApprovalManager {
   }
 
   list(routeKey?: string): PendingApproval[] {
+    return this.open(routeKey).filter((approval) => approval.status === "pending");
+  }
+
+  /** A response in flight or with unknown outcome must hold its place in the queue. */
+  open(routeKey?: string): PendingApproval[] {
     this.expireOld();
     return [...this.approvals.values()].filter((approval) => {
-      if (approval.status !== "pending") return false;
+      if (approval.status === "resolved" || approval.status === "expired") return false;
       return routeKey ? approval.routeKey === routeKey : true;
     });
   }
@@ -84,7 +94,10 @@ export class ApprovalManager {
     const pending = this.approvals.get(key);
     if (!pending || pending.status === "resolved") return;
     pending.status = outcome;
-    if (outcome === "resolved") pending.resolvedAt = new Date().toISOString();
+    if (outcome === "resolved") {
+      pending.resolvedAt = new Date().toISOString();
+      if (pending.decision === "cancel") this.cancelTurn(pending.routeKey, pending.sessionId, pending.turnId, "本轮已取消");
+    }
     if (outcome === "pending") { pending.decision = undefined; pending.resolvedBy = undefined; }
   }
 
@@ -110,7 +123,8 @@ export class ApprovalManager {
   private cancelPending(predicate: (pending: PendingApproval) => boolean, reason?: string): PendingApproval[] {
     const cancelled: PendingApproval[] = [];
     for (const pending of this.approvals.values()) {
-      if (!predicate(pending) || pending.status !== "pending") continue;
+      if (!predicate(pending) || pending.status === "resolved" || pending.status === "expired") continue;
+      if (pending.presentation) delete pending.presentation.queuedTarget;
       pending.status = "resolved";
       pending.decision = "cancel";
       pending.decisionReason = reason?.trim() || undefined;
@@ -126,7 +140,9 @@ export class ApprovalManager {
       if (pending.routeKey !== routeKey) continue;
       if (!["pending", "resolving", "uncertain"].includes(pending.status)) continue;
       if (pending.adapterApprovalId !== adapterApprovalId) continue;
+      if (pending.presentation) delete pending.presentation.queuedTarget;
       pending.status = "resolved";
+      if (pending.decision === "cancel") this.cancelTurn(routeKey, pending.sessionId, pending.turnId, "本轮已取消");
       pending.decisionReason = reason?.trim() || undefined;
       this.approvals.set(pending.approvalKey, pending);
       return pending;
@@ -187,16 +203,14 @@ export class ApprovalManager {
     const now = Date.now();
     for (const approval of this.approvals.values()) {
       if (approval.status === "pending" && approval.expiresAt && Date.parse(approval.expiresAt) <= now) {
+        if (approval.presentation) delete approval.presentation.queuedTarget;
         approval.status = "expired";
         this.approvals.set(approval.approvalKey, approval);
       }
     }
   }
 
-  private nextKey(): string {
-    this.sequence += 1;
-    return `a${this.sequence.toString(36).padStart(3, "0")}`;
-  }
+  clear(): void { this.approvals.clear(); }
 }
 
 function shortId(id: string): string {

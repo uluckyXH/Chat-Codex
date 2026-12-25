@@ -27,6 +27,15 @@ export interface ApprovalRequest {
 }
 
 export interface PendingApproval extends ApprovalRequest {
+  presentation?: {
+    sequential: boolean;
+    phase: "queued" | "sending" | "ready" | "unknown";
+    receipts: Set<string>;
+    readyAt?: number;
+    readyWallTime?: number;
+    requiresTarget?: boolean;
+    queuedTarget?: import("../protocol/channel.js").ChannelTarget;
+  };
   approvalKey: string;
   routeKey: string;
   requestedBy: string;

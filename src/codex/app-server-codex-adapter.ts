@@ -823,7 +823,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
       for (const [id, pending] of this.pendingApprovals) {
         if (pending.turnId !== turnId) continue;
         this.pendingApprovals.delete(id);
-        this.turns.pushTurnEvent(turnId, { type: "approval.resolved", sessionId: pending.sessionId, turnId, adapterApprovalId: id });
+        this.turns.pushTurnEvent(turnId, { type: "approval.resolved", turnEnded: true, sessionId: pending.sessionId, turnId, adapterApprovalId: id });
       }
     }
     this.handleServerRequestResolvedNotification(notification);

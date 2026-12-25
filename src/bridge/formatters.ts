@@ -620,6 +620,11 @@ export function formatPendingApprovalStatus(
   style: "markdown" | "chat" = "markdown",
 ): Array<string | undefined> {
   if (!approval) return [];
+  if (approval.status !== "pending" || (approval.presentation && approval.presentation.phase !== "ready")) {
+    return [approval.status === "uncertain" || approval.presentation?.phase === "unknown"
+      ? "审批状态待核实，请在本机 Codex 查看。"
+      : "审批正在处理，请等待完整提示。"];
+  }
   const decisions = availableApprovalDecisions(approval);
   const command = formatApprovalCommandForDisplay(approval);
   const hasTerminalInputDetails = approval.kind === "terminal_input"

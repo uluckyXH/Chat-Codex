@@ -79,7 +79,7 @@ export class FeishuApprovalCardController {
     if (Buffer.byteLength(JSON.stringify({content, receive_id:target.conversation.id})) > 23_800) throw new Error("审批内容过长，请使用文字");
     const result = await this.sendInteractiveCard(target, content);
     if (!result.serverMessageId) throw new Error("审批卡片缺少消息回执");
-    this.cards.set(result.messageId, { target, request: approval });
+    this.cards.set(result.serverMessageId, { target, request: approval });
     if (this.cards.size > 512) this.cards.delete(this.cards.keys().next().value!);
     return result;
   }

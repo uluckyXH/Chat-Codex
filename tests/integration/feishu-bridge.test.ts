@@ -306,9 +306,10 @@ test("Feishu private approval card resolves through the shared Bridge approval f
   assert.ok(details?.content?.includes("命令：echo mock-approval"));
   assert.ok(details?.content?.includes(`CWD：${process.cwd()}`));
   assert.ok(details?.content?.includes("原因：mock approval requested by prompt"));
+  assert.match(String(actionValue?.approvalKey), /^a[0-9a-f]{12}$/);
   assert.deepEqual(actionValue, {
     action: "chat_codex_approval",
-    approvalKey: "a001",
+    approvalKey: actionValue?.approvalKey,
     decision: "approve",
   });
   assert.equal(factory.client.sentTexts().some((text) => text.includes("Codex 请求审批")), false);

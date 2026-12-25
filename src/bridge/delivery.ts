@@ -39,6 +39,7 @@ export interface Control {
 
 export interface BridgeDeliveryOptions {
   declineUndelivered?(pending: PendingApproval): Promise<void>;
+  acceptsApproval?(pending: PendingApproval): boolean;
   bindControl?(target: ChannelTarget): (control: Control) => string | undefined;
   authorizeMedia?(target: ChannelTarget): boolean;
   auditMedia?(target: ChannelTarget, media: ChannelMedia, outcome: "allowed" | "denied" | "failed", messageId?: string): void;
@@ -205,9 +206,54 @@ export class BridgeDelivery {
   }
 
   async sendApprovalUntilDelivered(routeKey: string, target: ChannelTarget, pending: PendingApproval): Promise<void> {
+    if (pending.presentation || pending.status !== "pending") return;
+    const sequential = this.channels.get?.(target.channelId)?.getDeliveryPolicy?.().sequentialApprovals === true;
+    pending.presentation = { sequential, phase: "queued", receipts: new Set(), queuedTarget: target };
+    if (sequential) {
+      await this.advanceApprovals(routeKey);
+      return;
+    }
+    const open = this.approvals.open(routeKey);
+    if (open.length > 1) {
+      for (const item of open) if (item.presentation) item.presentation.requiresTarget = true;
+    }
+    await this.presentApproval(pending, target);
+  }
+
+  /** Reserve the head synchronously, before the first channel or adapter await. */
+  async advanceApprovals(routeKey: string, previousResult?: string): Promise<boolean> {
+    let sent = false;
+    for (;;) {
+      const [head] = this.approvals.open(routeKey);
+      const display = head?.presentation;
+      if (!head || head.status !== "pending" || !display?.sequential || display.phase !== "queued" || !display.queuedTarget) break;
+      if (this.options.acceptsApproval?.(head) === false) {
+        this.approvals.cancelTurn(routeKey, head.sessionId, head.turnId, "当前会话已变更");
+        continue;
+      }
+      await this.presentApproval(head, display.queuedTarget, previousResult);
+      sent ||= display.readyAt !== undefined;
+      previousResult = undefined;
+    }
+    return sent;
+  }
+
+  private async presentApproval(pending: PendingApproval, target: ChannelTarget, previousResult?: string): Promise<void> {
+    const { routeKey } = pending;
+    const display = pending.presentation!;
+    display.phase = "sending";
+    delete display.queuedTarget;
     const group = target.conversation.kind === "group" && this.channels.get(target.channelId)?.groupPolicy === "feishu";
     const body = group ? this.approvals.formatForGroup(pending) : this.approvals.formatForChannel(pending);
-    const text = `${interactionHeader("approval")}\n\n${body}`;
+    const waiting = display.sequential ? this.approvals.open(routeKey).length - 1 : 0;
+    const header = interactionHeader("approval", waiting > 0 ? `后面还有 ${waiting} 项` : undefined);
+    const text = [previousResult, header, body, waiting > 0 ? "处理完会自动显示下一项，看到新提示再回复。" : ""]
+      .filter(Boolean).join("\n\n");
+    const ready = () => {
+      display.phase = "ready";
+      display.readyAt = performance.now();
+      display.readyWallTime = Date.now();
+    };
     const approvalRequest = channelApprovalRequestFromPending(pending);
     if (group)
       approvalRequest.availableDecisions = approvalRequest.availableDecisions.filter((d) => d !== "approve-session");
@@ -217,6 +263,8 @@ export class BridgeDelivery {
       try {
         const result = await this.channels.sendApprovalRequest?.(target, approvalRequest);
         if (result) {
+          display.receipts.add(result.serverMessageId ?? result.messageId);
+          ready();
           try {
             this.transcript?.outbound(target, text, result);
           } catch {
@@ -226,7 +274,9 @@ export class BridgeDelivery {
         }
       } catch (error) {
         if (error instanceof ChannelDeliveryUnknownError) {
+          display.phase = "unknown";
           this.logger.warn("审批消息送达结果未知，请在本机核实。");
+          await this.sendText(target, "审批提示送达情况未知，请在本机 Codex 核实。");
           return;
         }
         this.logger.warn("approval card send failed; falling back to text", {
@@ -241,11 +291,15 @@ export class BridgeDelivery {
       for (let attempt = 1; attempt <= attempts; attempt++) {
         if (!active()) return;
         try {
-          await this.deliverText(target, page);
+          const receipt = await this.deliverText(target, page);
+          const id = receipt.serverMessageId ?? (display.sequential ? undefined : receipt.messageId);
+          if (id) display.receipts.add(id);
           break;
         } catch (error) {
           if (error instanceof ChannelDeliveryUnknownError) {
+            display.phase = "unknown";
             this.logger.warn("审批消息送达结果未知，请在本机核实。");
+            await this.sendText(target, "审批提示送达情况未知，请在本机 Codex 核实。");
             return;
           }
           this.logger.warn("approval message send failed", {
@@ -254,6 +308,7 @@ export class BridgeDelivery {
             attempt,
           });
           if (attempt === attempts) {
+            display.phase = "unknown";
             if (active()) await this.options.declineUndelivered?.(pending);
             return;
           }
@@ -261,6 +316,7 @@ export class BridgeDelivery {
         }
       }
     }
+    if (active()) ready();
   }
 
   async sendProgressText(routeKey: string, target: ChannelTarget, text: string): Promise<void> {

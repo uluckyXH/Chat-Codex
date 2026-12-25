@@ -104,6 +104,7 @@ const DEFAULT_OUTBOUND_RETRY_BASE_DELAY_MS = 1500;
 const DEFAULT_OUTBOUND_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_MEDIA_REQUEST_TIMEOUT_MS = 60_000;
 const WEIXIN_DELIVERY_POLICY: ChannelDeliveryPolicy = {
+  sequentialApprovals: true,
   taskStart: "suppress",
   progress: "commentary",
   toolProgress: "suppress",
@@ -592,7 +593,8 @@ export class WeixinAdapter implements ChannelAdapter {
       // notifyStart is useful but not required to begin polling
     }
     const scope = (raw: WeixinMessage) => this.recoveryScope?.(weixinMessageToChannelMessage(this.id, account.accountId, raw));
-    const consume = (raw: WeixinMessage, claim: () => void) => this.handleInbound(account, raw, claim);
+    let receivedAt = performance.now();
+    const consume = (raw: WeixinMessage, claim: () => void) => this.handleInbound(account, raw, claim, receivedAt);
     let inbox: WeixinInbox | undefined;
     try {
       if (this.store instanceof FileWeixinAccountStore) {
@@ -629,6 +631,7 @@ export class WeixinAdapter implements ChannelAdapter {
           throw new Error(`getupdates failed: ret=${response.ret ?? 0} errcode=${response.errcode ?? 0} ${response.errmsg ?? ""}`);
         }
         if (signal.aborted) return;
+        receivedAt = performance.now();
         const next = response.get_updates_buf || getUpdatesBuf;
         if (inbox) {
           inbox.stage(next, response.msgs ?? [], scope);
@@ -637,7 +640,7 @@ export class WeixinAdapter implements ChannelAdapter {
         } else {
           for (const raw of response.msgs ?? []) {
             if (signal.aborted) return;
-            await this.handleInbound(account, raw);
+            await this.handleInbound(account, raw, undefined, receivedAt);
           }
           if (next !== getUpdatesBuf) this.store.saveGetUpdatesBuf(account.accountId, next);
         }
@@ -663,9 +666,10 @@ export class WeixinAdapter implements ChannelAdapter {
     };
   }
 
-  private async handleInbound(account: StoredWeixinAccount, raw: WeixinMessage, claim?: () => void): Promise<void> {
+  private async handleInbound(account: StoredWeixinAccount, raw: WeixinMessage, claim?: () => void, receivedAt = performance.now()): Promise<void> {
     if (!this.handler) return;
     const message = weixinMessageToChannelMessage(this.id, account.accountId, raw);
+    message.receivedAt = receivedAt;
     await this.downloadInboundAttachments(message, account);
     const serverId = weixinMessageId(raw.message_id) ?? raw.item_list?.map((item) => weixinMessageId(item.msg_id)).find(Boolean);
     if (serverId) await this.quoteStore?.put(account.accountId, message.conversation.id, serverId,

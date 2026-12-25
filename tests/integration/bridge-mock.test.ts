@@ -821,6 +821,8 @@ test("Bridge handles new session, prompt, status, and approval over mock channel
   assert.ok(approvalMessage.text.includes("/NO 拒绝当前审批"));
 
   await channel.emitText("/OK 好的");
+  assert.equal(codex.resolvedApprovals.length, 0);
+  await channel.emitText("/ok");
   await bridge.waitForIdle();
   await bridge.stop();
 
@@ -2116,6 +2118,8 @@ test("Bridge rejects latest approval with /NO", async () => {
   assert.ok(channel.sentMessages.some((message) => message.text.includes("Codex 请求审批")));
 
   await channel.emitText("/NO 这个命令会删除文件");
+  assert.equal(codex.resolvedApprovals.length, 0);
+  await channel.emitText("/no");
   await bridge.waitForIdle();
   await bridge.stop();
 
@@ -2224,7 +2228,7 @@ test("permanently undeliverable approvals fail closed after a bounded number of 
   await bridge.stop();
 });
 
-test("Bridge stops retrying approval notification after approval is resolved", async () => {
+test("Bridge rejects early approvals while delivery is incomplete and declines undeliverable requests", async () => {
   const channel = new ApprovalFlakyChannelAdapter(Number.POSITIVE_INFINITY);
   const codex = new MockCodexAdapter();
   const bridge = new Bridge({ channel, codex, cwd: process.cwd(), approvalSendRetryDelayMs: 20 });
@@ -2234,17 +2238,15 @@ test("Bridge stops retrying approval notification after approval is resolved", a
   await waitForTest(() => channel.approvalAttempts > 0);
   await channel.emitText("/status");
   const statusMessage = channel.sentMessages.at(-1)?.text ?? "";
-  assert.ok(statusMessage.includes("**待处理审批**"));
-  assert.ok(statusMessage.includes("```text\n/OK\n```"));
-  assert.ok(statusMessage.includes("```text\n/P\n```"));
-  assert.ok(statusMessage.includes("```text\n/NO\n```"));
+  assert.match(statusMessage, /请等待完整提示/);
+  assert.doesNotMatch(statusMessage, /\/OK|\/NO|\/P\b/);
   await channel.emitText("/OK");
   await bridge.waitForIdle();
   await bridge.stop();
 
   assert.equal(channel.sentMessages.some((message) => message.text.includes("Codex 请求审批")), false);
   assert.equal(codex.resolvedApprovals.length, 1);
-  assert.equal(codex.resolvedApprovals[0].decision, "approve");
+  assert.equal(codex.resolvedApprovals[0].decision, "deny");
 });
 
 test("Bridge answers request_user_input with /a commands", async () => {

@@ -8,8 +8,8 @@ const captions = {
   expired: "问题已失效 · 无法再提交",
 } as const;
 
-export function interactionHeader(kind: keyof typeof captions): string {
-  return `╭─【Chat-Codex 提示】\n│ ${captions[kind]}\n╰────────────`;
+export function interactionHeader(kind: keyof typeof captions, detail?: string): string {
+  return `╭─【Chat-Codex 提示】\n│ ${captions[kind]}${detail ? " · " + detail : ""}\n╰────────────`;
 }
 
 const listPrefix = /^(\d+)(、|[.．](?=\s)|[)）])\s*(?=\S)/;

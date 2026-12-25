@@ -58,6 +58,7 @@ import { RouteTrustGate } from "./route-trust-gate.js";
 import { BridgeSessionFlow } from "./session-flow.js";
 import { BridgeStatusText } from "./status-text.js";
 import { handleChannelApprovalAction } from "./approval-actions.js";
+import { ApprovalTarget } from "./approval-target.js";
 import { handleApprovalCommand } from "./commands/approval-command.js";
 import { handleCancelCommand } from "./commands/cancel-command.js";
 import { handleCollaborationModeCommand } from "./commands/collaboration-command.js";
@@ -107,6 +108,7 @@ export class Bridge {
   private readonly codex: CodexAdapter;
   private readonly state: MemoryStateStore;
   private readonly approvals: ApprovalManager;
+  private readonly approvalTarget = new ApprovalTarget();
   private readonly turnScheduler: TurnScheduler;
   private readonly logger: Logger;
   private readonly transcript?: TranscriptSink;
@@ -160,6 +162,7 @@ export class Bridge {
     });
     this.groupAccess = new GroupAccessService({ state: this.state });
     this.delivery = new BridgeDelivery({
+      acceptsApproval: (pending) => !this.stopping && this.state.getBinding(pending.routeKey)?.sessionId === pending.sessionId,
       declineUndelivered: async (pending) => {
         const decision = normalizeApprovalDecision(pending, "deny");
         if (!decision || !this.codex.resolveApproval) {
@@ -233,7 +236,7 @@ export class Bridge {
     this.pendingInput = new BridgePendingInputManager({
       codex: this.codex,
       delivery: this.delivery,
-      hasApproval: (route) => this.approvals.list(route).length > 0,
+      hasApproval: (route) => this.approvals.open(route).length > 0,
       canUseShortcut: (route) => !this.pendingMedia.count(route)
         && !this.sessionFlow.hasSessionCwdSelection(route) && !this.sessionFlow.hasSessionSelection(route)
         && !this.isCompactRunning(route),
@@ -486,7 +489,7 @@ export class Bridge {
         if (
           !this.routeTrustGate.isTrusted(message) ||
           this.pendingInput.has(message.routeKey) ||
-          this.approvals.list(message.routeKey).length ||
+          this.approvals.open(message.routeKey).length ||
           this.routeQueue.isRouteBusy(message.routeKey)
         )
           return undefined;
@@ -516,6 +519,7 @@ export class Bridge {
     this.routeSteering.clearAll();
     this.pendingMedia.clearAll();
     this.pendingInput.clearAll();
+    this.approvals.clear();
     this.delivery.clearFailedReplies();
     this.progressDelivery.clearAll();
     this.commentaryDelivery.clearAll();
@@ -527,7 +531,7 @@ export class Bridge {
   }
 
   async handleMessage(message: ChannelMessage): Promise<void> {
-    message = { ...message, groupPolicy: message.conversation.kind === "group" ? this.channels.get(message.channelId)?.groupPolicy : undefined };
+    message = { ...message, receivedAt: message.receivedAt ?? performance.now(), groupPolicy: message.conversation.kind === "group" ? this.channels.get(message.channelId)?.groupPolicy : undefined };
     const managedGroup = isFeishuGroupMessage(message);
     if (managedGroup) {
       if (this.stopping) return;
@@ -773,22 +777,31 @@ export class Bridge {
     args: string[],
     decision: ApprovalDecision,
   ): Promise<void> {
-    if (isFeishuGroupMessage(message)) {
+    if (this.stopping || !this.routeTrustGate.isTrusted(message)) return;
+    if (isFeishuGroupMessage(message) && !this.groupAccess.canApprove(message).allowed) {
       await this.delivery.sendText(target, await this.groupController.approve(message, args, decision, this.approvals, this.codex));
+      return;
+    }
+    const pending = this.approvalTarget.select(this.approvals, message, args, decision, this.state.getBinding(message.routeKey)?.sessionId);
+    if (!pending) return;
+    if (typeof pending === "string") return this.delivery.sendText(target, pending);
+    if (isFeishuGroupMessage(message)) {
+      await this.delivery.sendText(target, await this.groupController.approve(message, [pending.approvalKey], decision, this.approvals, this.codex));
       return;
     }
     await handleApprovalCommand({
       approvals: this.approvals,
       codex: this.codex,
       delivery: this.delivery,
-    }, message, target, args, decision);
+    }, message, target, pending, decision);
   }
 
   private async handleChannelApprovalAction(action: ChannelApprovalAction): Promise<ChannelApprovalActionResult> {
     const message = action.message;
     const pending = this.approvals.get(action.approvalKey);
     if (this.stopping || !this.routeTrustGate.isTrusted(message) || !pending
-      || pending.routeKey !== message.routeKey || pending.sessionId !== this.state.getBinding(message.routeKey)?.sessionId) {
+      || pending.routeKey !== message.routeKey || (pending.presentation && pending.presentation.phase !== "ready") ||
+      pending.sessionId !== this.state.getBinding(message.routeKey)?.sessionId) {
       return {status:"rejected",text:"审批已失效或不属于当前会话。"};
     }
     if (this.isManagedGroupTarget(replyTargetFromMessage(action.message))) {
@@ -849,7 +862,7 @@ export class Bridge {
     if (this.routeQueue.hasWorker(routeKey) || this.backgroundTurns.hasForRoute(routeKey)) return true;
     if (this.routeQueue.queueLength(routeKey) > 0) return true;
     if (this.routeSteering.hasPendingWorkForRoute(routeKey)) return true;
-    if (this.approvals.list(routeKey).length > 0) return true;
+    if (this.approvals.open(routeKey).length > 0) return true;
     const binding = this.state.getBinding(routeKey);
     if (!binding) return false;
     try {

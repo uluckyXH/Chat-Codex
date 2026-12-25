@@ -1,3 +1,4 @@
+import { approvalSummary } from "./approval-target.js";
 import type { ApprovalManager } from "../approvals/approval-manager.js";
 import type { CodexRunPolicyStatus } from "../codex/codex-cli.js";
 import type {
@@ -133,7 +134,7 @@ export class BridgeStatusText {
     const environments = sessionStatus.effectiveSettings?.environmentIds;
     const connection = this.codex.getProtocolStatus?.().connection;
     const cwdDiagnostic = sessionStatus.cwdDiagnostic ?? this.codex.getCwdDiagnostic?.(binding?.sessionId);
-    const approvals = this.approvals.list(routeKey);
+    const approvals = this.approvals.open(routeKey);
     const compactState = this.compactStateForRoute(routeKey);
     const compactRunning = compactState.type === "running";
     const workerRunning = this.isRouteBusy(routeKey) || compactRunning;
@@ -185,16 +186,22 @@ export class BridgeStatusText {
     const model = sessionStatus.model;
     const channel = formatChannelStateForStatus(channelStatus.state);
     const goalLines = goal ? formatGoalStatusLines(goal).map(plainStatusLine) : [];
+    const currentApproval = approvals[0];
+    const serial = currentApproval?.presentation?.sequential;
+    const blocked = currentApproval?.status === "uncertain" || currentApproval?.presentation?.phase === "unknown";
     const error = "error" in sessionStatus ? sessionStatus.error : undefined;
     const task = "task" in sessionStatus ? sessionStatus.task : undefined;
     return panel(
       [headline, elapsed, queueLength > 0 && `排队 ${queueLength} 条`].filter(Boolean).join(" · "),
       section("当前任务",
-        full && Boolean(binding) && "detail" in sessionStatus && sessionStatus.detail,
+        full && !approvals.length && Boolean(binding) && "detail" in sessionStatus && sessionStatus.detail,
         task && truncateForChannel(task.replace(/\s+/g, " "), 90),
         error && truncateForChannel(error, full ? 600 : 120),
-        approvals.length > 0 && `待审批  ${approvals.map(item => item.approvalKey).join("、")}`,
-        approvals.length > 0 && (group ? "请按群内审批消息核对编号和权限。" : "请在原审批消息中核对操作和可选项。"),
+        serial && currentApproval && `当前审批  ${approvalSummary(currentApproval)}`,
+        serial && approvals.length > 1 && `后面还有 ${approvals.length - 1} 项，看到下一条提示再回复。`,
+        blocked && "审批待核实，请在本机 Codex 查看，暂勿重复操作。",
+        !serial && approvals.length > 0 && `待审批  ${approvals.map(item => item.approvalKey).join("、")}`,
+        !blocked && approvals.length > 0 && (group ? "请按群内审批消息核对编号和权限。" : "请在原审批消息中核对操作和可选项。"),
         sessionStatus.type === "waiting_input" && !group && "/q  重看待答问题",
         !binding && (group ? "请在本机确认群聊绑定。" : pendingInitialBinding
           ? plainStatusLine(formatUnboundSessionForStatus(pendingInitialBinding))
@@ -204,7 +211,8 @@ export class BridgeStatusText {
         steerPendingCount > 0 && `待投递补充  ${steerPendingCount} 条`,
         mediaCount > 0 && `待处理附件  ${mediaCount} 个`,
         workerRunning && !compactRunning && Boolean(binding) && "/stop  终止当前任务"),
-      section("审批详情", ...(full && !group ? formatPendingApprovalStatus(approvals.at(-1), "chat") : [])),
+      section("审批详情", ...(full && !group && !blocked && (serial || approvals.length === 1) && currentApproval?.status === "pending"
+        ? formatPendingApprovalStatus(currentApproval, "chat") : [])),
       section("当前会话",
         binding && (sessionTitle || `会话  ${binding.sessionId.slice(0, 8)}`),
         model?.model && `模型  ${model.model}${model.reasoningEffort ? ` · ${model.reasoningEffort}` : ""}`,
@@ -263,7 +271,7 @@ export class BridgeStatusText {
       `- 上下文刷新: ${refresh}`,
       ...formatGoalStatusLines(goal),
       approvals.length > 0 ? `- 待审批: \`${approvals.length}\`` : undefined,
-      ...formatPendingApprovalStatus(approvals.at(-1)),
+      ...formatPendingApprovalStatus(approvals.length === 1 ? approvals[0] : undefined),
       this.progressStatusLine(routeKey, deliveryPolicy),
       modelPolicy ? `- 模型覆盖: ${formatModelPolicyForStatus(modelPolicy)}` : undefined,
       policy ? `- 权限模式: ${formatRunPolicyForStatus(policy)}` : undefined,

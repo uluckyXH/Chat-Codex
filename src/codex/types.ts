@@ -248,7 +248,7 @@ export type CodexEvent =
   | { type: "assistant.completed"; sessionId: string; turnId: string; text: string }
   | { type: "assistant.message"; sessionId: string; turnId: string; message: CodexAssistantMessage }
   | { type: "approval.requested"; sessionId: string; turnId: string; approval: ApprovalRequest }
-  | { type: "approval.resolved"; sessionId: string; turnId: string; adapterApprovalId: string }
+  | { type: "approval.resolved"; turnEnded?: boolean; sessionId: string; turnId: string; adapterApprovalId: string }
   | { type: "input.requested"; sessionId: string; turnId: string; request: CodexUserInputRequest }
   | { type: "input.resolved"; sessionId: string; turnId: string; adapterRequestId: string }
   | { type: "turn.completed"; sessionId: string; turnId: string }

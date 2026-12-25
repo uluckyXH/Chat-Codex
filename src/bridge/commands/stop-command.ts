@@ -56,8 +56,8 @@ export async function handleStopCommand(
   }
   const clearedQueued = options.routeQueue.clearQueued(message.routeKey);
   options.routeQueue.abortRoute(message.routeKey);
-  await options.codex.cancel(binding.sessionId);
   options.approvals.cancelRoute(message.routeKey, "任务已停止");
+  await options.codex.cancel(binding.sessionId);
   options.state.setSessionStatus(binding.sessionId, { type: "idle" });
   await options.delivery.sendTyping(target, false);
   await options.delivery.sendText(target, [
