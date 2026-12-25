@@ -4,6 +4,7 @@ import type { ChannelMessage } from "../protocol/channel.js";
 import { formatApprovalCommandForDisplay, normalizeApprovalDecision } from "../approvals/approval-policy.js";
 
 export function approvalSummary(pending: PendingApproval): string {
+  if (pending.kind === "terminal_input") return "向当前终端输入内容";
   const subject = pending.accessDetails?.find((line) => line.startsWith("目标主机"))
     ?? formatApprovalCommandForDisplay(pending) ?? pending.reason ?? pending.kind;
   const line = subject.replace(/\s+/g, " ").trim();
@@ -12,7 +13,7 @@ export function approvalSummary(pending: PendingApproval): string {
 
 function chooseExplicitly(items: PendingApproval[], decision: ApprovalDecision, group: boolean): string {
   const command = decision === "approve" ? "/ok" : decision === "approve-session" ? "/p" : "/no";
-  const lines = items.filter((p) => p.status === "pending" && (!p.presentation || p.presentation.phase === "ready")
+  const lines = items.filter((p) => p.status === "pending" && p.presentation?.phase === "ready"
     && normalizeApprovalDecision(p, decision)).map((p) =>
       `${approvalSummary(p)}\n${group ? "@机器人 " : ""}${command} ${p.approvalKey}`);
   if (!lines.length) return "当前没有可执行该操作的审批，请查看 /status。";
@@ -42,7 +43,7 @@ export class ApprovalTarget {
       if (this.seen.size > 2048) this.seen.delete(this.seen.values().next().value!);
     }
     const all = approvals.open(routeKey).filter((p) =>
-      (!p.presentation || p.sessionId === sessionId) && (group || p.requestedBy === message.sender.id));
+      p.sessionId === sessionId && (group || p.requestedBy === message.sender.id));
     const serial = all[0]?.presentation?.sequential;
     const visible = serial ? all.slice(0, 1) : all;
     if (!visible.length) return "当前没有待处理审批。";
@@ -59,14 +60,17 @@ export class ApprovalTarget {
     if (!pending) return chooseExplicitly(visible, decision, group);
     const display = pending.presentation;
     if (pending.status === "uncertain" || display?.phase === "unknown") return "审批结果或送达状态未知，请先在本机 Codex 核实。";
-    if (pending.status !== "pending" || (display && display.phase !== "ready")) return "当前审批正在处理，本条回复不会用于下一项。";
-    if (display) {
-      // A second command in the same poll must never act on the next item.
-      const early = (message.receivedAt ?? Infinity) < display.readyAt!;
-      const dated = Date.parse(message.timestamp);
-      if (early || (!quote && !key && (!Number.isFinite(dated) || dated < display.readyWallTime!))) {
-        return early ? "这条回复早于当前提示，本次未提交。请核对新提示后再回复。" : chooseExplicitly([pending], decision, group);
-      }
+    if (pending.status !== "pending" || display?.phase !== "ready" ||
+        display.readyAt === undefined || display.readyWallTime === undefined) {
+      return "当前审批正在处理，本条回复不会用于下一项。";
+    }
+    // A second command in the same poll must never act on the next item.
+    if (message.receivedAt === undefined || message.receivedAt < display.readyAt) {
+      return "这条回复早于当前提示，本次未提交。请核对新提示后再回复。";
+    }
+    const dated = Date.parse(message.timestamp);
+    if (!quote && !key && (!Number.isFinite(dated) || dated < display.readyWallTime)) {
+      return chooseExplicitly([pending], decision, group);
     }
     return pending;
   }

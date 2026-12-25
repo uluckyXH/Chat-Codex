@@ -91,7 +91,7 @@ export function shortcutHint(sheet: QuestionSheet, { kind, mode }: ReplyShortcut
   const unique = new Set(names).size === names.length && names.every(name => !/^\d+$|^\/|[\r\n]/.test(name));
   const hint = questions.length === 1
     ? `${prefix}直接回复 ${names.map((_, i) => i + 1).join("、")} 选择。${unique ? "也可回复选项原文。" : ""}${names.includes("跳过") ? "" : "回「跳过」可不答。"}`
-    : `💡 ${prefix}按题序回复数字，例如 ${example}\n也可以每行写一个选项。`;
+    : `💡 ${prefix}按题序回复数字，例如 ${example}\n也可每行写一个选项，不答的那行写「跳过」。`;
   if (mode === "quote" && review) {
     // Keep an explicit fallback for clients that cannot supply a quoted message ID.
     return `${hint}\n无法引用时可发送 /a@Q${sheet.ref} ${example}`;
@@ -176,7 +176,7 @@ export function questionText(sheet: QuestionSheet, all: boolean, replyHint?: str
   const lines = [
     interactionHeader(optional ? "optional" : "waiting"),
     optional ? (suffix ? `问题组 Q${sheet.ref} · ${progress}` : progress)
-      : `Codex 暂停了当前任务，需要你确认后继续。Q${sheet.ref}`,
+      : `Codex 暂停了当前任务，需要你确认后继续。${direct ? "" : "Q" + sheet.ref}`,
   ];
   if (group) lines.push("群聊中成员先回复者生效；飞书群聊请 @机器人 回复命令。");
   if (n === 1 && questions[0]!.options.length) lines.push("直接回复下面一条命令：");

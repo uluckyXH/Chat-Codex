@@ -36,7 +36,15 @@ async function fixture(t: TestContext, codex = new MockCodexAdapter(), extra: Pa
   const emit = (text: string, senderId = "ou_super", overrides = {}) => channel.emitText(text, { ...group, senderId, ...overrides });
   for (const [id, name] of [["ou_super", "超管"], ["ou_admin", "管理员"], ["ou_member", "成员"], ["ou_other", "其他成员"]]) await emit(`/name ${name}`, id);
   channel.sentMessages.length = 0;
-  const approval = (who = "ou_member", otherRoute = route.routeKey) => approvals.create(otherRoute, who, { kind: "command", sessionId: "session", turnId: "turn", itemId: "item", availableDecisions: ["approve", "approve-session", "deny", "cancel"] }, true);
+  const approval = (who = "ou_member", otherRoute = route.routeKey) => {
+    const sessionId = state.getBinding(otherRoute)?.sessionId ?? `session-${otherRoute}`;
+    if (!state.getBinding(otherRoute)) state.bindSession(otherRoute, { id: sessionId, cwd: root, createdAt: "now" });
+    const item = approvals.create(otherRoute, who, {
+      kind: "command", sessionId, turnId: "turn", itemId: "item", availableDecisions: ["approve", "approve-session", "deny", "cancel"],
+    }, true);
+    item.presentation = { sequential: false, phase: "ready", receipts: new Set(), readyAt: performance.now(), readyWallTime: Date.now() };
+    return item;
+  };
   return { state, service, channel, approvals, bridge, codex, root, emit, approval, routeKey: route.routeKey };
 }
 
@@ -105,6 +113,18 @@ test("group approval IDs are preserved, multiple pending requires ID and cross-r
   await f.emit(`/NO ${second.approvalKey}`, "ou_admin");
   assert.equal(f.codex.resolvedApprovals[1].decision, "deny");
   assert.equal(foreign.status, "pending");
+});
+
+test("group text cannot approve before delivery or after the session was detached", async t => {
+  const f = await fixture(t);
+  const approval = f.approval();
+  const ready = approval.presentation;
+  approval.presentation = undefined;
+  await f.emit(`/OK ${approval.approvalKey}`, "ou_admin");
+  approval.presentation = ready;
+  f.state.unbindSession(f.routeKey);
+  await f.emit(`/OK ${approval.approvalKey}`, "ou_admin");
+  assert.equal(f.codex.resolvedApprovals.length, 0);
 });
 
 test("group approvals serialize duplicate actors and distinguish known-unsent from uncertain failure", async (t) => {

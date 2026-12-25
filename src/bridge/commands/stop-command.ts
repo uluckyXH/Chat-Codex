@@ -28,6 +28,7 @@ export async function handleStopCommand(
   const clearedMedia = options.pendingMedia.clear(message.routeKey);
   const clearedInputs = options.clearPendingInput?.(message.routeKey) ?? 0;
   if (!binding) {
+    options.approvals.cancelRoute(message.routeKey, "会话已解绑");
     const preparing = options.routeQueue.hasWorker(message.routeKey);
     options.routeQueue.abortRoute(message.routeKey);
     options.routeQueue.clearQueued(message.routeKey);
@@ -42,6 +43,7 @@ export async function handleStopCommand(
   const workerRunning = options.routeQueue.hasWorker(message.routeKey);
   const clearedSteers = options.routeSteering.clearRouteState(message.routeKey);
   if (!workerRunning && status.type !== "running" && status.type !== "waiting_approval" && status.type !== "waiting_input") {
+    options.approvals.cancelRoute(message.routeKey, "任务已结束");
     await options.delivery.sendText(target, [
       "当前没有正在运行的 Codex 任务。",
       clearedSteers > 0 ? `已清空 ${clearedSteers} 条待投递补充消息。` : undefined,

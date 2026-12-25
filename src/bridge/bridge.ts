@@ -378,7 +378,9 @@ export class Bridge {
           sessionFlow: this.sessionFlow,
           pendingMedia: this.pendingMedia,
           delivery: this.delivery,
-          waitingHint: (route) => this.pendingInput.waitingHint(route),
+          waitingHint: (route) => this.approvals.open(route).length
+            ? "仍有待处理审批。请按原提示处理，或用 /stop 停止整个任务。"
+            : this.pendingInput.waitingHint(route),
           cancelCompactConfirmation: (routeKey) => this.cancelCompactConfirmation(routeKey),
         }, message, target),
         whoami: (message) => isFeishuGroupMessage(message)
@@ -844,7 +846,7 @@ export class Bridge {
     const message = action.message;
     const pending = this.approvals.get(action.approvalKey);
     if (this.stopping || !this.routeTrustGate.isTrusted(message) || !pending
-      || pending.routeKey !== message.routeKey || (pending.presentation && pending.presentation.phase !== "ready") ||
+      || pending.routeKey !== message.routeKey || pending.presentation?.phase !== "ready" ||
       pending.sessionId !== this.state.getBinding(message.routeKey)?.sessionId) {
       return {status:"rejected",text:"审批已失效或不属于当前会话。"};
     }

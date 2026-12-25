@@ -102,3 +102,15 @@ test("Weixin cancel stops the whole turn and leaves no next prompt", async t => 
   assert.equal(prompts().length, 1);
   assert.deepEqual(codex.resolvedApprovals, [{ approvalKey: "alpha", decision: "cancel" }]);
 });
+
+test("a pending approval survives /cancel but /stop invalidates all its queued siblings", async t => {
+  const { approvals, codex, send, channel, prompts } = await approvalsFixture(t);
+  await send("/cancel");
+  assert.match(channel.sentMessages.at(-1)!.text, /按原提示处理/);
+  assert.equal(approvals.open().length, 3);
+  await send("/stop");
+  await send("/ok");
+  assert.equal(approvals.open().length, 0);
+  assert.equal(prompts().length, 1);
+  assert.equal(codex.resolvedApprovals.length, 0);
+});
