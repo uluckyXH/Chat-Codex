@@ -292,13 +292,19 @@ The command table below covers **Weixin and Feishu DMs**. See [Feishu Group Chat
 
 Use the default `codex app-server` mode for two-way input. Optional questions let work continue. In Weixin and Feishu DMs, follow the prompt to reply with `2` for the second option or `1 2` to choose the first option for question one and the second for question two. If several sets are open or you just answered another set, quote the relevant message when prompted.
 
-For a single open-ended question, type your answer directly when prompted. Numbers and percentages are sent as written. If you send a screenshot alone, follow it with a short caption so Codex receives both together. Direct text answers and multi-question numeric replies are available on `main`. On npm `0.2.0`, follow the instructions shown in the message.
+You can reply with a unique option label or type your answer to a single open-ended question. Numbers and percentages are sent as written. For several text questions or a mix of choices and text, send **one message with one line per question**. Use `跳过` on a line to skip that question when offered. Feishu forms accept custom answers directly. Text entered alongside a selected option is a note.
+
+These shortcuts and the approval queue are available on `main`. On npm `0.2.0`, follow the prompts shown by your installed version.
+
+If you send a screenshot alone, follow it with a caption or a task using `/plan`, `/code` or `/sendfile`. Switching sessions clears attachments staged for the previous session. During `/resume` selection, `1`, `/use 1` and `/resume 1` all select the first item on the page you are viewing.
 
 For blocking questions, use `/a2` to choose the second option, `/a0` to skip, or `/a 2 1 3` to answer three questions together. Use `/q` to review pending questions. When a question includes a selector, copy the full command from its prompt.
 
 Feishu supports buttons, multi-question forms, plan actions and single-use group approvals. Subscribe to `card.action.trigger` for button callbacks. Set `CHAT_CODEX_FEISHU_QUESTION_CARDS=0` to use text for questions and controls. Mandatory human decisions require fresh approval each time.
 
-On `main`, network approvals show the target host, protocol and port when provided. The prompt also lists any extra network and file permissions the command requests. Use `/status full` in a DM to review the latest pending request. If Chat-Codex cannot interpret the target or permission scope, check Codex locally. Feishu buttons and text shortcuts reflect the decisions available for that request.
+Weixin presents one approval at a time. Review it and send `/ok` or `/no` on its own. Wait for the next prompt before replying again. Use `/status` for the queue size and `/status full` for the current request. Feishu keeps separate cards that you can handle in any order. With several pending requests, click the relevant card, quote the matching message or use the exact command offered for that item.
+
+Network approvals show the target host, protocol and port when provided. The prompt also lists extra network and file permissions. If Chat-Codex cannot interpret the target or permission scope, check Codex locally.
 
 Long replies are paginated. Answers over eight parts can be delivered as a Markdown file when permitted. Use `/retry <id>` in the original chat and session to resend unfinished parts. Check for duplicates before confirming an uncertain delivery. Failed replies expire after 30 minutes or a restart. Weixin can recover undispatched ordinary messages from an encrypted local journal when the original trusted session still matches.
 
@@ -317,12 +323,13 @@ Long replies are paginated. Answers over eight parts can be delivered as a Markd
 | `/whoami` | Show current channel, route, sender, and conversation identity |
 | `/debug` | Show debug state |
 | `/stop` | Stop the running Codex turn for the current route |
-| `/OK` | Approve the latest pending approval for the current route |
+| `/cancel` | Exit session selection, cancel a compaction confirmation or clear staged attachments |
+| `/OK` | Approve the current identified request once |
 | `/P` | Approve for this session only when the server allows it in a private chat |
-| `/NO` | Decline the latest request and let the turn continue. If cancellation is the only negative choice, this stops the turn. |
-| `/permission` | Show current session permission |
+| `/NO` | Decline the selected request. If cancellation is the only negative choice, this stops the turn. |
+| `/permission` | Show permission mode and scope. Switch while idle. With no bound session, the setting affects future sessions. |
 | `/permission approval` | Switch back to approval mode |
-| `/permission approve-for-me confirm` | Switch to auto-review approval mode |
+| `/permission auto confirm` | Enable auto-review where supported. Also accepts `/permission approve-for-me confirm` |
 | `/permission full confirm` | Switch to full permission mode |
 | `/plan` / `/plan <task>` | Enter plan mode, or run a task in plan mode |
 | `/code` / `/code <task>` | Enter code mode, or run a task in code mode |
