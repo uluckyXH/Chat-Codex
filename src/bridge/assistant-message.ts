@@ -27,6 +27,12 @@ export function numberedOptions(options: string[]): string[] {
   );
 }
 
+/** Accept the words behind a consistent "1、" list, retaining the original label on submit. */
+export function optionNames(options: string[]): string[] {
+  const ordered = optionNumbering(options) === "ordered";
+  return options.map((value) => ordered ? value.trim().replace(listPrefix, "") : value.trim());
+}
+
 /** The CLI mirrors the structured questions as a bullet list in the same item. */
 export function questionContext(message: CodexAssistantMessage): string {
   const normalize = (value: string) => value.replace(/\r\n?/g, "\n").trim();

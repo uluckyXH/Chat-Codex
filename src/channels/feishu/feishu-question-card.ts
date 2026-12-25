@@ -36,7 +36,7 @@ function quickChoices(sheet: ChannelQuestion) {
 export function buildQuestionCard(sheet: ChannelQuestion, group: boolean) {
   const { ref, questions, blocking, replyHint } = sheet;
   const status = blocking ? "任务已暂停，等待回答" : "任务继续执行，可以不答";
-  const elements = [paragraph(replyHint ? status : `${status} · Q${ref}`)];
+  const elements = [paragraph(status)];
   if (sheet.context) elements.push(paragraph(sheet.context));
   const fields: Element[] = [];
   const quick = quickChoices(sheet);
@@ -58,13 +58,15 @@ export function buildQuestionCard(sheet: ChannelQuestion, group: boolean) {
       fields.push(title);
       if (q.options.length) {
         fields.push(paragraph(q.options.map((o) => [o.label, o.description].filter(Boolean).join(" · ")).join("\n")));
+      }
+      if (q.options.length || questions.length > 1) {
         fields.push({
           tag: "select_static",
           name: `q${index}`,
-          placeholder: plain("请选择"),
+          placeholder: plain(q.options.length ? (q.allowText ? "选一项或直接填写" : "请选择") : "可直接填写，或在这里跳过"),
           options: [
             ...q.options.map((option, i) => ({ text: plain(option.label), value: `o${i + 1}` })),
-            ...(q.allowText ? [{ text: plain("自行填写"), value: "text" }] : []),
+            ...(!q.options.length ? [{ text: plain("填写文字"), value: "text" }] : []),
             { text: plain("跳过本题"), value: "o0" },
           ],
         });
@@ -73,7 +75,7 @@ export function buildQuestionCard(sheet: ChannelQuestion, group: boolean) {
     fields.push({
       tag: "input",
       name: `note${index}`,
-      placeholder: plain(q.allowText ? "填写自己的答案" : "补充说明（可选）"),
+      placeholder: plain(q.allowText ? (q.options.length && !quick ? "自填答案或补充说明" : "填写自己的答案") : "补充说明（可选）"),
     });
   }
   if (fields.length) {
@@ -86,6 +88,12 @@ export function buildQuestionCard(sheet: ChannelQuestion, group: boolean) {
       text: plain(quick ? "提交自填答案" : questions.length === 1 ? "提交回答" : `提交 ${questions.length} 题`),
     });
     elements.push({ tag: "form", name: `cc_form_${ref}`, elements: fields });
+  }
+  if (quick || (questions.length === 1 && !questions[0]!.options.length)) {
+    elements.push({
+      tag: "button", type: "default", text: plain("跳过本题"),
+      behaviors: [{ type: "callback", value: { action: actionName, ref, option: 0 } }],
+    });
   }
   elements.push(paragraph(replyHint ?? `改用文字请回复 ${group ? "@机器人 " : ""}/q Q${ref} 查看答题命令。`));
   return card(blocking ? "等待回答" : "可选问答", elements, blocking ? "orange" : "blue");
@@ -102,10 +110,10 @@ function answers(sheet: ChannelQuestion, value: Record<string, unknown> | undefi
     const choice = value.option;
     if (
       raw != null ||
-      !quickChoices(sheet) ||
+      (!quickChoices(sheet) && !(choice === 0 && sheet.questions.length === 1 && !sheet.questions[0]!.options.length)) ||
       typeof choice !== "number" ||
       !Number.isSafeInteger(choice) ||
-      choice < 1 ||
+      choice < 0 ||
       choice > sheet.questions[0]!.options.length
     )
       return;
@@ -119,23 +127,19 @@ function answers(sheet: ChannelQuestion, value: Record<string, unknown> | undefi
     const key = `q${i}`;
     const noteKey = `note${i}`;
     const note = fields[noteKey] ?? "";
-    if (typeof note !== "string" || note.length > 4096) return;
+    if (typeof note !== "string" || note.length > 4096) return `第 ${i + 1} 题请填写 4096 字以内的文字。`;
     allowed.add(noteKey);
-    if (!q.options.length || quickChoices(sheet)) {
-      if (!q.allowText || !note.trim()) return;
+    const hasSelect = !quickChoices(sheet) && (q.options.length > 0 || sheet.questions.length > 1);
+    if (hasSelect) allowed.add(key);
+    const selection = fields[key];
+    if (selection == null || selection === "" || selection === "text") {
+      if (!q.allowText || !note.trim()) return `第 ${i + 1} 题还没${q.allowText ? "填写" : "选择"}。`;
       result.push({ value: -1, note });
-    } else {
-      allowed.add(key);
-      const selection = fields[key];
-      if (selection === "text" && q.allowText && note.trim()) result.push({ value: -1, note });
-      else if (
-        typeof selection === "string" &&
-        /^o(?:0|[1-9]\d*)$/.test(selection) &&
-        Number(selection.slice(1)) <= q.options.length
-      ) {
-        result.push({ value: Number(selection.slice(1)), note });
-      } else return;
-    }
+    } else if (hasSelect && typeof selection === "string" && /^o(?:0|[1-9]\d*)$/.test(selection)
+      && Number(selection.slice(1)) <= q.options.length) {
+      if (selection === "o0" && note.trim()) return `第 ${i + 1} 题已选择跳过，请先清空文字或取消跳过。`;
+      result.push({ value: Number(selection.slice(1)), note });
+    } else return `第 ${i + 1} 题的选项无效，请重新选择。`;
   }
   return Object.keys(fields).every((key) => allowed.has(key)) ? result : undefined;
 }
@@ -195,6 +199,7 @@ export class FeishuQuestionCards {
     )
       return expired();
     const selections = answers(sheet, value, action?.form_value);
+    if (typeof selections === "string") return toast(selections);
     if (!selections) return toast("请检查每道题的选项或填写内容。");
     const reason = sheet.submit(
       {

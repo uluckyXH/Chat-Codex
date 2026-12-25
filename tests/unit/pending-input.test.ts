@@ -230,11 +230,97 @@ function asyncQuestions() {
 
 const freeText = [{ title: "还剩多少？", options: [] }];
 
+test("mixed and open-ended sheets accept one line per question and reject shifted input atomically", async () => {
+  const f = asyncQuestions();
+  await f.ask("mixed", [twoQuestions[0]!, ...freeText, { title: "哪一年？", options: [] }]);
+  assert.match(f.texts[0]!, /每题一行.*3 行[\s\S]*选项数字 → 文字 → 文字/);
+  assert.doesNotMatch(f.texts[0]!, /@Q|\/q/);
+  assert.equal(await f.reply("先等等"), false);
+  await f.reply("2\nprivate note");
+  assert.match(f.texts.at(-1)!, /共 3 题，收到 2 行/);
+  assert.doesNotMatch(f.texts.at(-1)!, /private/);
+  await f.reply("2\n\n2027");
+  assert.match(f.texts.at(-1)!, /第 2 行为空/);
+  await f.reply("9\n3 天\n2027");
+  assert.match(f.texts.at(-1)!, /第 1 题/);
+  assert.equal(f.calls.length, 0);
+  await f.reply("2\r\n3 天\r\n2027");
+  assert.deepEqual(JSON.parse(String(f.calls[0]![1]).split("\n")[1]!).map((a: { answer: string }) => a.answer),
+    ["表格", "3 天", "2027"]);
+  assert.match(f.texts.at(-1)!, /已提交 3 题/);
+  const g = asyncQuestions();
+  await g.ask("plain", [...freeText, ...freeText, ...freeText]);
+  await g.reply("1\n跳过\n0");
+  const entries = JSON.parse(String(g.calls[0]![1]).split("\n")[1]!);
+  assert.deepEqual(entries.map((a: { answer: string }) => a.answer), ["1", "0"]);
+  assert.equal(entries[1].questionItemId, JSON.stringify(["request_user_input_async", "plain", 2]));
+  assert.match(g.texts.at(-1)!, /已提交 2 题，跳过 1 题/);
+});
+
+test("literal option labels resolve exactly once and ambiguous duplicates require an index", async () => {
+  for (const answer of ["英文", "2、英文"]) {
+    const f = asyncQuestions();
+    await f.ask("choice", [twoQuestions[1]!]);
+    await f.reply(answer);
+    assert.match(String(f.calls[0]![1]), /"answer":"2、英文"/);
+    assert.equal(f.manager.overview("r"), undefined);
+  }
+  const d = asyncQuestions();
+  await d.ask("duplicates", [{ title: "语言？", options: ["中文", "中文"] }]);
+  await d.reply("中文");
+  assert.match(d.texts.at(-1)!, /歧义/);
+  assert.equal(d.calls.length, 0);
+  await d.reply("2");
+  assert.equal(d.calls.length, 1);
+});
+
+test("skip closes the optional prompt without posting a literal answer or locking later shortcuts", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 100000 });
+  const { ask, reply, calls, texts, manager } = asyncQuestions();
+  await ask("one", freeText);
+  await reply("跳过");
+  assert.match(texts.at(-1)!, /已跳过/);
+  assert.equal(manager.overview("r"), undefined);
+  assert.equal(calls.length, 0);
+  await ask("two");
+  assert.match(texts.at(-1)!, /引用本条/);
+  t.mock.timers.tick(61000);
+  await reply("1 2");
+  assert.equal(calls.length, 1);
+});
+
+test("review lists titles and progress and uses the current question for partial drafts", async () => {
+  const f = asyncQuestions();
+  await f.ask("one", [twoQuestions[0]!, ...freeText]);
+  await f.reply("/a2");
+  await f.reply("/q");
+  assert.match(f.texts.at(-1)!, /已答 1\/2，当前第 2 题[\s\S]*没有预设选项/);
+  await f.ask("two", [twoQuestions[1]!]);
+  await f.reply("/q");
+  assert.match(f.texts.at(-1)!, /已答 1\/2.*还剩多少？[\s\S]*已答 0\/1.*语言？/);
+  await f.reply("/a1 2027", { quotedMessage: { messageId: "mock-1", text: "old" } });
+  assert.match(String(f.calls[0]![1]), /表格.*2027/);
+});
+
+test("numeric notes only count as free text on a text question, never fall through an unknown quote", async () => {
+  const f = asyncQuestions();
+  const input = f.input;
+  input.request.questions.push({ ...input.request.questions[0]!, id: "year", options: [] });
+  await f.manager.start(input);
+  await f.reply("/a1 2 3");
+  assert.match(f.texts.at(-1)!, /每题选一项/);
+  await f.reply("/a1", { quotedMessage: { messageId: "lost", text: "old" } });
+  assert.match(f.texts.at(-1)!, /引用无法对应/);
+  await f.reply("/a1");
+  await f.reply("/a1 3 天");
+  assert.deepEqual(f.codex.answers[0]?.response.answers.year?.answers, ["user_note: 3 天"]);
+});
+
 test("one optional free-text question accepts literal text, amounts, newlines and digits without a selector", async () => {
   for (const answer of ["已用 $12.50，剩余 42%", "第一行\n第二行", "3", "0", "1 2"]) {
     const { ask, reply, texts, calls, codex } = asyncQuestions();
     await ask("free", freeText);
-    assert.match(texts[0]!, /可选问答[\s\S]*还剩多少？\n\n💡 直接回复文字即可。$/);
+    assert.match(texts[0]!, /可选问答[\s\S]*还剩多少？\n\n💡 直接回复文字即可。暂时不答就回「跳过」。$/);
     assert.doesNotMatch(texts[0]!, /\/[aq]|Q[0-9a-f]{10}|选项/);
     assert.equal(await reply(answer), true);
     assert.equal(calls.length, 1);

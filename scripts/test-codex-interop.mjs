@@ -36,6 +36,9 @@ const note = { title: "还有什么补充？" };
 const asyncSheets = {
   async: { questions: [fruit], hint: "直接回复 1、2、3", input: "3", answers: ["3、橙子"] },
   "async-batch": { questions: [format, fruit], hint: "按题序回复数字，例如 1 2", input: "1 2", answers: ["短文", "2、香蕉"] },
+  "async-label": { questions: [fruit], hint: "选项原文", input: "香蕉", answers: ["2、香蕉"] },
+  "async-lines": { questions: [note, { title: "哪一年？" }], hint: "每题一行", input: "写给用户\n2027", answers: ["写给用户", "2027"] },
+  "async-mixed": { questions: [format, note], hint: "每题一行", input: "2\n3 天", answers: ["表格", "3 天"] },
   "async-text": { questions: [note], hint: "直接回复文字即可", input: "还剩 42%", answers: ["还剩 42%"] },
 };
 const summaries = ["核对当前协议。", "整理这次变更。", "检查测试结果。", "准备最终说明。"];
@@ -257,7 +260,7 @@ async function conversation(name) {
       assert.doesNotMatch(prompt, /\/[aq]|Q[0-9a-f]{10}/);
       await until(() => !!release, "continuing turn");
       await channel.emitText(sheet.input);
-      await until(() => texts().some((s) => s.includes("已提交 Codex 输入")), "async submission");
+      await until(() => texts().some((s) => s.includes(`已提交 ${sheet.questions.length} 题`)), "async submission");
       release();
     }
     await until(() => texts().some((s) => s === "done-" + name), name + " result");

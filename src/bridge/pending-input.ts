@@ -3,10 +3,11 @@ import { randomBytes } from "node:crypto";
 import type { ChannelMessage, ChannelTarget } from "../protocol/channel.js";
 import type { BridgeDelivery } from "./delivery.js";
 import { asyncAnswerText, assistantQuestionRequest } from "../codex/async-questions.js";
+import { withCodexInputText, type CodexTurnInput } from "../codex/input.js";
 import {
   answerFor,
   choices,
-  numberReplyError,
+  shortcutSelections,
   parseAnswer,
   questionText,
   replyShortcut,
@@ -90,6 +91,24 @@ export class BridgePendingInputManager {
 
   has(routeKey: string): boolean {
     return this.pendingByRoute.has(routeKey);
+  }
+
+  overview(route: string): string | undefined {
+    const groups = this.sheets(route);
+    if (!groups.length) return;
+    const required = this.pendingByRoute.has(route);
+    const optional = groups.length - Number(required);
+    const counts = [required && "有问题等待回答", optional && `可选问答 ${optional} 组`].filter(Boolean);
+    return `${counts.join(" · ")}  /q 重看`;
+  }
+
+  waitingHint(route: string): string | undefined {
+    const item = this.pendingByRoute.get(route);
+    if (item) {
+      const choices = item.request.questions[item.currentQuestionIndex]?.options.length;
+      return `Codex 正在等待你的${choices ? "选择。请按提示回复 /a1 等选项命令" : "回答。请发 /a1 后接文字"}。用 /a0 跳过本题，/stop 停止任务。`;
+    }
+    if (this.optionalByRoute.get(route)?.size) return "当前有可选问答，任务仍在继续。发 /q 重看，按提示跳过。";
   }
 
   async presentAssistant(
@@ -196,15 +215,36 @@ export class BridgePendingInputManager {
     return [...(blocking ? [blocking] : []), ...(this.optionalByRoute.get(route)?.values() ?? [])];
   }
 
+  /** Staging an image does not answer anything. The caption must still target the same question. */
+  mediaQuestion(message: ChannelMessage): string | undefined {
+    const route = message.routeKey;
+    if (this.options.hasApproval?.(route) || message.quotedMessage?.conflictingIds) return;
+    const items = this.sheets(route);
+    const quote = message.quotedMessage;
+    const item = quote ? items.find(s => quote.messageId && s.receipts.has(quote.messageId))
+      : items.length === 1 && !this.recentlyResolved(route) ? items[0] : undefined;
+    if (item?.displayed && !item.resolving && item.shortcut?.kind === "text" && this.allowed(item, message)) return item.ref;
+  }
+
+  async submitMedia(message: ChannelMessage, ref: string, caption: string, input: CodexTurnInput): Promise<boolean> {
+    if (ref !== this.mediaQuestion(message)) return false;
+    const item = this.optionalByRoute.get(message.routeKey)?.get(ref);
+    if (!item || !caption.trim()) return false;
+    const result = this.select(item, message, [{ value: -1, note: caption }], 0, input);
+    if (typeof result === "string") return false;
+    await result;
+    return true;
+  }
+
   private async present(state: PendingInputState, all: boolean): Promise<void> {
     const route = state.routeKey;
     let shortcut: ReplyShortcut | undefined;
-    if (all && !state.owner && !this.options.hasApproval?.(route)) {
-      const unique = this.sheets(route).length === 1 && !this.recentlyResolved(route);
+    const unique = this.sheets(route).length === 1 && !this.recentlyResolved(route);
+    if (all && !state.owner && !this.options.hasApproval?.(route) && this.options.canUseShortcut?.(route) !== false) {
       shortcut = replyShortcut(state, unique ? "direct" : "quote");
     }
     const replyHint = shortcut && shortcutHint(state, shortcut, state.displayed);
-    const text = questionText(state, all, replyHint);
+    const text = questionText(state, all, replyHint, unique && state.target.conversation.kind === "direct");
     try {
       const card = !state.displayed
         ? await this.delivery.sendQuestion(state.target, {
@@ -280,7 +320,8 @@ export class BridgePendingInputManager {
     const sheets = this.sheets(route);
     const blocking = this.pendingByRoute.get(route);
     const quote = message.quotedMessage?.messageId;
-    const quoted = quote ? sheets.find((s) => s.receipts.has(quote)) : undefined;
+    const matches = quote ? sheets.filter((s) => s.receipts.has(quote)) : [];
+    const quoted = matches.length === 1 ? matches[0] : undefined;
     const respond = async (text: string) => {
       await this.delivery.sendText(target, text);
       return true;
@@ -293,49 +334,45 @@ export class BridgePendingInputManager {
     if (closed && closed.expiresAt > Date.now() && (command || numeric || (plain && closed.textReply))) {
       return respond(`${interactionHeader("expired")}\n请用 /q 查看当前待答问题。`);
     }
+    if (message.quotedMessage && command && command.type !== "review" && (!quoted || message.quotedMessage.conflictingIds)) {
+      return respond("引用无法对应当前问题，本次未提交。请用 /q 重看后再回答。");
+    }
     if (plain && sheets.length && !this.options.hasApproval?.(route) && this.options.canUseShortcut?.(route) !== false) {
-      // An unknown or ID-less quote must never target a different live question.
       const sheet = message.quotedMessage ? quoted : sheets.length === 1 ? sheets[0] : undefined;
-      const values = numeric ? text.split(/\s+/).map(Number) : undefined;
-      if (
-        values && !message.quotedMessage && sheets.length > 1 &&
-        sheets.some((s) => s.shortcut?.kind === "numbers" && s.request.questions.length === values.length)
-      ) {
-        return respond("有多组待答问题，请引用要回答的那条消息再回复数字。用 /q 查看待答问题。");
+      if (!sheet && !message.quotedMessage && sheets.length > 1 && sheets.some(s => s.shortcut) &&
+          (numeric || text === "跳过" || text.includes("\n"))) {
+        return respond("有多组待答问题，请引用要回答的那条消息再回复。用 /q 查看待答问题。");
       }
-      if (sheet?.displayed && sheet.shortcut?.kind === "text") {
-        // A numeric amount or year is still literal text on an open-ended question.
-        if (quoted || (sheet.shortcut.mode === "direct" && !this.recentlyResolved(route))) {
-          command = { type: "one", ref: sheet.ref, selection: { value: -1, note: text } };
+      if (sheet?.displayed && sheet.shortcut && !message.quotedMessage?.conflictingIds) {
+        const selections = shortcutSelections(sheet, sheet.shortcut.kind, text, !!quoted);
+        if (selections && !quoted && this.recentlyResolved(route)) {
+          return respond("请引用要回答的那条消息再回复，或用 /q 重看。");
         }
-      } else if (values && sheet?.displayed && sheet.shortcut?.kind === "numbers") {
-        const { questions } = sheet.request;
-        // Keep unrelated single numbers available for ordinary conversation.
-        if (!quoted && values.length === 1 && (questions.length !== 1 || !questions[0]?.options[values[0]! - 1])) {
-          return false;
-        }
-        if (!quoted && (sheet.shortcut.mode === "quote" || this.recentlyResolved(route))) {
-          return respond("请引用要回答的那条消息再回复数字，或用 /q 重看。");
-        }
-        command = { type: "batch", ref: sheet.ref, selections: values.map((value) => ({ value })) };
+        if (typeof selections === "string") return respond(selections);
+        if (selections) command = { type: "batch", ref: sheet.ref, selections };
       }
     }
     if (!command) {
       if (!blocking || input.commandName) return false;
-      return respond(
-        "Codex 正在等待你的选择。请按上一条提示回复 /a1、/a2，或 /a0 跳过这个问题；如需停止整个任务，请回复 /stop。",
-      );
+      return respond(this.waitingHint(route)!);
     }
     if (command.type === "invalid") return respond("每题选一项。请按题目中的示例回复，或用 /q 重看。");
+    if (command.type === "review" && !command.ref && !sheets.length) return respond("当前没有待答问题。");
     const ref = command.ref;
     if (command.type === "review" && !ref && !quoted && sheets.length > 1) {
       return respond(
         sheets
-          .map((s) => `/q Q${s.ref} · ${s.selector ? "可选问答" : "等待回答"} · ${s.request.questions.length} 题`)
+          .map((s) => {
+            const title = s.request.questions[s.currentQuestionIndex]!.question.replace(/\s+/g, " ").slice(0, 48);
+            return `${s.selector ? "可选" : "等待"} · 已答 ${Object.keys(s.answers).length}/${s.request.questions.length} · 第 ${s.currentQuestionIndex + 1} 题  ${title}\n/q Q${s.ref}`;
+          })
           .join("\n"),
       );
     }
-    const pending = ref ? sheets.find((s) => s.ref === ref) : (quoted ?? (command.type === "review" ? sheets[0] : blocking));
+    if (!ref && !quoted && sheets.length > 1) return respond("有多组问题，请引用原题，或用 /q 选择要回答的题组。");
+    const sole = sheets.length === 1 ? sheets[0] : undefined;
+    const implicit = command.type === "review" || (sole?.assistant && target.conversation.kind === "direct");
+    const pending = ref ? sheets.find((s) => s.ref === ref) : quoted ?? (implicit ? sole : blocking);
     if (!pending || (quoted && quoted !== pending)) {
       return respond(
         this.recentlyResolved(route) || ref
@@ -349,12 +386,12 @@ export class BridgePendingInputManager {
       await this.present(pending, true);
       return true;
     }
-    if (command.type === "batch" && !ref && (sheets.length > 1 || target.conversation.kind === "group")) {
+    if (command.type === "batch" && !ref && !quoted && target.conversation.kind === "group") {
       return respond(`请使用 /a@Q${pending.ref} 指定题组。`);
     }
-    if (numeric && command.type === "batch") {
-      const error = numberReplyError(pending, command.selections);
-      if (error) return respond(error);
+    if (command.type === "one" && command.index === undefined && pending.request.questions[pending.currentQuestionIndex]?.options.length &&
+        /^(?:[,，]|\d+(?:\s|,|，|$))/.test(command.selection.note ?? "")) {
+      return respond("每题选一项。多题请在 /a 后加空格，按题序写数字。");
     }
     if (message.id && pending.seen.has(message.id)) return true;
     const result = this.select(
@@ -387,6 +424,7 @@ export class BridgePendingInputManager {
     message: ChannelMessage,
     selections: Selection[],
     index?: number,
+    media?: CodexTurnInput,
   ): Promise<void> | string {
     const { questions } = pending.request;
     if (index === undefined && selections.length !== questions.length) return `请按顺序回答全部 ${questions.length} 题。`;
@@ -394,13 +432,13 @@ export class BridgePendingInputManager {
     for (const [offset, value] of selections.entries()) {
       const i = index ?? offset;
       const answer = answerFor(pending, i, value);
-      if (typeof answer === "string") return `第 ${i + 1} 题 · ${answer} 请用 /q Q${pending.ref} 重看。`;
+      if (typeof answer === "string") return `第 ${i + 1} 题 · ${answer} 请用 /q 重看。`;
       answers.set(questions[i]!.id, answer);
     }
     pending.owner = message.sender.id;
     for (const [key, answersForKey] of answers) pending.answers[key] = { answers: answersForKey };
     const next = questions.findIndex((q) => !Object.hasOwn(pending.answers, q.id));
-    if (next < 0) return this.complete(pending);
+    if (next < 0) return this.complete(pending, media);
     pending.shortcut = undefined;
     pending.currentQuestionIndex = next;
     return this.present(pending, false);
@@ -413,7 +451,7 @@ export class BridgePendingInputManager {
     if (optional) {
       this.clearPending(optional);
       this.markRecentlyResolved(routeKey);
-      if (optional.resolving) await this.delivery.sendText(optional.target, "已提交 Codex 输入。");
+      if (optional.resolving) await this.delivery.sendText(optional.target, submissionText(optional));
       return;
     }
     const pending = this.pendingByRoute.get(routeKey);
@@ -421,7 +459,7 @@ export class BridgePendingInputManager {
       this.clearPending(pending);
       await this.delivery.sendText(
         pending.target,
-        pending.resolving ? "已提交 Codex 输入。" : "Codex 已在 app-server 侧解决该输入请求。",
+        pending.resolving ? submissionText(pending) : "Codex 已在 app-server 侧解决该输入请求。",
       );
       await this.startNextQueued(routeKey);
       return;
@@ -490,7 +528,7 @@ export class BridgePendingInputManager {
     this.closedReceipts.clear();
   }
 
-  private async complete(pending: PendingInputState): Promise<void> {
+  private async complete(pending: PendingInputState, media?: CodexTurnInput): Promise<void> {
     pending.resolving = true;
     diagnostic("interaction.submit", { route: pending.routeKey });
     const routeKey = pending.routeKey;
@@ -498,7 +536,7 @@ export class BridgePendingInputManager {
     try {
       if (pending.assistant) {
         const answer = asyncAnswerText(pending.request, response);
-        if (answer) await this.codex.steer!(pending.request.sessionId, answer, pending.request.turnId);
+        if (answer) await this.codex.steer!(pending.request.sessionId, media ? withCodexInputText(media, answer) : answer, pending.request.turnId);
       } else {
         await this.codex.resolveUserInput!(pending.request.adapterRequestId, response);
       }
@@ -517,7 +555,7 @@ export class BridgePendingInputManager {
     if (!stillPending) return;
     this.clearPending(pending, "submitted");
     this.markRecentlyResolved(routeKey);
-    await this.delivery.sendText(pending.target, "已提交 Codex 输入。");
+    await this.delivery.sendText(pending.target, submissionText(pending));
     if (pending.selector === undefined) await this.startNextQueued(routeKey);
   }
 
@@ -593,6 +631,13 @@ export class BridgePendingInputManager {
     this.recentlyResolvedByRoute.delete(routeKey);
     return false;
   }
+}
+
+function submissionText(sheet: QuestionSheet): string {
+  const total = sheet.request.questions.length;
+  const answered = Object.values(sheet.answers).filter(answer => answer.answers.length).length;
+  if (!answered) return sheet.request.isBlocking === false ? "已跳过，任务继续执行。" : "已跳过，Codex 将继续处理。";
+  return `已提交 ${answered} 题${answered < total ? `，跳过 ${total - answered} 题` : ""}。`;
 }
 
 function responseWithEmptyAnswers(

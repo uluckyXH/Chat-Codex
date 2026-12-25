@@ -8,6 +8,7 @@ export interface CancelCommandOptions {
   sessionFlow: BridgeSessionFlow;
   pendingMedia: PendingMediaManager;
   delivery: BridgeDelivery;
+  waitingHint?(route: string): string | undefined;
   cancelCompactConfirmation?(routeKey: string): boolean;
 }
 
@@ -31,5 +32,5 @@ export async function handleCancelCommand(
     await options.delivery.sendText(target, cancelledPendingMediaText(cancelledMedia));
     return;
   }
-  await options.delivery.sendText(target, "当前没有需要取消的操作。");
+  await options.delivery.sendText(target, options.waitingHint?.(message.routeKey) ?? "当前没有需要取消的操作。");
 }

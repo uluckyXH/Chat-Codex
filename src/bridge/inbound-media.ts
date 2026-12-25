@@ -8,6 +8,7 @@ export const PENDING_MEDIA_MAX_ATTACHMENTS = 5;
 export interface PendingRouteMedia {
   routeKey: string;
   sessionId?: string;
+  questionRef?: string;
   attachments: ChannelAttachment[];
   createdAt: number;
   sourceMessageIds: string[];
@@ -43,8 +44,7 @@ export class PendingMediaManager {
     this.maxAttachments = options.maxAttachments ?? PENDING_MEDIA_MAX_ATTACHMENTS;
   }
 
-  add(routeKey: string, attachments: ChannelAttachment[], messageId: string, sessionId?: string): AddPendingMediaResult {
-    this.pruneExpired(routeKey);
+  add(routeKey: string, attachments: ChannelAttachment[], messageId: string, sessionId?: string, questionRef?: string): AddPendingMediaResult {
     this.onBinding(routeKey, sessionId);
     const existing = this.pending.get(routeKey);
     const current = existing?.attachments ?? [];
@@ -55,6 +55,7 @@ export class PendingMediaManager {
       this.pending.set(routeKey, {
         routeKey,
         sessionId,
+        questionRef: existing && existing.questionRef !== questionRef ? undefined : questionRef,
         attachments: [...current, ...accepted],
         createdAt: existing?.createdAt ?? this.now(),
         sourceMessageIds: [...(existing?.sourceMessageIds ?? []), messageId],
@@ -65,6 +66,11 @@ export class PendingMediaManager {
       rejected,
       total: this.pending.get(routeKey)?.attachments.length ?? current.length,
     };
+  }
+
+  questionRef(routeKey: string): string | undefined {
+    this.pruneExpired(routeKey);
+    return this.pending.get(routeKey)?.questionRef;
   }
 
   onBinding(routeKey: string, sessionId?: string): number {

@@ -232,7 +232,7 @@ for (const group of [false, true]) {
       await waitFor(() => index === 0
         ? f.factory.client.replyPayloads.some((p) => p.data.msg_type === "interactive" && p.data.content.includes("问题 1/3"))
         : f.factory.client.sentTexts().some((text) => text.includes(`问题 ${index + 1}/3`)));
-      await f.emit(answer, "om_bot_question");
+      await f.emit(answer, "om_reply");
     }
     await f.bridge.waitForIdle();
     assert.deepEqual(codex.response?.answers, {
@@ -269,6 +269,31 @@ for (const via of ["chat", "form"]) {
     assert.match(codex.submissions[0]!, /"question":"备注？","answer":"中文说明"/);
   });
 }
+
+test("Feishu mixed form keeps the draft on error, accepts typed choices and skips text questions", async t => {
+  const codex = new AsyncQuestionsCodex([
+    { title: "格式？", options: ["表格", "短文"] }, { title: "补充？", options: [] }, { title: "截止？", options: [] },
+  ]);
+  const f = await fixture(t, { codex });
+  await f.emit("开始提问");
+  const getCard = () => f.factory.client.replyPayloads.find(p => p.data.msg_type === "interactive")?.data.content;
+  await waitFor(() => !!getCard());
+  assert.match(getCard()!, /每题一行/);
+  const form = JSON.parse(getCard()!).body.elements.find((el: { tag: string }) => el.tag === "form");
+  const submit = (fields: Record<string, string>) => f.factory.dispatcher.emitCardAction(sampleFeishuCardActionEvent({
+    app_id: "cli_test", operator: { open_id: "ou_member" }, context: { open_chat_id: f.conversationId },
+    action: { name: undefined, value: undefined, form_name: form.name, form_value: fields },
+  }));
+  const values = { note0: "长文", q1: "o0" };
+  const error = await submit(values);
+  assert.match(JSON.stringify(error), /第 3 题/);
+  assert.doesNotMatch(JSON.stringify(error), /"card"/);
+  assert.equal(codex.submissions.length, 0);
+  await submit({ ...values, note2: "3 天" });
+  await waitFor(() => !!codex.submissions.length);
+  assert.match(codex.submissions[0]!, /"answer":"长文".*"answer":"3 天"/);
+  assert.doesNotMatch(codex.submissions[0]!, /补充？/);
+});
 
 test("Feishu DM keeps the form and accepts the displayed numbers as a reply to the card", async (t) => {
   const codex = new AsyncQuestionsCodex();

@@ -336,6 +336,7 @@ export class Bridge {
       isRouteBusy: (routeKey) => this.routeQueue.isRouteBusy(routeKey),
       routeSteerPendingCount: (routeKey) => this.routeSteering.pendingCount(routeKey),
       pendingMediaCount: (routeKey) => this.pendingMedia.count(routeKey),
+      questionOverview: (route) => this.pendingInput.overview(route),
       compactStateForRoute: (routeKey) => this.compactStateForRoute(routeKey),
       collaborationModeForRoute: (routeKey, sessionId) => this.collaborationModeForRoute(routeKey, sessionId),
       progressModeFor: (routeKey) => this.progressModeFor(routeKey),
@@ -377,6 +378,7 @@ export class Bridge {
           sessionFlow: this.sessionFlow,
           pendingMedia: this.pendingMedia,
           delivery: this.delivery,
+          waitingHint: (route) => this.pendingInput.waitingHint(route),
           cancelCompactConfirmation: (routeKey) => this.cancelCompactConfirmation(routeKey),
         }, message, target),
         whoami: (message) => isFeishuGroupMessage(message)
@@ -659,7 +661,12 @@ export class Bridge {
       return;
     }
     const promptText = textWithQuotedMessage(message, text);
+    const mediaQuestion = this.pendingMedia.count(message.routeKey)
+      ? this.pendingMedia.questionRef(message.routeKey)
+      : attachments.usable.length ? this.pendingInput.mediaQuestion(message) : undefined;
     const rawInput = await this.taskInput(message, target, promptText, attachments.usable);
+    if (mediaQuestion && typeof rawInput !== "string" &&
+        await this.pendingInput.submitMedia(message, mediaQuestion, text, rawInput)) return;
     const groupPrefixMode = message.conversation.kind === "group" && await this.isRouteExecutionBusyWithoutCompact(message.routeKey)
       ? "supplement"
       : "say";
@@ -880,7 +887,8 @@ export class Bridge {
     target: ChannelTarget,
     attachments: ChannelMessage["attachments"],
   ): Promise<void> {
-    const result = this.pendingMedia.add(message.routeKey, attachments ?? [], message.id, this.state.getBinding(message.routeKey)?.sessionId);
+    const result = this.pendingMedia.add(message.routeKey, attachments ?? [], message.id,
+      this.state.getBinding(message.routeKey)?.sessionId, this.pendingInput.mediaQuestion(message));
     if (result.accepted.length > 0) {
       const exit = this.sessionFlow.cancelSessionSelection(message.routeKey) ? "已退出会话选择。\n" : "";
       const prompt = isFeishuGroupMessage(message)

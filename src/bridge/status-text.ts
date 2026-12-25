@@ -64,6 +64,7 @@ export interface BridgeStatusTextOptions {
   pendingInitialRouteBinding(): InitialRouteBinding | undefined;
   isRouteBusy(routeKey: string): boolean;
   routeSteerPendingCount(routeKey: string): number;
+  questionOverview?(routeKey: string): string | undefined;
   pendingMediaCount(routeKey: string): number;
   compactStateForRoute(routeKey: string): CompactState;
   collaborationModeForRoute(routeKey: string, sessionId?: string): CodexCollaborationMode;
@@ -83,6 +84,7 @@ export class BridgeStatusText {
   private readonly pendingInitialRouteBinding: BridgeStatusTextOptions["pendingInitialRouteBinding"];
   private readonly isRouteBusy: BridgeStatusTextOptions["isRouteBusy"];
   private readonly routeSteerPendingCount: BridgeStatusTextOptions["routeSteerPendingCount"];
+  private readonly questionOverview?: BridgeStatusTextOptions["questionOverview"];
   private readonly pendingMediaCount: BridgeStatusTextOptions["pendingMediaCount"];
   private readonly compactStateForRoute: BridgeStatusTextOptions["compactStateForRoute"];
   private readonly collaborationModeForRoute: BridgeStatusTextOptions["collaborationModeForRoute"];
@@ -102,6 +104,7 @@ export class BridgeStatusText {
     this.pendingInitialRouteBinding = options.pendingInitialRouteBinding;
     this.isRouteBusy = options.isRouteBusy;
     this.routeSteerPendingCount = options.routeSteerPendingCount;
+    this.questionOverview = options.questionOverview;
     this.pendingMediaCount = options.pendingMediaCount;
     this.compactStateForRoute = options.compactStateForRoute;
     this.collaborationModeForRoute = options.collaborationModeForRoute;
@@ -202,7 +205,7 @@ export class BridgeStatusText {
         blocked && "审批待核实，请在本机 Codex 查看，暂勿重复操作。",
         !serial && approvals.length > 0 && `待审批  ${approvals.map(item => item.approvalKey).join("、")}`,
         !blocked && approvals.length > 0 && (group ? "请按群内审批消息核对编号和权限。" : "请在原审批消息中核对操作和可选项。"),
-        sessionStatus.type === "waiting_input" && !group && "/q  重看待答问题",
+        this.questionOverview?.(routeKey) ?? (sessionStatus.type === "waiting_input" && !group && "/q  重看待答问题"),
         !binding && (group ? "请在本机确认群聊绑定。" : pendingInitialBinding
           ? plainStatusLine(formatUnboundSessionForStatus(pendingInitialBinding))
           : "发任务开始，或用 /resume 选择已有会话。"),

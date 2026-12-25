@@ -266,7 +266,7 @@ test("Weixin HTTP receive/send completes three Codex questions with custom text 
     if (String(input).includes("getupdates") && step < answers.length) {
       const current = step++;
       if (current > 0) await waitFor(() => texts().some((text) => text.includes(`问题 ${current}/3`)));
-      return Response.json({ msgs: [{ message_id: String(100 + current), from_user_id: "user", context_token: "ctx", item_list: [{ type: 1, text_item: { text: answers[current] }, ...(current === 3 ? { ref_msg: { message_item: { type: 1, text_item: { text: "/stop 不应进入回答" } } } } : {}) }] }] });
+      return Response.json({ msgs: [{ message_id: String(100 + current), from_user_id: "user", context_token: "ctx", item_list: [{ type: 1, text_item: { text: answers[current] }, ...(current === 3 ? { ref_msg: { svr_id: "18446744073709551001", message_item: { type: 1, text_item: { text: "/stop 不应进入回答" } } } } : {}) }] }] });
     }
     return f.fetch(input, init);
   };
@@ -347,7 +347,7 @@ for (const image of [false, true]) {
     await waitFor(() => texts().includes("答题完成"));
     await bridge.waitForIdle();
     assert.equal(codex.submissions.length, 1);
-    if (image) assert.match(codex.submissions[0]!, /看这张图[\s\S]*screenshot\.png/);
+    if (image) assert.match(codex.submissions[0]!, /"question":"剩余多少？","answer":"看这张图"[\s\S]*screenshot\.png/);
     else assert.match(codex.submissions[0]!, /"question":"剩余多少？","answer":"剩余 42%"/);
   });
 }
