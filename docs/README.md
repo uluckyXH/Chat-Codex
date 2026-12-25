@@ -2,6 +2,10 @@
 
 这个目录存放 Chat-Codex 的设计和执行依据。后续开发时先读本文档，再进入具体需求或技术设计。
 
+## 2026-12-14 · 微信排队审批与多题回复设计
+
+[简化问答和审批](2026-12-14-chat-replies-and-approvals.zh-CN.md)记录已确认、待开发的交互。微信一次展示一项审批，直接回 `/ok` 或 `/no`。飞书保留独立卡片。多道文字题按题序换行，一条消息提交。
+
 ## 2026-12-13 · Chat-Codex v0.2.0
 
 [发布说明](releases/v0.2.0.zh-CN.md) · [npm 安装包](https://www.npmjs.com/package/chat-codex/v/0.2.0) · [发布验证](../reports/tests/2026-12-13-release-0.2.0.md)
