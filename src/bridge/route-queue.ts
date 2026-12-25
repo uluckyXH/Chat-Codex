@@ -249,6 +249,10 @@ export class BridgeRouteQueue {
       },
     });
     if (signal.aborted) return;
+    if (target.context?.mediaSessionId && target.context.mediaSessionId !== session.id) {
+      await this.delivery.sendText(target, "会话已变更，带附件的任务未发送。请在目标会话重新发送附件。");
+      return;
+    }
     target = { ...target, context: { ...target.context, sessionId: session.id } };
     diagnostic("session.ready", { session: session.id });
     for (const stale of staleBindingsCleared) {

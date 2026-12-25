@@ -182,6 +182,9 @@ export class BridgeRouteSteering {
       throw new Error("Codex adapter does not support steer for this route");
     }
     batch = batch.flatMap((item) => {
+      if (item.target.context?.mediaSessionId && item.target.context.mediaSessionId !== binding.sessionId) {
+        throw new Error("附件对应的会话已变更");
+      }
       const input = this.preparePrompt ? this.preparePrompt(item.message, item.input) : item.input;
       return input === undefined ? [] : [{ ...item, input }];
     });

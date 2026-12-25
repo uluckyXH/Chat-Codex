@@ -89,7 +89,7 @@ export function formatSessionDirectoryPage(page: SessionDirectoryPage, options: 
     });
   }
 
-  lines.push("", "直接回复编号查看该目录下的 session；回复 `n` 下一页，`p` 上一页；回复“取消”退出。");
+  if (page.totalItems) lines.push("", "直接回复编号查看该目录下的 session；回复 `n` 下一页，`p` 上一页；回复“取消”退出。");
   return lines.join("\n").trimEnd();
 }
 

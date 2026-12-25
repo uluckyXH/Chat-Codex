@@ -16,12 +16,14 @@ export async function handleCancelCommand(
   message: ChannelMessage,
   target: ChannelTarget,
 ): Promise<void> {
+  const kept = options.pendingMedia.count(message.routeKey);
+  const reminder = kept ? `\n仍有 ${kept} 个暂存附件。再发 /cancel 可清空。` : "";
   if (options.cancelCompactConfirmation?.(message.routeKey)) {
-    await options.delivery.sendText(target, "已取消本次上下文压缩确认。");
+    await options.delivery.sendText(target, "已取消本次上下文压缩确认。" + reminder);
     return;
   }
   if (options.sessionFlow.cancelSessionSelection(message.routeKey)) {
-    await options.delivery.sendText(target, "已退出切换会话。");
+    await options.delivery.sendText(target, "已退出切换会话。" + reminder);
     return;
   }
   const cancelledMedia = options.pendingMedia.cancel(message.routeKey);

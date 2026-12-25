@@ -7,6 +7,7 @@ export const PENDING_MEDIA_MAX_ATTACHMENTS = 5;
 
 export interface PendingRouteMedia {
   routeKey: string;
+  sessionId?: string;
   attachments: ChannelAttachment[];
   createdAt: number;
   sourceMessageIds: string[];
@@ -42,8 +43,9 @@ export class PendingMediaManager {
     this.maxAttachments = options.maxAttachments ?? PENDING_MEDIA_MAX_ATTACHMENTS;
   }
 
-  add(routeKey: string, attachments: ChannelAttachment[], messageId: string): AddPendingMediaResult {
+  add(routeKey: string, attachments: ChannelAttachment[], messageId: string, sessionId?: string): AddPendingMediaResult {
     this.pruneExpired(routeKey);
+    this.onBinding(routeKey, sessionId);
     const existing = this.pending.get(routeKey);
     const current = existing?.attachments ?? [];
     const capacity = Math.max(0, this.maxAttachments - current.length);
@@ -52,6 +54,7 @@ export class PendingMediaManager {
     if (accepted.length > 0) {
       this.pending.set(routeKey, {
         routeKey,
+        sessionId,
         attachments: [...current, ...accepted],
         createdAt: existing?.createdAt ?? this.now(),
         sourceMessageIds: [...(existing?.sourceMessageIds ?? []), messageId],
@@ -62,6 +65,16 @@ export class PendingMediaManager {
       rejected,
       total: this.pending.get(routeKey)?.attachments.length ?? current.length,
     };
+  }
+
+  onBinding(routeKey: string, sessionId?: string): number {
+    this.pruneExpired(routeKey);
+    const record = this.pending.get(routeKey);
+    if (!record) return 0;
+    // A new chat may receive its first image before it has ever had a session.
+    if (!record.sessionId) record.sessionId = sessionId;
+    if (record.sessionId === sessionId) return 0;
+    return this.clear(routeKey);
   }
 
   removeWhere(routeKey: string, predicate: (attachment: ChannelAttachment) => boolean): number {
@@ -163,19 +176,10 @@ export function codexInputFromTextAndAttachments(text: string, attachments: read
 }
 
 export function pendingMediaPromptText(count: number): string {
-  if (count <= 1) {
-    return [
-      "【Chat-Codex中间件提醒】",
-      "已收到 1 个附件。你想让 Codex 如何处理这个附件？",
-      "请直接回复你的要求，例如：解释图片、提取文字、总结文件、检查 UI 问题、根据截图定位代码问题。",
-      "发送 /cancel 可取消本次附件。",
-    ].join("\n");
-  }
   return [
     "【Chat-Codex中间件提醒】",
-    `已收到 ${count} 个附件。你想让 Codex 如何处理这些附件？`,
-    "请直接回复你的要求；我会把这些附件和你的说明一起交给 Codex。",
-    "发送 /cancel 可取消本次附件。",
+    `已收到 ${count} 个附件，尚未发送给 Codex。`,
+    "再发一句说明即可一起发送。取消附件请发 /cancel。",
   ].join("\n");
 }
 

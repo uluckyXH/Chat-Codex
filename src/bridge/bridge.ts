@@ -247,6 +247,7 @@ export class Bridge {
       timeoutMs: options.requestUserInputTimeoutMs,
     });
     this.sessionFlow = new BridgeSessionFlow({
+      onBinding: (route, sessionId) => this.pendingMedia.onBinding(route, sessionId),
       codex: this.codex,
       state: this.state,
       delivery: this.delivery,
@@ -383,6 +384,7 @@ export class Bridge {
           : this.statusTextRenderer.whoamiText(message),
         debug: (message) => this.statusTextRenderer.debugText(message),
         collaborationMode: (message, target, mode, rawText, commandName) => handleCollaborationModeCommand({
+          prepareTask: (text) => this.prepareCommandTask(message, target, text, commandName),
           codex: this.codex,
           delivery: this.delivery,
           routeQueue: this.routeQueue,
@@ -424,6 +426,7 @@ export class Bridge {
           registry: this.feishuGroupMembers,
         }, message, target, args),
         sendFile: (message, target, rawText) => handleSendFileCommand({
+          prepareTask: (text) => this.prepareCommandTask(message, target, text, "sendfile"),
           delivery: this.delivery,
           routeQueue: this.routeQueue,
         }, message, target, rawText),
@@ -560,6 +563,8 @@ export class Bridge {
     this.state.recordRouteMessage(message);
     const trust = await this.routeTrustGate.handle(message, target);
     if (trust.action === "handled") return;
+    const clearedMedia = this.pendingMedia.onBinding(message.routeKey, this.state.getBinding(message.routeKey)?.sessionId);
+    if (clearedMedia) await this.delivery.sendText(target, `会话已变更，已清除 ${clearedMedia} 个旧会话暂存附件。`);
     this.channels.get(message.channelId)?.acceptContext?.(message, this.state.getBinding(message.routeKey)?.sessionId);
     if (!managedGroup) this.sessionFlow.claimPendingInitialRouteBindingRoute(message);
     if (isFeishuGroupMessage(message) && this.state.isRouteTrusted(message.routeKey)) {
@@ -620,9 +625,7 @@ export class Bridge {
       attachments = classifyInboundAttachments(message.attachments);
     }
     if (managedGroup) {
-      await this.channels.get(message.channelId)?.hydrateAttachments?.(message, () => !this.groupAccess.error() && this.state.isRouteTrusted(message.routeKey) && !this.groupAccess.isSenderBlocked(message));
-      if (this.groupAccess.isSenderBlocked(message) || !this.state.isRouteTrusted(message.routeKey)) return;
-      message.attachments = message.attachments?.map((attachment) => ({ ...attachment, origin: { senderId: message.sender.id, displayName: message.sender.displayName, messageId: message.id, receivedAt: message.timestamp, sequence: ++this.attachmentSequence } }));
+      if (!await this.prepareGroupMedia(message)) return;
       attachments = classifyInboundAttachments(message.attachments);
       const removed = this.pendingMedia.removeWhere(message.routeKey, (a) => Boolean(a.origin && groupSenderRole(this.groupAccess.get(message.routeKey), a.origin.senderId) === "blocked"));
       if (removed) await this.delivery.sendText(target, `已移除 ${removed} 个被拉黑成员的附件，剩余 ${this.pendingMedia.count(message.routeKey)} 个群聊共享待处理附件。`);
@@ -655,22 +658,56 @@ export class Bridge {
       await this.routeQueue.enqueuePrompt(message, target, textWithQuotedMessage(message, text));
       return;
     }
-    const inputAttachments = [...this.pendingMedia.consume(message.routeKey), ...attachments.usable];
-    const acceptedAttachments = inputAttachments.slice(0, PENDING_MEDIA_MAX_ATTACHMENTS);
-    const rejectedAttachments = inputAttachments.slice(PENDING_MEDIA_MAX_ATTACHMENTS);
-    if (rejectedAttachments.length > 0) {
-      await this.delivery.sendText(target, inboundMediaTurnOverflowText(rejectedAttachments.length));
-    }
     const promptText = textWithQuotedMessage(message, text);
-    const rawInput = acceptedAttachments.length > 0
-      ? codexInputFromTextAndAttachments(promptText, acceptedAttachments)
-      : promptText;
+    const rawInput = await this.taskInput(message, target, promptText, attachments.usable);
     const groupPrefixMode = message.conversation.kind === "group" && await this.isRouteExecutionBusyWithoutCompact(message.routeKey)
       ? "supplement"
       : "say";
     const input = withGroupConversationPromptPrefix(message, rawInput, groupPrefixMode);
     if (await this.routeSteering.tryEnqueue(message, target, input)) return;
     await this.routeQueue.enqueuePrompt(message, target, input);
+  }
+
+  private async prepareGroupMedia(message: ChannelMessage, command?: string): Promise<boolean> {
+    const allowed = () => !this.stopping && !this.groupAccess.error() && this.state.isRouteTrusted(message.routeKey)
+      && !this.groupAccess.isSenderBlocked(message) && (!command || !this.groupController.commandDenied(message, command));
+    if (message.attachments?.length) await this.channels.get(message.channelId)?.hydrateAttachments?.(message, allowed);
+    if (!allowed()) return false;
+    message.attachments = message.attachments?.map((a) => ({ ...a, origin: {
+      senderId: message.sender.id, displayName: message.sender.displayName, messageId: message.id,
+      receivedAt: message.timestamp, sequence: ++this.attachmentSequence,
+    } }));
+    return true;
+  }
+
+  private async prepareCommandTask(message: ChannelMessage, target: ChannelTarget, text: string, command: string) {
+    if (this.sessionFlow.shouldAskBeforeBindingSession(message)) {
+      await this.delivery.sendText(target, this.sessionFlow.unboundRoutePromptText(message));
+      return;
+    }
+    const group = isFeishuGroupMessage(message);
+    if (group && !await this.prepareGroupMedia(message, command)) return;
+    const attachments = classifyInboundAttachments(message.attachments);
+    if (attachments.failed.length || attachments.unsupported.length) {
+      await this.delivery.sendText(target, attachments.failed.length ? inboundMediaSaveFailedText() : inboundMediaUnsupportedText());
+      return;
+    }
+    const input = await this.taskInput(message, target, text, attachments.usable);
+    return group ? withGroupConversationPromptPrefix(message, input, "say") : input;
+  }
+
+  private async taskInput(
+    message: ChannelMessage, target: ChannelTarget, text: string, attachments: NonNullable<ChannelMessage["attachments"]>,
+  ): Promise<CodexPromptInput> {
+    const inputAttachments = [...this.pendingMedia.consume(message.routeKey), ...attachments];
+    if (!inputAttachments.length) return text;
+    target.context = { ...target.context, mediaSessionId: this.state.getBinding(message.routeKey)?.sessionId };
+    const acceptedAttachments = inputAttachments.slice(0, PENDING_MEDIA_MAX_ATTACHMENTS);
+    const rejectedAttachments = inputAttachments.slice(PENDING_MEDIA_MAX_ATTACHMENTS);
+    if (rejectedAttachments.length > 0) {
+      await this.delivery.sendText(target, inboundMediaTurnOverflowText(rejectedAttachments.length));
+    }
+    return codexInputFromTextAndAttachments(text, acceptedAttachments);
   }
 
   private bindControl(target: ChannelTarget) {
@@ -711,7 +748,7 @@ export class Bridge {
             await this.sessionFlow.handleSessionSelectionReply(incoming, targetNow, args[0] ?? "");
           return;
         }
-        await this.commandRouter.handle(incoming, targetNow, command, args, [`/${command}`, ...args].join(" "));
+        await this.commandRouter.handle({ ...incoming, attachments: undefined }, targetNow, command, args, [`/${command}`, ...args].join(" "));
       };
       void withTrace(run).catch((error) => {
         diagnostic("queue.failed", { route: key, error });
@@ -843,9 +880,13 @@ export class Bridge {
     target: ChannelTarget,
     attachments: ChannelMessage["attachments"],
   ): Promise<void> {
-    const result = this.pendingMedia.add(message.routeKey, attachments ?? [], message.id);
+    const result = this.pendingMedia.add(message.routeKey, attachments ?? [], message.id, this.state.getBinding(message.routeKey)?.sessionId);
     if (result.accepted.length > 0) {
-      await this.delivery.sendText(target, isFeishuGroupMessage(message) ? `群聊共享待处理附件：${result.total} 个；任何已登记成员可 @Bot 补充要求，管理员可 /cancel 清空。` : pendingMediaPromptText(result.total));
+      const exit = this.sessionFlow.cancelSessionSelection(message.routeKey) ? "已退出会话选择。\n" : "";
+      const prompt = isFeishuGroupMessage(message)
+        ? `群聊共享待处理附件：${result.total} 个；任何已登记成员可 @Bot 补充要求，管理员可 /cancel 清空。`
+        : exit + pendingMediaPromptText(result.total);
+      await this.delivery.sendText(target, prompt);
     }
     if (result.rejected.length > 0) {
       await this.delivery.sendText(target, pendingMediaOverflowText(result.rejected.length, result.total));

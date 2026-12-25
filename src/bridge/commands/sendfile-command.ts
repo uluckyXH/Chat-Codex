@@ -1,11 +1,13 @@
 import type { ChannelMessage, ChannelTarget } from "../../protocol/channel.js";
 import type { BridgeDelivery } from "../delivery.js";
 import type { BridgeRouteQueue } from "../route-queue.js";
-import { commandBody, withGroupConversationPromptPrefix } from "../formatters.js";
+import { commandBody } from "../formatters.js";
+import type { CodexPromptInput } from "../../codex/types.js";
 
 export interface SendFileCommandOptions {
   delivery: BridgeDelivery;
   routeQueue: BridgeRouteQueue;
+  prepareTask(text: string): Promise<CodexPromptInput | undefined>;
 }
 
 export async function handleSendFileCommand(
@@ -22,5 +24,6 @@ export async function handleSendFileCommand(
     ].join("\n"));
     return;
   }
-  await options.routeQueue.enqueuePrompt(message, target, message.groupPolicy === "feishu" ? withGroupConversationPromptPrefix(message, prompt, "say") : prompt, { sendFile: true });
+  const input = await options.prepareTask(prompt);
+  if (input) await options.routeQueue.enqueuePrompt(message, target, input, { sendFile: true });
 }

@@ -1,0 +1,97 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { Bridge } from "../../src/bridge/bridge.js";
+import { MockChannelAdapter } from "../../src/channels/mock/mock-channel-adapter.js";
+import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
+import { WeixinAdapter } from "../../src/channels/weixin/weixin-adapter.js";
+import { FeishuAdapter } from "../../src/channels/feishu/feishu-adapter.js";
+
+async function fixture(t: TestContext, channelId: "weixin" | "feishu" = "weixin") {
+  const channel = new MockChannelAdapter({ id: channelId, media: true });
+  channel.getDeliveryPolicy = () => channelId === "weixin"
+    ? WeixinAdapter.prototype.getDeliveryPolicy() : FeishuAdapter.prototype.getDeliveryPolicy();
+  const codex = new MockCodexAdapter();
+  const bridge = new Bridge({ codex, channel, cwd: process.cwd() });
+  await bridge.start();
+  t.after(() => bridge.stop());
+  const last = () => channel.sentMessages.at(-1)?.text ?? "";
+  const send = async (text: string) => {
+    await channel.emitText(text);
+    await bridge.waitForIdle();
+    return last();
+  };
+  const image = () => channel.emitAttachment([{ type: "image", id: "image", localPath: "/tmp/staged.png" }]);
+  return { channel, codex, send, last, image };
+}
+
+for (const channelId of ["weixin", "feishu"] as const) {
+  test(`${channelId} discards staged attachments on a successful session change only`, async (t) => {
+    const { send, image, codex } = await fixture(t, channelId);
+    await send("/new");
+    for (const cmd of ["/new", "/resume mock-codex-1", "/new chat"]) {
+      await image();
+      assert.match(await send(cmd), /已清除旧会话的 1 个暂存附件/);
+      await send("新任务");
+      assert.doesNotMatch(codex.runs.at(-1)!.prompt, /staged.png/);
+    }
+    await image();
+    await send("/resume does-not-exist");
+    await send("/cancel");
+    await send("保留原会话图片");
+    assert.match(codex.runs.at(-1)!.prompt, /staged.png/);
+  });
+
+  test(`${channelId} task commands consume one staged image once and preserve inline images`, async (t) => {
+    const { send, image, codex, channel } = await fixture(t, channelId);
+    await send("/new");
+    for (const cmd of ["/plan", "/code", "/sendfile"]) {
+      await image();
+      await send(`${cmd} 分析图片`);
+      assert.equal(codex.runs.at(-1)!.prompt.match(/staged\.png/g)?.length, 1);
+      if (cmd === "/sendfile") assert.match(codex.runs.at(-1)!.prompt, /Bridge internal instruction/);
+      await send("下一条");
+      assert.doesNotMatch(codex.runs.at(-1)!.prompt, /staged.png/);
+    }
+    await channel.emitAttachment([{ type: "image", id: "file2", localPath: "/tmp/inline.png" }], { text: "/plan 看图" });
+    await send("/status");
+    assert.match(codex.runs.at(-1)!.prompt, /inline.png/);
+  });
+}
+
+test("an image received during session selection exits the menu and /cancel clears the image", async (t) => {
+  const { send, image, codex, last } = await fixture(t);
+  await send("/new");
+  await send("/resume");
+  await image();
+  assert.match(last(), /已退出会话选择[\s\S]*尚未发送/);
+  assert.match(await send("/cancel"), /已取消 1 个待处理附件/);
+  await send("下一条");
+  assert.equal(codex.runs.at(-1)!.prompt, "下一条");
+  await image();
+  await send("/compact");
+  assert.match(await send("/cancel"), /压缩确认[\s\S]*仍有 1 个暂存附件/);
+  assert.match(await send("/cancel"), /已取消 1 个待处理附件/);
+});
+
+test("an empty cwd listing never captures the next ordinary message", async (t) => {
+  const { send, codex } = await fixture(t);
+  assert.doesNotMatch(await send("/sessions cwd"), /直接回复编号/);
+  await send("普通任务");
+  assert.equal(codex.runs[0]?.prompt, "普通任务");
+});
+
+for (const answer of ["1", "/use 1", "/resume 1"]) {
+  test(`${answer} uses the visible second page even if history changed`, async (t) => {
+    const { send, codex } = await fixture(t);
+    const routeKey = "weixin:mock-account:direct:mock-user";
+    for (let n = 0; n < 12; n++) await codex.startSession({ routeKey, cwd: process.cwd() });
+    await send("/resume");
+    const page = await send("n");
+    const expected = page.match(/1\. Session: .(mock-codex-\d+)/)?.[1];
+    assert.ok(expected);
+    await codex.startSession({ routeKey, cwd: process.cwd() });
+    await send(answer);
+    await send("看当前会话");
+    assert.equal(codex.runs[0]?.sessionId, expected);
+  });
+}

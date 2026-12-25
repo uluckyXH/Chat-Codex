@@ -1,4 +1,4 @@
-import type { CodexAdapter, CodexCollaborationMode } from "../../codex/types.js";
+import type { CodexAdapter, CodexCollaborationMode, CodexPromptInput } from "../../codex/types.js";
 import type { ChannelMessage, ChannelTarget } from "../../protocol/channel.js";
 import type { BridgeDelivery } from "../delivery.js";
 import type { BridgeRouteQueue } from "../route-queue.js";
@@ -8,6 +8,7 @@ export interface CollaborationCommandOptions {
   codex: CodexAdapter;
   delivery: BridgeDelivery;
   routeQueue: BridgeRouteQueue;
+  prepareTask(text: string): Promise<CodexPromptInput | undefined>;
   setRouteCollaborationMode(routeKey: string, mode: CodexCollaborationMode): void;
 }
 
@@ -24,6 +25,8 @@ export async function handleCollaborationModeCommand(
     return;
   }
   const prompt = commandBody(rawText, commandName);
+  const input = prompt ? await options.prepareTask(prompt) : undefined;
+  if (prompt && !input) return;
   options.setRouteCollaborationMode(message.routeKey, mode);
   const messageLines = mode === "plan"
     ? [
@@ -39,7 +42,7 @@ export async function handleCollaborationModeCommand(
     options.routeQueue.hasWorker(message.routeKey) ? "当前正在运行的任务不会被改写；新模式只影响后续任务。" : undefined,
     prompt ? `已用 ${mode} mode 加入任务。` : undefined,
   ].filter(Boolean).join("\n"));
-  if (prompt) {
-    await options.routeQueue.enqueuePrompt(message, target, prompt, { collaborationMode: mode });
+  if (input) {
+    await options.routeQueue.enqueuePrompt(message, target, input, { collaborationMode: mode });
   }
 }

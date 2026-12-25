@@ -38,6 +38,7 @@ import {
 } from "./session-list.js";
 
 export interface BridgeSessionFlowOptions {
+  onBinding?(routeKey: string, sessionId: string): number;
   codex: CodexAdapter;
   state: MemoryStateStore;
   delivery: BridgeDelivery;
@@ -94,7 +95,7 @@ export class BridgeSessionFlow {
   private pendingInitialRouteBinding?: InitialRouteBinding;
   private pendingInitialRouteKey?: string;
 
-  constructor(options: BridgeSessionFlowOptions) {
+  constructor(private readonly options: BridgeSessionFlowOptions) {
     this.codex = options.codex;
     this.state = options.state;
     this.delivery = options.delivery;
@@ -128,6 +129,11 @@ export class BridgeSessionFlow {
     return cancelledSelection || cancelledCwdSelection;
   }
 
+  private bindingNotice(routeKey: string, sessionId: string): string {
+    const count = this.options.onBinding?.(routeKey, sessionId) ?? 0;
+    return count ? `\n已清除旧会话的 ${count} 个暂存附件，未发送到当前会话。` : "";
+  }
+
   async createNewSession(message: ChannelMessage, target: ChannelTarget): Promise<CodexSession> {
     const session = await this.codex.startSession({
       routeKey: message.routeKey,
@@ -135,6 +141,7 @@ export class BridgeSessionFlow {
       title: `channel:${message.routeKey}`,
     });
     this.state.bindSession(message.routeKey, session);
+    const notice = this.bindingNotice(message.routeKey, session.id);
     this.applyStoredSessionRunPolicy(session.id);
     this.selections.delete(message.routeKey);
     this.cwdSelections.delete(message.routeKey);
@@ -146,7 +153,7 @@ export class BridgeSessionFlow {
       `Session: ${session.id}`,
       `Cwd: ${session.cwd}`,
       "Status: idle",
-      `Mode: ${this.collaborationModeForRoute(message.routeKey, session.id)}`,
+      `Mode: ${this.collaborationModeForRoute(message.routeKey, session.id)}${notice}`,
     ].join("\n"));
     return session;
   }
@@ -163,6 +170,7 @@ export class BridgeSessionFlow {
       title,
     });
     this.state.bindSession(message.routeKey, session);
+    const notice = this.bindingNotice(message.routeKey, session.id);
     this.applyStoredSessionRunPolicy(session.id);
     this.selections.delete(message.routeKey);
     this.cwdSelections.delete(message.routeKey);
@@ -171,7 +179,7 @@ export class BridgeSessionFlow {
     await this.recordSnapshot(session.id, "bind");
     const titleSync = await this.syncAppConversationTitle(session.id, title);
     const previewSync = await this.syncAppConversationPreview(session.id, options.firstPrompt || title);
-    await this.delivery.sendText(target, this.newAppChatSessionText(session, title, titleSync, previewSync, Boolean(options.firstPrompt)));
+    await this.delivery.sendText(target, this.newAppChatSessionText(session, title, titleSync, previewSync, Boolean(options.firstPrompt)) + notice);
     return session;
   }
 
@@ -228,6 +236,8 @@ export class BridgeSessionFlow {
     }
     const choiceIndex = pageNumberFromText(sessionRef);
     if (choiceIndex !== undefined) {
+      if (this.hasSessionSelection(message.routeKey)) return this.handleSessionSelectionReply(message, target, sessionRef);
+      if (this.hasSessionCwdSelection(message.routeKey)) return this.handleSessionCwdSelectionReply(message, target, sessionRef);
       const choices = await this.selectableSessionItemsForRoute(message.routeKey);
       const choice = choices[choiceIndex - 1];
       if (!choice) {
@@ -276,8 +286,8 @@ export class BridgeSessionFlow {
       pageSize: SESSION_LIST_PAGE_SIZE,
       createdAt: Date.now(),
     };
-    this.selections.delete(message.routeKey);
-    this.cwdSelections.set(message.routeKey, selection);
+    this.cancelSessionSelection(message.routeKey);
+    if (directories.length) this.cwdSelections.set(message.routeKey, selection);
     await this.delivery.sendText(target, this.sessionDirectoryText(selection));
   }
 
@@ -446,6 +456,7 @@ export class BridgeSessionFlow {
         if (claim.newlyClaimed) this.state.rollbackSessionOwnerClaim(message.routeKey, sessionId);
         return { ok: false, reason: "owner_conflict", message: ownerConflictText(sessionId, activated.owner?.ownerRouteKey ?? "unknown") };
       }
+      const notice = this.bindingNotice(message.routeKey, session.id);
       const mode = this.syncRouteCollaborationModeFromSession(message.routeKey, session.id);
       this.applyStoredSessionRunPolicy(session.id);
       await this.recordSnapshot(session.id, "bind");
@@ -456,7 +467,7 @@ export class BridgeSessionFlow {
         "已绑定 Codex 会话",
         `- 当前会话: \`${session.id}\``,
         `- 工作目录: \`${session.cwd}\``,
-        `- 协作模式: ${formatCollaborationModeForStatus(mode)}`,
+        `- 协作模式: ${formatCollaborationModeForStatus(mode)}${notice}`,
       ].join("\n"));
       return { ok: true };
     } catch (error) {
@@ -632,7 +643,7 @@ export class BridgeSessionFlow {
     const hiddenUnavailableCount = items.filter((item) => !item.selectable).length;
     const selectableItems = items.filter((item) => item.selectable);
     if (selectableItems.length === 0) {
-      this.selections.delete(message.routeKey);
+      this.cancelSessionSelection(message.routeKey);
       await this.delivery.sendText(target, [
         intro,
         "没有可切换的 Codex 会话。",
