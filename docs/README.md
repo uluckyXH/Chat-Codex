@@ -6,6 +6,8 @@
 
 [简化问答和审批](2026-12-14-chat-replies-and-approvals.zh-CN.md)记录已确认、待开发的交互。微信一次展示一项审批，直接回 `/ok` 或 `/no`。飞书保留独立卡片。多道文字题按题序换行，一条消息提交。
 
+[用户引导示例](2026-12-14-chat-replies-and-approvals.zh-CN.md#用户在消息里看到什么)覆盖答题、审批、纠错和回执。[交互引导排查记录](../reports/tests/2026-12-14-chat-guidance-review.md)列出附件暂存、会话切换和卡片提示等问题的复现步骤与建议。
+
 ## 2026-12-13 · Chat-Codex v0.2.0
 
 [发布说明](releases/v0.2.0.zh-CN.md) · [npm 安装包](https://www.npmjs.com/package/chat-codex/v/0.2.0) · [发布验证](../reports/tests/2026-12-13-release-0.2.0.md)
