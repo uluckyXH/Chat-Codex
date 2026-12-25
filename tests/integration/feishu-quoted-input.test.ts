@@ -295,6 +295,47 @@ test("Feishu mixed form keeps the draft on error, accepts typed choices and skip
   assert.doesNotMatch(codex.submissions[0]!, /补充？/);
 });
 
+test("Feishu model buttons retain the all-model scope and report success only after the change", async t => {
+  const f = await fixture(t);
+  await f.emit("/goal");
+  assert.doesNotMatch(f.factory.client.sentTexts().at(-1)!, /微信/);
+  await f.emit("/model all");
+  const content = JSON.parse(f.factory.client.replyPayloads.at(-1)!.data.content);
+  const button = content.body.elements.find((el: { tag: string; text?: { content: string } }) =>
+    el.tag === "button" && el.text?.content === "gpt-hidden");
+  assert.ok(button);
+  const response = await f.factory.dispatcher.emitCardAction(sampleFeishuCardActionEvent({
+    app_id: "cli_test", operator: { open_id: "ou_member" }, context: { open_chat_id: f.conversationId },
+    action: { value: button.behaviors[0].value },
+  }));
+  assert.doesNotMatch(JSON.stringify(response), /已选择|已切换/);
+  await waitFor(() => f.factory.client.sentTexts().some(text => text.includes("已设置 Codex 模型")));
+  assert.equal(f.codex.getModelPolicy().model, "gpt-hidden");
+});
+
+test("Feishu omits unsupported permission actions and requires text confirmation for escalation", async t => {
+  const codex = new MockCodexAdapter();
+  const getStatus = codex.getRunPolicyStatus.bind(codex);
+  codex.getRunPolicyStatus = (id) => ({ ...getStatus(id), supportedPermissionModes: ["approval", "full"] });
+  const f = await fixture(t, { codex });
+  await f.emit("/permission");
+  const card = f.factory.client.replyPayloads.at(-1)!.data.content;
+  assert.doesNotMatch(card, /approve-for-me|自动审阅/);
+  const button = JSON.parse(card).body.elements.find((el: { tag: string; text?: { content: string } }) =>
+    el.tag === "button" && el.text?.content === "查看完全权限风险");
+  assert.ok(button);
+  await f.factory.dispatcher.emitCardAction(sampleFeishuCardActionEvent({
+    app_id: "cli_test", operator: { open_id: "ou_member" }, context: { open_chat_id: f.conversationId },
+    action: { value: button.behaviors[0].value },
+  }));
+  await waitFor(() => f.factory.client.sentTexts().some(text => text.includes("尚未切换")));
+  assert.match(f.factory.client.sentTexts().at(-1)!, /后续新会话[\s\S]*\/permission full confirm/);
+  assert.equal(codex.getRunPolicy().permissionMode, "approval");
+  await f.emit("/permission auto confirm");
+  assert.doesNotMatch(f.factory.client.sentTexts().at(-1)!, /full confirm/);
+  assert.equal(codex.getRunPolicy().permissionMode, "approval");
+});
+
 test("Feishu DM keeps the form and accepts the displayed numbers as a reply to the card", async (t) => {
   const codex = new AsyncQuestionsCodex();
   const f = await fixture(t, { codex });

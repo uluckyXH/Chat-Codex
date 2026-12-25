@@ -62,7 +62,10 @@ export async function handleModelCommand(
   try {
     models = await listModels({ includeHidden });
   } catch (error) {
-    await options.delivery.sendText(target, `获取 Codex 模型列表失败: ${error instanceof Error ? error.message : String(error)}`);
+    const message = `获取 Codex 模型列表失败: ${error instanceof Error ? error.message : String(error)}`;
+    await options.delivery.sendControls(target, "模型设置未变", `${message}\n可发送 ${includeHidden ? "/model all" : "/model"} 重试。`, [
+      { label: "重新加载列表", command: "model", args: includeHidden ? ["all"] : [] },
+    ]);
     return;
   }
   const policy = getModelPolicy(sessionId);
@@ -70,8 +73,9 @@ export async function handleModelCommand(
 
   if (parsed.type === "list") {
     const body = options.statusText.modelText(models, policy, status?.model, sessionId, includeHidden);
-    await options.delivery.sendControls(target, "切换模型", body, models.filter((m) => /^[\w./:-]+$/.test(m.model))
-      .slice(0, 10).map((m) => ({label:m.model,command:"model",args:[m.model]})));
+    const actions = models.filter((m) => /^[\w./:-]+$/.test(m.model))
+      .slice(0, 10).map((m) => ({ label: m.model, command: "model" as const, args: includeHidden ? ["all", m.model] : [m.model] }));
+    await options.delivery.sendControls(target, "切换模型", body, actions);
     return;
   }
 
@@ -107,7 +111,9 @@ export async function handleModelCommand(
 
   const resolved = resolveModelReference(parsed.modelRef, models);
   if (resolved.type === "error") {
-    await options.delivery.sendText(target, resolved.message);
+    await options.delivery.sendControls(target, "模型设置未变", `${resolved.message}\n原设置未变，可发送 ${includeHidden ? "/model all" : "/model"} 重新选择。`, [
+      { label: "重新选择", command: "model", args: includeHidden ? ["all"] : [] },
+    ]);
     return;
   }
   const model = resolved.model;

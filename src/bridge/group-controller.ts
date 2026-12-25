@@ -35,9 +35,10 @@ export class BridgeGroupController {
         "/pair 配对码  首次绑定群聊",
         "/name 名称  登记后即可发任务",
         "/whoami  查看身份    /help  查看帮助",
+        "/q  重看待答问题，或在原卡片上提交",
         "本群成员共享会话和附件。"),
       section("审批", this.access.canApprove(message).allowed
-        ? "/OK <编号>  同意    /NO <编号>  拒绝"
+        ? "点击对应审批卡片，或按提示发 /ok 编号、/no 编号"
         : "当前审批仅超管和管理员可处理。"),
       section("群管理",
         admin && "/status  查看状态    /stop  停止任务",

@@ -80,6 +80,25 @@ test("an empty cwd listing never captures the next ordinary message", async (t) 
   assert.equal(codex.runs[0]?.prompt, "普通任务");
 });
 
+test("progress errors list reset only where supported, and permission changes stay scoped", async (t) => {
+  for (const id of ["weixin", "feishu"] as const) {
+    const { send, codex } = await fixture(t, id);
+    assert.equal((await send("/progress typo")).includes("/progress default"), id === "weixin");
+    await send("/new");
+    assert.match(await send("/permission auto"), /当前会话 mock-codex-1/);
+    assert.equal(codex.getRunPolicy("mock-codex-1").permissionMode, "approval");
+    await send("/permission auto confirm");
+    assert.equal(codex.getRunPolicy("mock-codex-1").permissionMode, "approve-for-me");
+    assert.equal(codex.getRunPolicy().permissionMode, "approval");
+    codex.getStatus = async () => ({ type: "waiting_approval" });
+    const busy = await send("/permission");
+    assert.match(busy, /当前任务尚未结束/);
+    assert.doesNotMatch(busy, /full confirm/);
+    await send("/permission full confirm");
+    assert.equal(codex.getRunPolicy("mock-codex-1").permissionMode, "approve-for-me");
+  }
+});
+
 for (const answer of ["1", "/use 1", "/resume 1"]) {
   test(`${answer} uses the visible second page even if history changed`, async (t) => {
     const { send, codex } = await fixture(t);

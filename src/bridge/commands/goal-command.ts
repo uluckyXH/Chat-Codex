@@ -37,7 +37,7 @@ export async function handleGoalCommand(
         await options.delivery.sendText(target, [
           "**Goal**",
           "- 当前没有绑定 Codex 会话，也没有 Goal。",
-          "- 发送 `/goal <目标>` 可为当前微信上下文创建/绑定会话并设置长期目标。",
+          "- 发送 `/goal <目标>` 可为当前聊天创建或绑定会话并设置长期目标。",
         ].join("\n"));
         return;
       }

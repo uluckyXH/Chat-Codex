@@ -106,7 +106,7 @@ export class FeishuActionCards {
       toast: { type: "info", content: "操作已接收。" },
       card: {
         type: "raw",
-        data: controlCard({ ...item.controls, title: "已选择 · " + item.controls.labels[index], labels: [] }, ref),
+        data: controlCard({ ...item.controls, title: "已接收 · " + item.controls.labels[index], labels: [] }, ref),
       },
     };
   }

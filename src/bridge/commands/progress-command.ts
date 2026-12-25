@@ -40,5 +40,6 @@ export async function handleProgressModeCommand(
 }
 
 function progressModeErrorText(policy: ChannelDeliveryPolicy): string {
-  return `未知进度模式。可用值: ${formatProgressModeChoices(policy, ", ")}。`;
+  const reset = policy.persistProgressMode ? "。用 /progress default 恢复默认设置" : "";
+  return `未知进度模式。可用值: ${formatProgressModeChoices(policy, ", ")}${reset}。`;
 }

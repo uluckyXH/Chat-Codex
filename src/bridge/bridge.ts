@@ -439,11 +439,11 @@ export class Bridge {
           routeQueue: this.routeQueue,
           statusText: this.statusTextRenderer,
         }, message, target, args),
-        permission: (message, target, args) => handlePermissionCommand({
+        permission: async (message, target, args) => handlePermissionCommand({
           codex: this.codex,
           state: this.state,
           delivery: this.delivery,
-          routeQueue: this.routeQueue,
+          busy: !args.length && await this.isRouteExecutionBusy(message.routeKey),
           statusText: this.statusTextRenderer,
           runPolicyStatus: (sessionId) => this.runPolicyStatus(sessionId),
         }, message, target, args),

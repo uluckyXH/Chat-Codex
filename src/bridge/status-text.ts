@@ -375,6 +375,8 @@ export class BridgeStatusText {
 
   helpText(message?: ChannelMessage): string {
     const deliveryPolicy = this.deliveryPolicyFor(message);
+    const modes = this.runPolicyStatus(message && this.state.getBinding(message.routeKey)?.sessionId)?.supportedPermissionModes;
+    const permissions = (modes ?? ["approval", "approve-for-me", "full"]).map(m => m === "approval" ? m : `${m} confirm`);
     const commands: HelpCommand[] = [
       { command: "/help", description: "查看命令。" },
       { command: "/q [问题编号]", description: "重看待答问题。按提示回复数字，如 1 2。任务暂停时可用 /a 2 1 3 或逐题回复 /a1。" },
@@ -449,7 +451,7 @@ export class BridgeStatusText {
         details: ["`/compact confirm`: 确认并开始压缩。", "`/cancel`: 取消等待中的压缩确认。"],
       },
       { command: "/model [模型|编号] [effort]", description: "查看可用模型，或切换当前 Codex session 后续任务的模型和思考程度。" },
-      { command: "/permission [approval|approve-for-me confirm|full confirm]", description: "查看或切换当前绑定 Codex session 的权限模式。" },
+      { command: `/permission [${permissions.join("|")}]`, description: "查看或切换当前绑定 Codex session 的权限模式。" },
       { command: "/OK", description: "批准当前审批。" },
       { command: "/P", description: "按当前会话批准审批，后续同类操作尽量不再询问。" },
       { command: "/NO", description: "拒绝当前审批。若提示为取消，会中止当前任务。" },
@@ -538,30 +540,48 @@ export class BridgeStatusText {
       "**可用模型**",
       ...(models.length > 0 ? models.map(formatModelOptionLine) : ["无可用模型。"]),
       "",
-      "用法: `/model 2 max`、`/model <模型> high`、`/model effort medium`、`/model default`。",
-      "发送 `/model all` 可包含隐藏模型。",
+      includeHidden ? "本页包含隐藏模型。按编号切换请用 `/model all 2`，也可用 `/model all <模型>`。"
+        : "用法: `/model 2 max`、`/model <模型> high`、`/model effort medium`、`/model default`。",
+      !includeHidden ? "发送 `/model all` 可包含隐藏模型。" : undefined,
     ].join("\n");
   }
 
-  permissionText(sessionId?: string): string {
+  permissionText(sessionId?: string, message?: ChannelMessage, busy = false): string | ChannelPanel {
+    const group = message?.groupPolicy === "feishu";
     const policyStatus = this.runPolicyStatus(sessionId);
     const policy = policyStatus?.policy ?? this.codex.getRunPolicy?.(sessionId);
+    const modes = policyStatus?.supportedPermissionModes ?? ["approval", "approve-for-me", "full"];
+    const prefix = group ? "@机器人 " : "";
+    const noninteractive = policyStatus?.interactiveApprovals === false && policy?.permissionMode !== "full";
+    if (message && this.deliveryPolicyFor(message).commandPanels) {
+      return panel(`当前  ${plainStatusLine(formatPermissionModeCurrent(policy))}`,
+        section("作用范围",
+          sessionId ? `当前会话 ${sessionId.slice(0, 8)} 的后续任务` : "默认策略，影响后续新会话",
+          noninteractive ? "当前接入不支持聊天审批。" : formatPermissionModeDescription(policy)),
+        busy ? section("当前任务尚未结束", "处理完待办、任务结束后，再发 /permission 切换。")
+          : section("切换权限",
+              modes.includes("approval") && `${prefix}/permission approval  ${noninteractive ? "工作区沙箱" : "手动审批"}`,
+              modes.includes("approve-for-me") && `${prefix}/permission auto  了解帮我审批`,
+              modes.includes("full") && `${prefix}/permission full  查看完全权限风险`,
+              (modes.includes("approve-for-me") || modes.includes("full")) && "放宽权限时，请按提示发送完整确认命令。"),
+      );
+    }
+    const choices = [
+      modes.includes("approval") && `${prefix}/permission approval`,
+      modes.includes("approval") && (noninteractive ? "- 工作区沙箱，当前接入不支持聊天审批。"
+        : group ? "- 手动审批，按群内权限逐项确认。" : "- 手动审批：遇到需要授权的操作，由你用 `/OK`、`/P` 或 `/NO` 决定。"),
+      modes.includes("approve-for-me") && `${prefix}/permission approve-for-me confirm`,
+      modes.includes("approve-for-me") && "- 自动审阅：Codex 自动处理审批请求，仍限制在工作区沙箱内。",
+      modes.includes("full") && `${prefix}/permission full confirm`,
+      modes.includes("full") && "- 完全权限：跳过审批和沙箱，仅用于完全信任的任务。",
+    ];
     return [
       "**权限模式**",
       `- 当前: ${formatPermissionModeCurrent(policy)}`,
       `- 范围: ${sessionId ? `当前会话 \`${sessionId}\`` : "默认策略（后续新会话）"}`,
       `- 说明: ${formatPermissionModeDescription(policy)}`,
       "",
-      "切换:",
-      "",
-      "/permission approval",
-      "- 手动审批：遇到需要授权的操作，由你用 `/OK`、`/P` 或 `/NO` 决定。",
-      "",
-      "/permission approve-for-me confirm",
-      "- 自动审阅：Codex 自动处理审批请求，仍限制在工作区沙箱内。",
-      "",
-      "/permission full confirm",
-      "- 完全权限：跳过审批和沙箱，仅用于完全信任的任务。",
+      ...(busy ? ["当前任务尚未结束。请先处理待办或等任务完成，再发送 /permission 切换。"] : choices),
     ].filter(Boolean).join("\n");
   }
 

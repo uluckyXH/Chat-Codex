@@ -35,7 +35,7 @@ export function chatHelp(policy: ChannelDeliveryPolicy, canToggleGroups: boolean
       "可选题  选择题回数字，如 1 2。文字和混合题每题一行",
       "暂停题  /a 2 1 3 按题序回答，/a0 跳过当前题",
       "/OK  允许一次    /NO  按提示拒绝或中止",
-      "/P  允许本会话内的同类操作",
+      "/P  仅在审批提示允许时，本会话内同类操作通过",
       "/retry 编号  补发未送达的结果"),
     section("进度与设置",
       ...(progress && policy.progress === "commentary" ? commentaryCommands(policy) : []),
