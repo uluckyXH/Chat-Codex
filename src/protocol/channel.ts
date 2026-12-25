@@ -106,8 +106,8 @@ export interface ChannelQuestion {
   ref: string;
   blocking: boolean;
   context?: string;
-  /** Present only when the bridge can map numeric text to the displayed choices. */
-  numberHint?: string;
+  /** How to answer this sheet directly in chat, when a shortcut is available. */
+  replyHint?: string;
   questions: Array<{
     title: string;
     options: Array<{ label: string; description?: string }>;

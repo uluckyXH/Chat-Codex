@@ -32,9 +32,11 @@ const questions = ["scope", "format", "delivery"].map((id, i) => ({
 }));
 const fruit = { title: "你选择哪一种水果？", options: ["1、苹果", "2、香蕉", "3、橙子"] };
 const format = { title: "用哪种格式？", options: ["短文", "表格"] };
+const note = { title: "还有什么补充？" };
 const asyncSheets = {
-  async: [fruit],
-  "async-batch": [format, fruit],
+  async: { questions: [fruit], hint: "直接回复 1、2、3", input: "3", answers: ["3、橙子"] },
+  "async-batch": { questions: [format, fruit], hint: "按题序回复数字，例如 1 2", input: "1 2", answers: ["短文", "2、香蕉"] },
+  "async-text": { questions: [note], hint: "直接回复文字即可", input: "还剩 42%", answers: ["还剩 42%"] },
 };
 const summaries = ["核对当前协议。", "整理这次变更。", "检查测试结果。", "准备最终说明。"];
 let scenario, counter, bodies, release;
@@ -61,7 +63,7 @@ const server = http.createServer(async (req, res) => {
       type: "function_call",
       call_id: `ask-${scenario}`,
       name: scenario === "rpc" ? "request_user_input" : "request_user_input_async",
-      arguments: JSON.stringify({ questions: asyncSheets[scenario] ?? questions }),
+      arguments: JSON.stringify({ questions: asyncSheets[scenario]?.questions ?? questions }),
     };
   }
   res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -237,7 +239,8 @@ async function conversation(name) {
   try {
     await bridge.start();
     await channel.emitText(name === "rpc" ? "/plan test" : "test");
-    const title = asyncSheets[name]?.[0].title ?? "Question 1?";
+    const sheet = asyncSheets[name];
+    const title = sheet?.questions[0].title ?? "Question 1?";
     await until(() => texts().some((text) => text.includes(title)), name + " question");
     const prompt = texts().find((text) => text.includes(title));
     assert.equal(prompt.split(title).length, 2);
@@ -249,27 +252,24 @@ async function conversation(name) {
       const result = JSON.stringify(outputs);
       for (const label of ["scope-2", "format-1", "delivery-3"]) assert.ok(result.includes(label), label);
     } else {
-      assert.equal(prompt.split("橙子").length, 2);
-      const batch = name === "async-batch";
-      assert.ok(prompt.includes(batch ? "按题序回复数字，例如 1 2" : "直接回复 1、2、3"));
+      if (sheet.questions.includes(fruit)) assert.equal(prompt.split("橙子").length, 2);
+      assert.ok(prompt.includes(sheet.hint));
       assert.doesNotMatch(prompt, /\/[aq]|Q[0-9a-f]{10}/);
       await until(() => !!release, "continuing turn");
-      await channel.emitText(batch ? "1 2" : "3");
+      await channel.emitText(sheet.input);
       await until(() => texts().some((s) => s.includes("已提交 Codex 输入")), "async submission");
       release();
     }
     await until(() => texts().some((s) => s === "done-" + name), name + " result");
     await bridge.waitForIdle();
     assert.equal(texts().filter((s) => s === "done-" + name).length, 1);
-    if (asyncSheets[name]) {
+    if (sheet) {
       const reply = JSON.parse(bodies[2]).input
         .flatMap((item) => Array.isArray(item.content) ? item.content : [])
         .find((part) => part.text?.startsWith("<send_user_message_question_reply>"));
       assert.ok(reply, "turn must consume structured steer");
       const pairs = JSON.parse(reply.text.split("\n")[1]).map(({ question, answer }) => [question, answer]);
-      assert.deepEqual(pairs, name === "async-batch"
-        ? [[format.title, "短文"], [fruit.title, "2、香蕉"]]
-        : [[fruit.title, "3、橙子"]]);
+      assert.deepEqual(pairs, sheet.questions.map((q, i) => [q.title, sheet.answers[i]]));
     }
     console.log(name, "ok", counter, "local requests");
   } finally {
@@ -325,8 +325,7 @@ stream_max_retries = 0
   await weixinCommentary("silent");
   await weixinCommentary("brief");
   await conversation("rpc");
-  await conversation("async");
-  await conversation("async-batch");
+  for (const name of Object.keys(asyncSheets)) await conversation(name);
 } finally {
   server.closeAllConnections();
   server.close();

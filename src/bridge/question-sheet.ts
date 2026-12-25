@@ -53,27 +53,35 @@ export function answerFor(sheet: QuestionSheet, index: number, selection: Select
   return [selected.answer, ...(note ? [`user_note: ${note}`] : [])];
 }
 
-export type NumberReply = "direct" | "quote";
+export interface ReplyShortcut {
+  kind: "numbers" | "text";
+  mode: "direct" | "quote";
+}
 
-export function canUseNumberReply(sheet: QuestionSheet): boolean {
-  return (
-    !!sheet.assistant &&
-    sheet.target.conversation.kind === "direct" &&
-    sheet.request.questions.length > 0 &&
-    sheet.request.questions.every(
+export function replyShortcut(sheet: QuestionSheet, mode: ReplyShortcut["mode"]): ReplyShortcut | undefined {
+  if (!sheet.assistant || sheet.target.conversation.kind !== "direct") return;
+  const { questions } = sheet.request;
+  if (questions.length === 1 && !questions[0]!.options.length) return { kind: "text", mode };
+  if (
+    questions.length > 0 &&
+    questions.every(
       ({ options }) =>
         options.length > 0 && options.length <= 9 && optionNumbering(options.map((o) => o.label)) !== "mixed",
     )
-  );
+  ) return { kind: "numbers", mode };
 }
 
 function batchExample(questions: CodexUserInputQuestion[]): string {
   return questions.map((q, i) => Math.min(i + 1, q.options.length)).join(" ");
 }
 
-export function numberReplyHint(sheet: QuestionSheet, mode: NumberReply, review: boolean): string {
+export function shortcutHint(sheet: QuestionSheet, { kind, mode }: ReplyShortcut, review: boolean): string {
   const { questions } = sheet.request;
   const prefix = mode === "quote" ? "引用本条消息，" : "";
+  if (kind === "text") {
+    const hint = `💡 ${prefix}直接回复文字即可。`;
+    return mode === "quote" && review ? `${hint}\n无法引用时可发送 /q Q${sheet.ref} 1 文本 你的回答` : hint;
+  }
   const example = batchExample(questions);
   const hint = questions.length === 1
     ? `${prefix}直接回复 ${questions[0]!.options.map((_, i) => i + 1).join("、")} 选择，也可以直接写答案。`
@@ -98,9 +106,9 @@ export function numberReplyError(sheet: QuestionSheet, selections: Selection[]):
   }
 }
 
-export function questionText(sheet: QuestionSheet, all: boolean, numberHint?: string): string {
+export function questionText(sheet: QuestionSheet, all: boolean, replyHint?: string): string {
   const { questions, isBlocking } = sheet.request;
-  if (sheet.assistant && all && numberHint) return formatAssistantMessage(sheet.assistant, numberHint);
+  if (sheet.assistant && all && replyHint) return formatAssistantMessage(sheet.assistant, replyHint);
   const group = sheet.target.conversation.kind === "group";
   const optional = isBlocking === false;
   const suffix = optional || group ? `@Q${sheet.ref}` : "";

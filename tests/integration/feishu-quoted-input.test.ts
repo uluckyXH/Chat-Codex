@@ -244,6 +244,32 @@ for (const group of [false, true]) {
   });
 }
 
+for (const via of ["chat", "form"]) {
+  test(`Feishu free-text DM accepts a single answer via ${via} with no visible selector`, async (t) => {
+    const codex = new AsyncQuestionsCodex([{ title: "备注？", options: [] }]);
+    const f = await fixture(t, { codex });
+    const client = f.factory.client;
+    await f.emit("开始提问");
+    const getCard = () => client.replyPayloads.find((p) => p.data.msg_type === "interactive")?.data.content;
+    await waitFor(() => !!getCard());
+    const content = getCard()!;
+    assert.match(content, /提交回答/);
+    assert.match(content, /直接回复文字即可/);
+    assert.doesNotMatch(content, /select_static|\/[aq]|Q[0-9a-f]{10}/);
+    if (via === "chat") await f.emit("中文说明");
+    else {
+      const form = JSON.parse(content).body.elements.find((el: { tag: string }) => el.tag === "form");
+      await f.factory.dispatcher.emitCardAction(sampleFeishuCardActionEvent({
+        app_id: "cli_test", operator: { open_id: "ou_member" }, context: { open_chat_id: f.conversationId },
+        action: { name: undefined, value: undefined, form_name: form.name, form_value: { note0: "中文说明" } },
+      }));
+    }
+    await waitFor(() => client.sentTexts().includes("答题完成"));
+    assert.equal(codex.submissions.length, 1);
+    assert.match(codex.submissions[0]!, /"question":"备注？","answer":"中文说明"/);
+  });
+}
+
 test("Feishu DM keeps the form and accepts the displayed numbers as a reply to the card", async (t) => {
   const codex = new AsyncQuestionsCodex();
   const f = await fixture(t, { codex });

@@ -5,13 +5,13 @@ import type { BridgeDelivery } from "./delivery.js";
 import { asyncAnswerText, assistantQuestionRequest } from "../codex/async-questions.js";
 import {
   answerFor,
-  canUseNumberReply,
   choices,
   numberReplyError,
-  numberReplyHint,
   parseAnswer,
   questionText,
-  type NumberReply,
+  replyShortcut,
+  shortcutHint,
+  type ReplyShortcut,
   type QuestionSheet,
   type Selection,
 } from "./question-sheet.js";
@@ -25,6 +25,8 @@ export interface BridgePendingInputOptions {
   timeoutMs?: number;
   canAnswer?(message: ChannelMessage, sessionId: string): boolean;
   hasApproval?(routeKey: string): boolean;
+  /** A pending attachment or another chat interaction takes priority over implicit replies. */
+  canUseShortcut?(routeKey: string): boolean;
 }
 
 export interface StartPendingInputOptions {
@@ -47,7 +49,7 @@ interface PendingInputState extends QuestionSheet {
   routeKey: string;
   owner?: string;
   displayed: boolean;
-  numberReply?: NumberReply;
+  shortcut?: ReplyShortcut;
   receipts: Set<string>;
   seen: Set<string>;
   timer?: ReturnType<typeof setTimeout>;
@@ -78,7 +80,7 @@ export class BridgePendingInputManager {
   private readonly optionalByRoute = new Map<string, Map<string, PendingInputState>>();
 
   private readonly recentlyResolvedByRoute = new Map<string, RecentlyResolvedInput>();
-  private readonly closedReceipts = new Map<string, number>();
+  private readonly closedReceipts = new Map<string, { expiresAt: number; textReply: boolean }>();
 
   constructor(private readonly options: BridgePendingInputOptions) {
     this.codex = options.codex;
@@ -196,22 +198,23 @@ export class BridgePendingInputManager {
 
   private async present(state: PendingInputState, all: boolean): Promise<void> {
     const route = state.routeKey;
-    let numberReply: NumberReply | undefined;
-    if (all && !state.owner && canUseNumberReply(state) && !this.options.hasApproval?.(route)) {
-      numberReply = this.sheets(route).length === 1 && !this.recentlyResolved(route) ? "direct" : "quote";
+    let shortcut: ReplyShortcut | undefined;
+    if (all && !state.owner && !this.options.hasApproval?.(route)) {
+      const unique = this.sheets(route).length === 1 && !this.recentlyResolved(route);
+      shortcut = replyShortcut(state, unique ? "direct" : "quote");
     }
-    const numberHint = numberReply && numberReplyHint(state, numberReply, state.displayed);
-    const text = questionText(state, all, numberHint);
+    const replyHint = shortcut && shortcutHint(state, shortcut, state.displayed);
+    const text = questionText(state, all, replyHint);
     try {
       const card = !state.displayed
         ? await this.delivery.sendQuestion(state.target, {
             ref: state.ref,
             blocking: !state.selector,
-            numberHint,
+            replyHint,
             context: state.assistant ? questionContext(state.assistant) : undefined,
             questions: state.request.questions.map((q) => {
               const options = choices(q);
-              const labels = numberHint ? numberedOptions(options.map((o) => o.label)) : undefined;
+              const labels = shortcut?.kind === "numbers" ? numberedOptions(options.map((o) => o.label)) : undefined;
               return {
                 title: q.header ? `${q.header} · ${q.question}` : q.question,
                 options: options.map(({ label, description }, i) => ({ label: labels?.[i] ?? label, description })),
@@ -254,11 +257,11 @@ export class BridgePendingInputManager {
         if (!state.selector) await this.startNextQueued(route);
         return;
       }
-      numberReply = undefined;
+      shortcut = undefined;
       await this.delivery.sendText(state.target, `问题送达情况未知，请用 /q Q${state.ref} 重看。`);
     }
     if (!this.sheets(route).includes(state)) return;
-    state.numberReply = numberReply;
+    state.shortcut = shortcut;
     state.displayed = true;
     if (!state.selector && !state.timer) {
       state.expiresAt = Date.now() + this.timeoutMs;
@@ -284,33 +287,34 @@ export class BridgePendingInputManager {
     };
     let command = parseAnswer(input.rawText);
     const text = input.rawText.trim();
-    const numeric = !message.attachments?.length && isNumberReply(text);
-    if (
-      quote &&
-      !quoted &&
-      (command || numeric) &&
-      (this.closedReceipts.get(JSON.stringify([route, quote])) ?? 0) > Date.now()
-    ) {
+    const plain = !!text && !text.startsWith("/") && !input.commandName && !message.attachments?.length;
+    const numeric = plain && isNumberReply(text);
+    const closed = quote && !quoted ? this.closedReceipts.get(JSON.stringify([route, quote])) : undefined;
+    if (closed && closed.expiresAt > Date.now() && (command || numeric || (plain && closed.textReply))) {
       return respond(`${interactionHeader("expired")}\n请用 /q 查看当前待答问题。`);
     }
-    if (numeric && sheets.length && !this.options.hasApproval?.(route)) {
-      const values = text.split(/\s+/).map(Number);
+    if (plain && sheets.length && !this.options.hasApproval?.(route) && this.options.canUseShortcut?.(route) !== false) {
       // An unknown or ID-less quote must never target a different live question.
       const sheet = message.quotedMessage ? quoted : sheets.length === 1 ? sheets[0] : undefined;
+      const values = numeric ? text.split(/\s+/).map(Number) : undefined;
       if (
-        !message.quotedMessage &&
-        sheets.length > 1 &&
-        sheets.some((s) => s.numberReply && s.request.questions.length === values.length)
+        values && !message.quotedMessage && sheets.length > 1 &&
+        sheets.some((s) => s.shortcut?.kind === "numbers" && s.request.questions.length === values.length)
       ) {
         return respond("有多组待答问题，请引用要回答的那条消息再回复数字。用 /q 查看待答问题。");
       }
-      if (sheet?.numberReply && sheet.displayed) {
+      if (sheet?.displayed && sheet.shortcut?.kind === "text") {
+        // A numeric amount or year is still literal text on an open-ended question.
+        if (quoted || (sheet.shortcut.mode === "direct" && !this.recentlyResolved(route))) {
+          command = { type: "one", ref: sheet.ref, selection: { value: -1, note: text } };
+        }
+      } else if (values && sheet?.displayed && sheet.shortcut?.kind === "numbers") {
         const { questions } = sheet.request;
         // Keep unrelated single numbers available for ordinary conversation.
         if (!quoted && values.length === 1 && (questions.length !== 1 || !questions[0]?.options[values[0]! - 1])) {
           return false;
         }
-        if (!quoted && (sheet.numberReply === "quote" || this.recentlyResolved(route))) {
+        if (!quoted && (sheet.shortcut.mode === "quote" || this.recentlyResolved(route))) {
           return respond("请引用要回答的那条消息再回复数字，或用 /q 重看。");
         }
         command = { type: "batch", ref: sheet.ref, selections: values.map((value) => ({ value })) };
@@ -397,7 +401,7 @@ export class BridgePendingInputManager {
     for (const [key, answersForKey] of answers) pending.answers[key] = { answers: answersForKey };
     const next = questions.findIndex((q) => !Object.hasOwn(pending.answers, q.id));
     if (next < 0) return this.complete(pending);
-    pending.numberReply = undefined;
+    pending.shortcut = undefined;
     pending.currentQuestionIndex = next;
     return this.present(pending, false);
   }
@@ -556,7 +560,10 @@ export class BridgePendingInputManager {
     status: "submitted" | "expired" | "unknown" = pending.resolving ? "submitted" : "expired",
   ): void {
     for (const receipt of pending.receipts) {
-      this.closedReceipts.set(JSON.stringify([pending.routeKey, receipt]), Date.now() + DEFAULT_TIMEOUT_MS);
+      this.closedReceipts.set(JSON.stringify([pending.routeKey, receipt]), {
+        expiresAt: Date.now() + DEFAULT_TIMEOUT_MS,
+        textReply: pending.shortcut?.kind === "text",
+      });
       if (this.closedReceipts.size > 512) this.closedReceipts.delete(this.closedReceipts.keys().next().value!);
     }
     diagnostic("interaction.resolved", {

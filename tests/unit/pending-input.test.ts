@@ -215,9 +215,10 @@ function asyncQuestions() {
     },
   });
   const texts: string[] = [];
-  const flags = { approval: false, allowed: true };
+  const flags = { approval: false, allowed: true, shortcut: true };
   const manager = new BridgePendingInputManager({
     codex, delivery: delivery(texts), hasApproval: () => flags.approval, canAnswer: () => flags.allowed,
+    canUseShortcut: () => flags.shortcut,
   });
   const ask = (itemId: string, questions = twoQuestions) =>
     manager.presentAssistant(input.target, input.message, "s", "t", { itemId, delivery: "async", text: "", questions });
@@ -226,6 +227,69 @@ function asyncQuestions() {
     manager.handleMessage({ ...input, rawText, message: { ...input.message, id: String(++sequence), ...extra } });
   return { input, manager, codex, calls, texts, flags, ask, reply };
 }
+
+const freeText = [{ title: "还剩多少？", options: [] }];
+
+test("one optional free-text question accepts literal text, amounts, newlines and digits without a selector", async () => {
+  for (const answer of ["已用 $12.50，剩余 42%", "第一行\n第二行", "3", "0", "1 2"]) {
+    const { ask, reply, texts, calls, codex } = asyncQuestions();
+    await ask("free", freeText);
+    assert.match(texts[0]!, /可选问答[\s\S]*还剩多少？\n\n💡 直接回复文字即可。$/);
+    assert.doesNotMatch(texts[0]!, /\/[aq]|Q[0-9a-f]{10}|选项/);
+    assert.equal(await reply(answer), true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]![0], "s");
+    assert.equal(calls[0]![2], "t");
+    assert.deepEqual(JSON.parse(String(calls[0]![1]).split("\n")[1]!), [
+      { questionItemId: JSON.stringify(["request_user_input_async", "free", 0]), question: "还剩多少？", answer },
+    ]);
+    assert.equal(codex.answers.length, 0);
+    assert.equal(await reply("普通对话"), false);
+  }
+});
+
+test("free-text shortcuts leave commands, attachments, approvals and other chat interactions alone", async () => {
+  const { ask, reply, calls, flags, texts } = asyncQuestions();
+  await ask("free", freeText);
+  for (const text of ["", "  ", "/status", "/stop", "/OK", "/help"]) assert.equal(await reply(text), false);
+  assert.equal(await reply("说明", { attachments: [{ id: "image", type: "image" }] }), false);
+  assert.equal(await reply("说明", { quotedMessage: { text: "未知引用" } }), false);
+  flags.shortcut = false;
+  assert.equal(await reply("附件说明"), false);
+  flags.shortcut = true;
+  flags.approval = true;
+  assert.equal(await reply("继续"), false);
+  flags.approval = false;
+  await reply("无权回答", { sender: { id: "other" } });
+  assert.match(texts.at(-1)!, /无法回答/);
+  assert.equal(calls.length, 0);
+  await reply("/q");
+  assert.equal(texts.at(-1), texts[0]);
+  await reply("42%");
+  assert.equal(calls.length, 1);
+});
+
+test("conflicting free-text prompts accept only a live quoted answer or an explicit fallback", async () => {
+  const { ask, reply, texts, calls } = asyncQuestions();
+  const quote = (messageId: string) => ({ quotedMessage: { messageId, text: "原题内容不能进入答案" } });
+  await ask("first", freeText);
+  await ask("second", freeText);
+  assert.match(texts[1]!, /引用本条消息/);
+  assert.doesNotMatch(texts[1]!, /@Q|\/q/);
+  assert.equal(await reply("继续任务"), false);
+  assert.equal(await reply("补充说明", quote("unrelated")), false);
+  await reply("第一份答案", quote("mock-1"));
+  assert.match(String(calls[0]![1]), /first.*第一份答案/);
+  assert.doesNotMatch(String(calls[0]![1]), /原题内容/);
+  assert.equal(await reply("过期回复", quote("mock-1")), true);
+  assert.match(texts.at(-1)!, /问题已失效/);
+  await reply("/q");
+  const fallback = texts.at(-1)!.match(/\/q Q\w+ 1 文本/)?.[0];
+  assert.ok(fallback);
+  await reply(`${fallback} 2027`);
+  assert.equal(calls.length, 2);
+  assert.match(String(calls[1]![1]), /second.*2027/);
+});
 
 test("async number replies preserve original labels, item identity and expected turn", async () => {
   const { input, calls, texts, manager, codex } = asyncQuestions();

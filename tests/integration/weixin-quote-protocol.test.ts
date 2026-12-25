@@ -316,6 +316,42 @@ test("Weixin shows the network scope in the prompt and full status and maps /NO 
   assert.deepEqual(codex.resolvedApprovals, [{ approvalKey: "network-request", decision: "cancel" }]);
 });
 
+for (const image of [false, true]) {
+  test(`Weixin optional text prompt preserves ${image ? "a staged screenshot and caption" : "a literal answer"}`, async (t) => {
+    const f = makeFixture(t);
+    const channel = f.create({ pollOnStart: false });
+    const codex = new AsyncQuestionsCodex([{ title: "剩余多少？", options: [] }]);
+    const bridge = new Bridge({ channel, codex, cwd: f.root, steerDebounceMs: 0 });
+    t.after(() => bridge.stop());
+    await bridge.start();
+    const texts = () => f.sends.map((body) => (body as { msg: WeixinMessage }).msg.item_list?.[0]?.text_item?.text ?? "");
+    let seq = 0;
+    const inbound = (text: string) => weixinMessageToChannelMessage(channel.id, "bot", {
+      message_id: String(++seq), from_user_id: "user", context_token: "ctx",
+      item_list: [{ type: 1, text_item: { text } }],
+    });
+    await bridge.handleMessage(inbound("开始提问"));
+    await waitFor(() => texts().some((text) => text.includes("剩余多少？")));
+    const prompt = texts().find((text) => text.includes("剩余多少？"))!;
+    assert.match(prompt, /直接回复文字即可/);
+    assert.doesNotMatch(prompt, /\/[aq]|Q[0-9a-f]{10}/);
+    if (image) {
+      await bridge.handleMessage({
+        ...inbound(""), attachments: [{ id: "image", type: "image", localPath: path.join(f.root, "screenshot.png") }],
+      });
+      assert.ok(texts().some((text) => text.includes("已收到 1 个附件")));
+    }
+    await bridge.handleMessage(inbound("/status"));
+    assert.equal(codex.submissions.length, 0);
+    await bridge.handleMessage(inbound(image ? "看这张图" : "剩余 42%"));
+    await waitFor(() => texts().includes("答题完成"));
+    await bridge.waitForIdle();
+    assert.equal(codex.submissions.length, 1);
+    if (image) assert.match(codex.submissions[0]!, /看这张图[\s\S]*screenshot\.png/);
+    else assert.match(codex.submissions[0]!, /"question":"剩余多少？","answer":"剩余 42%"/);
+  });
+}
+
 test("Weixin delivers a single optional sheet and accepts a space-separated reply over HTTP", async (t) => {
   const f = makeFixture(t);
   const codex = new AsyncQuestionsCodex();

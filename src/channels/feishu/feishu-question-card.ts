@@ -34,9 +34,9 @@ function quickChoices(sheet: ChannelQuestion) {
 }
 
 export function buildQuestionCard(sheet: ChannelQuestion, group: boolean) {
-  const { ref, questions, blocking, numberHint } = sheet;
+  const { ref, questions, blocking, replyHint } = sheet;
   const status = blocking ? "任务已暂停，等待回答" : "任务继续执行，可以不答";
-  const elements = [paragraph(numberHint ? status : `${status} · Q${ref}`)];
+  const elements = [paragraph(replyHint ? status : `${status} · Q${ref}`)];
   if (sheet.context) elements.push(paragraph(sheet.context));
   const fields: Element[] = [];
   const quick = quickChoices(sheet);
@@ -83,11 +83,11 @@ export function buildQuestionCard(sheet: ChannelQuestion, group: boolean) {
       name: `cc_submit_${ref}`,
       form_action_type: "submit",
       value: { action: actionName, ref },
-      text: plain(quick ? "提交自填答案" : `提交 ${questions.length} 题`),
+      text: plain(quick ? "提交自填答案" : questions.length === 1 ? "提交回答" : `提交 ${questions.length} 题`),
     });
     elements.push({ tag: "form", name: `cc_form_${ref}`, elements: fields });
   }
-  elements.push(paragraph(numberHint ?? `改用文字请回复 ${group ? "@机器人 " : ""}/q Q${ref} 查看答题命令。`));
+  elements.push(paragraph(replyHint ?? `改用文字请回复 ${group ? "@机器人 " : ""}/q Q${ref} 查看答题命令。`));
   return card(blocking ? "等待回答" : "可选问答", elements, blocking ? "orange" : "blue");
 }
 

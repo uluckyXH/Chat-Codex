@@ -234,6 +234,9 @@ export class Bridge {
       codex: this.codex,
       delivery: this.delivery,
       hasApproval: (route) => this.approvals.list(route).length > 0,
+      canUseShortcut: (route) => !this.pendingMedia.count(route)
+        && !this.sessionFlow.hasSessionCwdSelection(route) && !this.sessionFlow.hasSessionSelection(route)
+        && !this.isCompactRunning(route),
       canAnswer: (message, sessionId) => !this.stopping && this.routeTrustGate.isTrusted(message)
         && this.state.getBinding(message.routeKey)?.sessionId === sessionId
         && (!isFeishuGroupMessage(message) || (!this.groupAccess.error() && this.state.isRouteTrusted(message.routeKey)
