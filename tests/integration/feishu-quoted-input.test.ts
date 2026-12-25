@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { MixedCommentaryCodex } from "../helpers/commentary-codex.js";
+import { ApprovalStream } from "../helpers/approval-stream.js";
 import { AsyncQuestionsCodex } from "../helpers/async-questions-codex.js";
 import { NetworkApprovalCodex } from "../helpers/network-approval-codex.js";
 import { Bridge } from "../../src/bridge/bridge.js";
@@ -466,6 +467,37 @@ for (const group of [false, true]) {
     assert.deepEqual(codex.resolvedApprovals, [{ approvalKey: "network-request", decision: "cancel" }]);
   });
 }
+
+test("Feishu concurrent approval cards support out-of-order clicks, exact quotes and explicit fallback", async t => {
+  const codex = new ApprovalStream();
+  const f = await fixture(t, { codex });
+  const client = f.factory.client;
+  const reply = client.im.message.reply;
+  client.im.message.reply = async (payload) => {
+    const result = await reply(payload);
+    return { ...result, data: { ...result.data, message_id: `om_prompt_${client.replyPayloads.length}` } };
+  };
+  await f.emit("start");
+  await codex.ended.promise;
+  const cards = client.replyPayloads.filter(p => p.data.msg_type === "interactive");
+  assert.equal(cards.length, 3);
+  const button = (n: number) => JSON.parse(cards[n]!.data.content).elements.find((e: {tag: string}) => e.tag === "action").actions[0].value;
+  await f.emit("/ok");
+  assert.equal(codex.resolvedApprovals.length, 0);
+  await f.factory.dispatcher.emitCardAction(sampleFeishuCardActionEvent({
+    app_id: "cli_test", operator: {open_id: "ou_member"},
+    context: {open_chat_id: f.conversationId, open_message_id: "om_prompt_2"},
+    action: {value: button(1)},
+  }));
+  await f.emit("/ok", "om_prompt_1");
+  await f.emit("/ok", "om_prompt_2");
+  assert.deepEqual(codex.resolvedApprovals.map(r => r.approvalKey), ["beta", "alpha"]);
+  await f.emit(`/ok ${button(2).approvalKey}`);
+  assert.deepEqual(codex.resolvedApprovals.map(r => r.approvalKey), ["beta", "alpha", "gamma"]);
+  assert.equal(client.messageGetPayloads.length, 0);
+  codex.gate.resolve();
+  await f.bridge.waitForIdle();
+});
 
 test("Feishu group approval cards recheck roles, group enablement and deny session approval", async (t) => {
   const f = await fixture(t, { group: true });

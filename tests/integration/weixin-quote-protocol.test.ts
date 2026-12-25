@@ -10,6 +10,7 @@ import type { ChannelMessage, ChannelTarget } from "../../src/protocol/channel.j
 import type { FetchLike } from "../../src/channels/weixin/weixin-api.js";
 import type { WeixinMessage } from "../../src/channels/weixin/weixin-types.js";
 import { MixedCommentaryCodex } from "../helpers/commentary-codex.js";
+import { ApprovalStream } from "../helpers/approval-stream.js";
 import { AsyncQuestionsCodex } from "../helpers/async-questions-codex.js";
 import { NetworkApprovalCodex } from "../helpers/network-approval-codex.js";
 import { Bridge } from "../../src/bridge/bridge.js";
@@ -281,6 +282,37 @@ test("Weixin HTTP receive/send completes three Codex questions with custom text 
     scope: { answers: ["协议"] }, verify: { answers: ["自动", "user_note: 先保留配置"] }, note: { answers: ["user_note: 我希望先完成协议适配"] },
   });
   assert.equal(texts().filter((text) => text.includes("问题 ")).length, 3);
+});
+
+test("Weixin polls cannot pre-approve two prompts, and an old server ID never redirects to the new request", async t => {
+  const f = makeFixture(t);
+  const codex = new ApprovalStream();
+  const texts = () => f.sends.map(body => (body as { msg: WeixinMessage }).msg.item_list?.[0]?.text_item?.text ?? "");
+  const message = (id: string, text: string, quote?: string) => ({
+    message_id: id, from_user_id: "user", context_token: "ctx",
+    item_list: [{ type: 1, text_item: { text }, ...(quote ? { ref_msg: { svr_id: quote } } : {}) }],
+  });
+  let step = 0;
+  const fetch: FetchLike = async (url, init) => {
+    if (!String(url).endsWith("getupdates")) return f.fetch(url, init);
+    switch (step++) {
+      case 0: return Response.json({ msgs: [message("1", "start")] });
+      case 1:
+        await codex.ended.promise;
+        return Response.json({ msgs: [message("2", "/ok"), message("3", "/ok")] });
+      case 2: return Response.json({ msgs: [message("4", "/ok", "18446744073709551001")] });
+      default: return f.fetch(url, init);
+    }
+  };
+  const channel = f.create({ apiOptions: { fetch } });
+  const bridge = new Bridge({ channel, codex, cwd: f.root });
+  t.after(async () => { codex.gate.resolve(); await bridge.stop(); });
+  await bridge.start();
+  await waitFor(() => texts().some(s => s.includes("引用无法对应")));
+  assert.ok(texts().some(s => s.includes("早于当前提示")));
+  assert.ok(texts().some(s => s.includes("run-beta")));
+  assert.ok(!texts().some(s => s.includes("run-gamma")));
+  assert.deepEqual(codex.resolvedApprovals, [{ approvalKey: "alpha", decision: "approve" }]);
 });
 
 test("Weixin shows the network scope in the prompt and full status and maps /NO to the advertised cancel", async (t) => {
