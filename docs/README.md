@@ -8,6 +8,8 @@
 
 [用户引导示例](2026-12-14-chat-replies-and-approvals.zh-CN.md#用户在消息里看到什么)覆盖答题、审批、纠错和回执。[交互引导排查记录](../reports/tests/2026-12-14-chat-guidance-review.md)列出附件暂存、会话切换和卡片提示等问题的复现步骤与建议。
 
+[权限模式与切换命令](2026-12-14-chat-replies-and-approvals.zh-CN.md#切换权限模式)说明手动审批、帮我审批和完全权限的作用范围。[审批和问答问题清单](../reports/tests/2026-12-14-chat-guidance-review.md#审批和问答)区分已修复项、待改项和验收条件。
+
 ## 2026-12-13 · Chat-Codex v0.2.0
 
 [发布说明](releases/v0.2.0.zh-CN.md) · [npm 安装包](https://www.npmjs.com/package/chat-codex/v/0.2.0) · [发布验证](../reports/tests/2026-12-13-release-0.2.0.md)
