@@ -30,6 +30,7 @@ export const APP_SERVER_PROTOCOL_CAPABILITIES: AppServerProtocolCapability[] = [
     "model/list",
   ]),
   ...cap("client_request", "candidate", "adapter", [
+    "thread/images/read",
     "thread/fork",
     "thread/archive",
     "thread/unarchive",
@@ -50,6 +51,8 @@ export const APP_SERVER_PROTOCOL_CAPABILITIES: AppServerProtocolCapability[] = [
     "account/securitySetup/read",
     "account/voiceSettings/read",
     "account/voiceSettings/write",
+    "account/organizationMessages/dismiss",
+    "accountSession/add",
     "accountSession/list",
     "accountSession/switch",
     "collaborationMode/list",
@@ -327,6 +330,7 @@ export const APP_SERVER_PROTOCOL_CAPABILITIES: AppServerProtocolCapability[] = [
     "thread/realtime/closed",
   ]),
   ...cap("server_notification", "candidate", "adapter", [
+    "model/list/changed",
   ]),
 ];
 

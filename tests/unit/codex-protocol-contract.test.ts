@@ -5,9 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { APP_SERVER_PROTOCOL_CAPABILITIES } from "../../src/codex/app-server/protocol-capabilities.js";
+import { approvalFromServerRequest } from "../../src/codex/app-server/approval-handler.js";
+import { ApprovalManager } from "../../src/approvals/approval-manager.js";
 
 const fixtures = path.join(process.cwd(), "tests/fixtures/codex-protocol");
-const current = ["0.177.3-default", "0.177.3-experimental", "main-640a5d9e"];
+const latest = ["0.180.0-default", "0.180.0-experimental", "main-f8cc658d"];
+const current = ["0.177.3-default", "0.177.3-experimental", "main-640a5d9e", ...latest];
 for (const name of ["0.162.1-default", "0.162.1-experimental", "main-bb64b894", ...current]) {
   test(`protocol inventory covers pinned ${name} without a reference checkout`, () => {
     const snapshot = JSON.parse(fs.readFileSync(path.join(fixtures, `${name}.json`), "utf8"));
@@ -22,6 +25,20 @@ for (const name of ["0.162.1-default", "0.162.1-experimental", "main-bb64b894", 
     assert.match(snapshot.contracts["v2/ToolRequestUserInputParams"], /isBlocking: boolean/);
     assert.match(snapshot.contracts["v2/ThreadGoalSetParams"], /origin\??:/);
     assert.ok(!snapshot.methods.client_request.includes("thread/rollback"));
+    if (latest.includes(name)) {
+      assert.match(snapshot.contracts["v2/ThreadResumeResponse"], /itemsRevision\?:/);
+      assert.match(snapshot.contracts["v2/ThreadItem.agentMessage"], /fileEnvironment:/);
+      assert.match(snapshot.contracts["v2/CommandExecutionRequestApprovalParams"], /approvalId\?:/);
+    }
+    if (name === "0.180.0-experimental") {
+      assert.match(snapshot.contracts["v2/ThreadItemsReadParams"], /deferImages\?:.*deferOutput\?:/);
+      assert.match(snapshot.contracts["v2/ThreadItemsReadResponse"], /ThreadListEntry/);
+      assert.match(snapshot.contracts["v2/ThreadListEntry"], /outputDeferred\?:/);
+    }
+    if (name === "main-f8cc658d") {
+      assert.match(snapshot.contracts["v2/ModelListChangedNotification"], /modelProvider:/);
+      assert.match(snapshot.contracts["v2/ThreadItem.imageGeneration"], /savedPathUri\?:.*savedPathDisplay\?:/);
+    }
     if (current.includes(name)) {
       assert.match(snapshot.contracts["v2/ThreadItem.agentMessage"], /moderation:/);
       assert.match(snapshot.contracts["v2/ThreadItem.imageGeneration"], /fileId:/);
@@ -31,6 +48,19 @@ for (const name of ["0.162.1-default", "0.162.1-experimental", "main-bb64b894", 
     }
   });
 }
+
+test("a sandbox retry keeps its item but has an independent RPC approval", () => {
+  const approvals = new ApprovalManager();
+  const create = (id: string) => approvals.create("route", "sender", approvalFromServerRequest(
+    "item/commandExecution/requestApproval", id,
+    { threadId: "s", turnId: "t", itemId: "same", approvalId: "opaque-" + id, command: "pwd" },
+  )!);
+  const first = create("one");
+  const retry = create("two");
+  assert.notEqual(first.approvalKey, retry.approvalKey);
+  assert.equal(create("two"), retry);
+  assert.deepEqual(approvals.list().map(p => p.adapterApprovalId), ["one", "two"]);
+});
 
 test("protocol audit detects added and removed methods and changed fields", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "codex-contract-"));

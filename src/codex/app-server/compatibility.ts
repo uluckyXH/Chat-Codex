@@ -13,7 +13,7 @@ export function protocolStatus(serverUserAgent?: string, initialized = false): C
     mode: "app-server",
     initialized,
     ...(serverUserAgent ? { serverUserAgent } : {}),
-    schemaBaseline: "codex-cli 0.177.3 (default + experimental)",
+    schemaBaseline: "codex-cli 0.180.0 (default + experimental)",
     verification: initialized ? "handshake_only" : "not_connected",
   };
 }
