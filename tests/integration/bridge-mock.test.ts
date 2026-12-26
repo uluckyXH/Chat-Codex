@@ -1683,7 +1683,7 @@ test("Bridge stores image-only messages as pending media without running Codex",
   await bridge.stop();
 
   assert.deepEqual(codex.prompts, []);
-  assert.ok(channel.sentMessages.some((message) => message.text.includes("【Chat-Codex中间件提醒】")));
+  assert.ok(channel.sentMessages.some((message) => message.text.includes("【Chat-Codex · 附件暂存】")));
   const status = channel.sentMessages.at(-1)?.text ?? "";
   assert.match(status, /待处理附件: `1`/);
 });

@@ -234,6 +234,7 @@ export class Bridge {
       delivery: this.delivery,
     });
     this.pendingInput = new BridgePendingInputManager({
+      media: this.pendingMedia,
       codex: this.codex,
       delivery: this.delivery,
       hasApproval: (route) => this.approvals.open(route).length > 0,
@@ -365,6 +366,7 @@ export class Bridge {
           return chatHelp(policy, groupSwitch);
         },
         createNewSession: (message, target, args, rawText) => handleNewSessionCommand({
+          delivery: this.delivery,
           sessionFlow: this.sessionFlow,
           routeQueue: this.routeQueue,
           routeSteering: this.routeSteering,
@@ -586,6 +588,11 @@ export class Bridge {
       await this.delivery.sendText(target, feishuGroupRegistrationRequiredText());
       return;
     }
+    if (hasInboundMedia && text && !command?.isCommand &&
+        (this.sessionFlow.hasSessionCwdSelection(message.routeKey) || this.sessionFlow.hasSessionSelection(message.routeKey))) {
+      await this.delivery.sendText(target, "正在选择会话，图文未发送，也没有切换。请先选好会话，或发 /cancel 退出后重发图文。");
+      return;
+    }
     if (command?.name === "retry") {
       const sessionId = this.state.getBinding(message.routeKey)?.sessionId;
       await this.delivery.retry({ ...target, context: { ...target.context, sessionId } }, command.args[0] ?? "", command.args[1] === "确认");
@@ -613,6 +620,11 @@ export class Bridge {
       return;
     }
     if (command?.isCommand) {
+      if (hasInboundMedia && command.name !== "new" &&
+          !(["plan", "code", "default", "sendfile"].includes(command.name ?? "") && command.args.length)) {
+        await this.delivery.sendText(target, "命令和附件均未处理。命令请单独发送。要一起交给 Codex，请随图写说明，例如 /plan 分析这张图。");
+        return;
+      }
       await this.commandRouter.handle(message, target, command.name ?? "", command.args, text);
       return;
     }
@@ -663,12 +675,7 @@ export class Bridge {
       return;
     }
     const promptText = textWithQuotedMessage(message, text);
-    const mediaQuestion = this.pendingMedia.count(message.routeKey)
-      ? this.pendingMedia.questionRef(message.routeKey)
-      : attachments.usable.length ? this.pendingInput.mediaQuestion(message) : undefined;
     const rawInput = await this.taskInput(message, target, promptText, attachments.usable);
-    if (mediaQuestion && typeof rawInput !== "string" &&
-        await this.pendingInput.submitMedia(message, mediaQuestion, text, rawInput)) return;
     const groupPrefixMode = message.conversation.kind === "group" && await this.isRouteExecutionBusyWithoutCompact(message.routeKey)
       ? "supplement"
       : "say";
@@ -690,6 +697,10 @@ export class Bridge {
   }
 
   private async prepareCommandTask(message: ChannelMessage, target: ChannelTarget, text: string, command: string) {
+    if (this.pendingMedia.questionRef(message.routeKey)) {
+      await this.delivery.sendText(target, "附件还在等本题的说明。请先回复说明，或发 /cancel 清空附件后重试任务。");
+      return;
+    }
     if (this.sessionFlow.shouldAskBeforeBindingSession(message)) {
       await this.delivery.sendText(target, this.sessionFlow.unboundRoutePromptText(message));
       return;
@@ -889,13 +900,18 @@ export class Bridge {
     target: ChannelTarget,
     attachments: ChannelMessage["attachments"],
   ): Promise<void> {
+    const ref = this.pendingInput.mediaQuestion(message);
+    if (this.pendingMedia.count(message.routeKey) && this.pendingMedia.questionRef(message.routeKey) !== ref) {
+      await this.delivery.sendText(target, "本次附件和暂存附件属于不同操作，未合并。请先处理原附件或发 /cancel 清空，再重新发送。");
+      return;
+    }
     const result = this.pendingMedia.add(message.routeKey, attachments ?? [], message.id,
-      this.state.getBinding(message.routeKey)?.sessionId, this.pendingInput.mediaQuestion(message));
+      this.state.getBinding(message.routeKey)?.sessionId, ref);
     if (result.accepted.length > 0) {
       const exit = this.sessionFlow.cancelSessionSelection(message.routeKey) ? "已退出会话选择。\n" : "";
       const prompt = isFeishuGroupMessage(message)
         ? `群聊共享待处理附件：${result.total} 个；任何已登记成员可 @Bot 补充要求，管理员可 /cancel 清空。`
-        : exit + pendingMediaPromptText(result.total);
+        : exit + pendingMediaPromptText(result.total, !!ref);
       await this.delivery.sendText(target, prompt);
     }
     if (result.rejected.length > 0) {

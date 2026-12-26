@@ -19,10 +19,12 @@ import {
 import { formatAssistantMessage, interactionHeader, numberedOptions, questionContext } from "./assistant-message.js";
 import { diagnostic } from "../logging/runtime-events.js";
 import { ChannelDeliveryUnknownError, isNumberReply } from "../protocol/channel.js";
+import { classifyInboundAttachments, codexInputFromTextAndAttachments, PENDING_MEDIA_MAX_ATTACHMENTS, type PendingMediaManager } from "./inbound-media.js";
 
 export interface BridgePendingInputOptions {
   codex: CodexAdapter;
   delivery: BridgeDelivery;
+  media?: PendingMediaManager;
   timeoutMs?: number;
   canAnswer?(message: ChannelMessage, sessionId: string): boolean;
   hasApproval?(routeKey: string): boolean;
@@ -55,6 +57,7 @@ interface PendingInputState extends QuestionSheet {
   seen: Set<string>;
   timer?: ReturnType<typeof setTimeout>;
   resolving: boolean;
+  discarded?: number;
 }
 
 interface RecentlyResolvedInput {
@@ -223,17 +226,42 @@ export class BridgePendingInputManager {
     const quote = message.quotedMessage;
     const item = quote ? items.find(s => quote.messageId && s.receipts.has(quote.messageId))
       : items.length === 1 && !this.recentlyResolved(route) ? items[0] : undefined;
-    if (item?.displayed && !item.resolving && item.shortcut?.kind === "text" && this.allowed(item, message)) return item.ref;
+    if (item?.displayed && !item.resolving && item.assistant && item.target.conversation.kind === "direct" &&
+        item.request.questions.length === 1 && !item.request.questions[0]!.options.length &&
+        this.allowed(item, message)) return item.ref;
   }
 
-  async submitMedia(message: ChannelMessage, ref: string, caption: string, input: CodexTurnInput): Promise<boolean> {
-    if (ref !== this.mediaQuestion(message)) return false;
-    const item = this.optionalByRoute.get(message.routeKey)?.get(ref);
-    if (!item || !caption.trim()) return false;
-    const result = this.select(item, message, [{ value: -1, note: caption }], 0, input);
-    if (typeof result === "string") return false;
-    await result;
-    return true;
+  /** Decide whether to skip before consuming any media. Never fall through to a different task. */
+  private mediaAnswer(message: ChannelMessage, text: string, command: ReturnType<typeof parseAnswer>): Promise<void> | string | undefined {
+    const media = this.options.media;
+    const route = message.routeKey;
+    if (!media || !text || message.conversation.kind !== "direct") return;
+    const staged = media.questionRef(route);
+    const inline = message.attachments?.length ?? 0;
+    if (!staged && !inline) return;
+    if (text.startsWith("/") && (!command || command.type === "review" || command.type === "invalid")) return;
+    const ref = this.mediaQuestion(message);
+    if (staged && staged !== ref) return "暂存附件仍属于原题，未发送。请用 /q 核对原题，或用 /cancel 清空附件。";
+    if (!ref) return command ? "这条答题命令不能附带文件。附件和答案均未发送，请用 /q 重看。" : undefined;
+    if (!staged && media.count(route)) return "已有其他暂存附件，未合并到本题。请先用 /cancel 清空，再发图和说明。";
+    const item = this.optionalByRoute.get(route)!.get(ref)!;
+    if (command && ("ref" in command && command.ref && command.ref !== ref || command.type === "one" && (command.index ?? 0) !== 0))
+      return "指定的题目和附件不匹配，未发送。请用 /q 核对。";
+    const selection = command?.type === "one" ? command.selection
+      : command?.type === "batch" ? command.selections.length === 1 ? command.selections[0] : undefined
+      : text === "跳过" ? { value: 0 } : { value: -1, note: text };
+    if (!selection) return "本题只收一条说明。请回文字，或回「跳过」不发附件。";
+    const checked = answerFor(item, 0, selection);
+    if (typeof checked === "string") return checked;
+    if (!selection.value) {
+      item.discarded = inline + media.cancel(route);
+      return this.select(item, message, [selection], 0);
+    }
+    const attachments = classifyInboundAttachments(message.attachments);
+    if (inline !== attachments.usable.length || inline + media.count(route) > PENDING_MEDIA_MAX_ATTACHMENTS)
+      return `附件未全部就绪或超过 ${PENDING_MEDIA_MAX_ATTACHMENTS} 个，本题未提交。请检查附件后重试。`;
+    const files = [...media.consume(route), ...attachments.usable];
+    return this.select(item, message, [selection], 0, codexInputFromTextAndAttachments(selection.note!, files));
   }
 
   private async present(state: PendingInputState, all: boolean): Promise<void> {
@@ -337,6 +365,9 @@ export class BridgePendingInputManager {
     if (message.quotedMessage && command && command.type !== "review" && (!quoted || message.quotedMessage.conflictingIds)) {
       return respond("引用无法对应当前问题，本次未提交。请用 /q 重看后再回答。");
     }
+    const mediaResult = this.mediaAnswer(message, text, command);
+    if (typeof mediaResult === "string") return respond(mediaResult);
+    if (mediaResult) { await mediaResult; return true; }
     if (plain && sheets.length && !this.options.hasApproval?.(route) && this.options.canUseShortcut?.(route) !== false) {
       const sheet = message.quotedMessage ? quoted : sheets.length === 1 ? sheets[0] : undefined;
       if (!sheet && !message.quotedMessage && sheets.length > 1 && sheets.some(s => s.shortcut) &&
@@ -597,6 +628,9 @@ export class BridgePendingInputManager {
     pending: PendingInputState,
     status: "submitted" | "expired" | "unknown" = pending.resolving ? "submitted" : "expired",
   ): void {
+    const media = this.options.media;
+    if (media?.questionRef(pending.routeKey) === pending.ref)
+      pending.discarded = media.cancel(pending.routeKey);
     for (const receipt of pending.receipts) {
       this.closedReceipts.set(JSON.stringify([pending.routeKey, receipt]), {
         expiresAt: Date.now() + DEFAULT_TIMEOUT_MS,
@@ -633,11 +667,12 @@ export class BridgePendingInputManager {
   }
 }
 
-function submissionText(sheet: QuestionSheet): string {
+function submissionText(sheet: PendingInputState): string {
   const total = sheet.request.questions.length;
   const answered = Object.values(sheet.answers).filter(answer => answer.answers.length).length;
-  if (!answered) return sheet.request.isBlocking === false ? "已跳过，任务继续执行。" : "已跳过，Codex 将继续处理。";
-  return `已提交 ${answered} 题${answered < total ? `，跳过 ${total - answered} 题` : ""}。`;
+  const media = sheet.discarded ? `本题的 ${sheet.discarded} 个附件未发送，已清空暂存。` : "";
+  if (!answered) return (sheet.request.isBlocking === false ? "已跳过，任务继续执行。" : "已跳过，Codex 将继续处理。") + media;
+  return `已提交 ${answered} 题${answered < total ? `，跳过 ${total - answered} 题` : ""}。` + media;
 }
 
 function responseWithEmptyAnswers(

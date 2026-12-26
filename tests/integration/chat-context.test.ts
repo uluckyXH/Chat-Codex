@@ -114,3 +114,31 @@ for (const answer of ["1", "/use 1", "/resume 1"]) {
     assert.equal(codex.runs[0]?.sessionId, expected);
   });
 }
+
+for (const id of ["weixin", "feishu"] as const) {
+  test(`${id} new chat sends only the inline picture and rejects incomplete or ambiguous commands`, async t => {
+    const { send, image, codex, channel, last } = await fixture(t, id);
+    await send("/new");
+    await image();
+    assert.match(await send("/new 说明"), /未新建.*new chat/);
+    const photo = [{ id: "pic", type: "image" as const, localPath: "/tmp/inline.png" }];
+    await channel.emitAttachment(photo, {text: "/new chat"});
+    assert.match(last(), /未新建.*附件未发送/);
+    await channel.emitAttachment(photo, {text: "/new chat 看图"});
+    await send("/status");
+    assert.equal(codex.runs[0]!.sessionId, "mock-codex-2");
+    assert.match(codex.runs[0]!.prompt, /看图[\s\S]*inline\.png/);
+    assert.doesNotMatch(codex.runs[0]!.prompt, /staged/);
+    for (const text of ["/plan", "/code", "/sendfile", "/status"]) {
+      await channel.emitAttachment(photo, { text });
+      assert.match(last(), /附件均未处理/);
+    }
+    await send("/resume");
+    await channel.emitAttachment(photo, {text: "1"});
+    assert.match(last(), /图文未发送.*取消|图文未发送.*cancel/);
+    await send("/cancel");
+    await send("下一个");
+    assert.equal(codex.runs.at(-1)!.prompt, "下一个");
+    assert.equal(codex.runs.at(-1)!.sessionId, "mock-codex-2");
+  });
+}

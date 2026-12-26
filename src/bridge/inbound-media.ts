@@ -181,11 +181,12 @@ export function codexInputFromTextAndAttachments(text: string, attachments: read
   };
 }
 
-export function pendingMediaPromptText(count: number): string {
+export function pendingMediaPromptText(count: number, question = false): string {
   return [
-    "【Chat-Codex中间件提醒】",
+    "【Chat-Codex · 附件暂存】",
     `已收到 ${count} 个附件，尚未发送给 Codex。`,
-    "再发一句说明即可一起发送。取消附件请发 /cancel。",
+    question ? "回一句说明，随本题一起发送。回「跳过」不发附件，/cancel 只清附件、保留问题。"
+      : "再发一句说明即可一起发送。取消附件请发 /cancel。",
   ].join("\n");
 }
 
