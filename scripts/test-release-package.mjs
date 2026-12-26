@@ -96,10 +96,12 @@ try {
   // Resolve from each consumer, including versions nested inside the SDK bundle.
   const fromSdk = createRequire(requireInstalled.resolve("@larksuiteoapi/node-sdk"));
   const fromAxios = createRequire(fromSdk.resolve("axios"));
+  const fromInk = createRequire(requireInstalled.resolve("ink"));
   const dependencies = {};
   for (const [name, resolveFrom] of [
     ["@larksuiteoapi/node-sdk", requireInstalled],
     ["axios", fromSdk],
+    ["es-toolkit", fromInk],
     ["qs", fromSdk],
     ["protobufjs", fromSdk],
     ["ws", fromSdk],
@@ -108,7 +110,13 @@ try {
     dependencies[name] = resolveFrom(`${name}/package.json`).version;
     assert.equal(dependencies[name], shrinkwrap.packages[`node_modules/${name}`].version, `Unexpected installed ${name} version`);
   }
-  checks.push("installed Feishu SDK and its HTTP, protobuf and WebSocket dependencies match shrinkwrap");
+  for (const [name, minor, patch] of [["axios", 22, 0], ["es-toolkit", 53, 1]]) {
+    const version = dependencies[name];
+    assert.match(version, /^1\.\d+\.\d+$/, `Review ${name} advisory coverage before changing the release line`);
+    const [, m, p] = version.split(".").map(Number);
+    assert.ok(m > minor || (m === minor && p >= patch), `Unsafe ${name}@${version} in installed package`);
+  }
+  checks.push("dependencies resolved from the installed Feishu SDK and Ink match shrinkwrap and security floors");
 
   const modules = [
     "codex/app-server/turn-controller.js", "codex/app-server/assistant-messages.js",
