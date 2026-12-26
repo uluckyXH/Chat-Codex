@@ -195,3 +195,30 @@ for (const id of ["weixin", "feishu"] as const) {
     assert.match(await send("/q 1"), /重看待答问题/);
   });
 }
+
+test("model numbers follow the displayed identity, not the refreshed order or hidden list", async t => {
+  const { send, codex } = await fixture(t);
+  let revision = 0;
+  Object.assign(codex, { getModelListRevision: () => revision });
+  const list = codex.listModels.bind(codex);
+  let reverse = false;
+  codex.listModels = async request => reverse ? (await list(request)).reverse() : list(request);
+  assert.match(await send("/model 1"), /未变.*新列表/);
+  assert.deepEqual(codex.getModelPolicy(), {});
+  await send("/model");
+  reverse = true;
+  await send("/model 1");
+  assert.equal(codex.getModelPolicy().model, "gpt-test");
+  await send("/model all");
+  assert.match(await send("/model 1"), /未变.*新列表/);
+  revision++;
+  assert.match(await send("/model 1"), /未变.*新列表/);
+  assert.equal(codex.getModelPolicy().model, "gpt-test");
+  codex.listModels = async () => (await list()).slice(0, 1);
+  assert.match(await send("/model 1"), /未变.*新列表/);
+  const page = await send("/model");
+  assert.doesNotMatch(page, /\/model 2/);
+  assert.match(page, /\/model 1 .*gpt-test/);
+  await send("/new");
+  assert.match(await send("/model 1"), /未变.*新列表/);
+});

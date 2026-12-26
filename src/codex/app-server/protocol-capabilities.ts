@@ -234,6 +234,7 @@ export const APP_SERVER_PROTOCOL_CAPABILITIES: AppServerProtocolCapability[] = [
   ]),
 
   ...cap("server_notification", "handled", "adapter", [
+    "model/list/changed",
     "error",
     "thread/started",
     "thread/archived",
@@ -328,9 +329,6 @@ export const APP_SERVER_PROTOCOL_CAPABILITIES: AppServerProtocolCapability[] = [
     "thread/realtime/sdp",
     "thread/realtime/error",
     "thread/realtime/closed",
-  ]),
-  ...cap("server_notification", "candidate", "adapter", [
-    "model/list/changed",
   ]),
 ];
 

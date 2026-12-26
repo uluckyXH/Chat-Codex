@@ -75,7 +75,7 @@ import {
   isFeishuGroupRegistrationFreeCommand,
 } from "./commands/group-name-command.js";
 import { handleGroupReceiveCommand } from "./commands/group-receive-command.js";
-import { handleModelCommand } from "./commands/model-command.js";
+import { handleModelCommand, type DisplayedModels } from "./commands/model-command.js";
 import { handleNewSessionCommand } from "./commands/new-command.js";
 import { handlePermissionCommand } from "./commands/permission-command.js";
 import { handleProgressModeCommand } from "./commands/progress-command.js";
@@ -134,6 +134,7 @@ export class Bridge {
   private readonly routeProgressModes = new Map<string, ProgressDeliveryMode>();
   private readonly routeCollaborationModes = new Map<string, CodexCollaborationMode>();
   private readonly routeCompactStates = new Map<string, CompactState>();
+  private readonly modelPages = new Map<string, DisplayedModels>();
   private readonly permissionPreviews: import("./commands/permission-command.js").PermissionCommandOptions["previews"] = new Map();
   private readonly routeMessages = new Map<string, ChannelMessage>();
   private readonly routeTargets = new Map<string, ChannelTarget>();
@@ -250,6 +251,7 @@ export class Bridge {
     });
     this.sessionFlow = new BridgeSessionFlow({
       onBinding: (route, sessionId) => {
+        this.modelPages.delete(route);
         this.clearCompactConfirmation(route);
         return this.pendingMedia.onBinding(route, sessionId);
       },
@@ -458,6 +460,7 @@ export class Bridge {
           routeQueue: this.routeQueue,
         }, message, target, rawText),
         model: (message, target, args) => handleModelCommand({
+          pages: this.modelPages,
           codex: this.codex,
           state: this.state,
           delivery: this.delivery,
@@ -549,6 +552,8 @@ export class Bridge {
     this.routeQueue.abortAll();
     this.routeSteering.clearAll();
     this.pendingMedia.clearAll();
+    this.modelPages.clear();
+    this.permissionPreviews.clear();
     this.pendingInput.clearAll();
     this.approvals.clear();
     this.delivery.clearFailedReplies();

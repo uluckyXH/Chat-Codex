@@ -1219,6 +1219,7 @@ test("Bridge model command switches model and effort for the current session", a
   await channel.emitText("/new");
   await channel.emitText("/model gpt-next max");
   await channel.emitText("/status");
+  await channel.emitText("/model");
   await channel.emitText("/model 2 high");
   await bridge.stop();
 

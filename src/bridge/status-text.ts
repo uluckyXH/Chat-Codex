@@ -541,8 +541,9 @@ export class BridgeStatusText {
       "**可用模型**",
       ...(models.length > 0 ? models.map(formatModelOptionLine) : ["无可用模型。"]),
       "",
-      includeHidden ? "本页包含隐藏模型。按编号切换请用 `/model all 2`，也可用 `/model all <模型>`。"
-        : "用法: `/model 2 max`、`/model <模型> high`、`/model effort medium`、`/model default`。",
+      models.length ? `发送 /model ${includeHidden ? "all " : ""}1 选择第一项（${models[0]!.model}），可在编号后加该模型支持的思考程度。`
+        : "发 /model 重新加载列表。",
+      "/model default 清除当前模型覆盖。",
       !includeHidden ? "发送 `/model all` 可包含隐藏模型。" : undefined,
     ].join("\n");
   }

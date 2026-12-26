@@ -144,6 +144,7 @@ rl.on("line", (line) => {
       },
     ];
     const includeHidden = message.params?.includeHidden === true;
+    if (includeHidden && mode === "model-change") send({ method:"model/list/changed", params:{ modelProvider:"mock" } });
     send({ id: message.id, result: { data: includeHidden ? models : models.filter((model) => !model.hidden), nextCursor: null } });
     return;
   }
@@ -1425,10 +1426,13 @@ test("AppServerCodexAdapter scopes run policy per session", async () => {
 
 test("AppServerCodexAdapter lists models from app-server", async () => {
   const root = tempDir();
+  fs.writeFileSync(path.join(root, "writer-mode"), "model-change");
   const adapter = new AppServerCodexAdapter({ codexBin: fakeCodexBin(root) });
 
   const visible = await adapter.listModels();
+  assert.equal(adapter.getModelListRevision(), 0);
   const all = await adapter.listModels({ includeHidden: true });
+  assert.equal(adapter.getModelListRevision(), 1);
   await adapter.stop();
 
   assert.deepEqual(visible.map((model) => model.model), ["fake", "fake-next"]);

@@ -574,6 +574,10 @@ export class AppServerCodexAdapter implements CodexAdapter {
     };
   }
 
+  private modelListRevision = 0;
+
+  getModelListRevision(): number { return this.modelListRevision; }
+
   async listModels(options: CodexModelListOptions = {}): Promise<CodexModelOption[]> {
     await this.ensureStarted();
     const models: CodexModelOption[] = [];
@@ -783,6 +787,10 @@ export class AppServerCodexAdapter implements CodexAdapter {
   }
 
   private handleNotification(notification: JsonRpcNotification): void {
+    if (notification.method === "model/list/changed") {
+      this.modelListRevision++;
+      return;
+    }
     const params = objectValue(notification.params);
     if (notification.method === "thread/reverted") {
       const threadId = stringValue(params.threadId);

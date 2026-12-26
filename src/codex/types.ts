@@ -354,6 +354,7 @@ export interface CodexAdapter {
   setRunPolicy?(policy: CodexRunPolicy, sessionId?: string): void;
   getRunPolicyStatus?(sessionId?: string): CodexRunPolicyStatus;
   listModels?(options?: CodexModelListOptions): Promise<CodexModelOption[]>;
+  getModelListRevision?(): number;
   getModelPolicy?(sessionId?: string): CodexModelPolicy;
   setModelPolicy?(policy: CodexModelPolicy, sessionId?: string): void;
   getCollaborationMode?(sessionId?: string): CodexCollaborationMode;
