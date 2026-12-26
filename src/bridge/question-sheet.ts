@@ -49,7 +49,8 @@ export function answerFor(sheet: QuestionSheet, index: number, selection: Select
   }
   const selected = options[value - 1];
   if (!selected) return `没有 /a${value} 这个选项。`;
-  if (selected.freeform && !note && !sheet.assistant && question.isOther) return `选「其他」需要补充说明，请回复 /a${value} 你的建议。`;
+  if (selected.freeform && !note && !sheet.assistant && question.isOther)
+    return `选「其他」需要补充说明，请在序号后写建议，例如「${value} 改用表格」。`;
   return [selected.answer, ...(note ? [`user_note: ${note}`] : [])];
 }
 
@@ -131,7 +132,9 @@ export function shortcutSelections(
   const numbers = kind === "numbers" && !/[\r\n]/.test(text) ? numberReply(text) : undefined;
   if (numbers) {
     const values = numbers.map(value => ({ value }));
-    if (!quoted && values.length === 1 && (questions.length !== 1 || !choices(questions[0]!)[values[0]!.value - 1])) return;
+    // A multi-digit number with no matching option can be ordinary chat. Never split it.
+    if (!quoted && values.length === 1 && text.length > 1 &&
+        (questions.length !== 1 || !choices(questions[0]!)[values[0]!.value - 1])) return;
     return numberReplyError(sheet, values) ?? values;
   }
   const lines = text.split(/\r\n?|\n/).map(line => line.trim());
@@ -143,7 +146,16 @@ export function shortcutSelections(
   for (const [index, q] of questions.entries()) {
     const line = lines[index]!;
     if (!line) return `第 ${index + 1} 行为空。请填好后一起发送，暂时不答可写「跳过」。`;
-    const labels = choices(q).map(o => o.label.trim());
+    const options = choices(q);
+    const labels = options.map(o => o.label.trim());
+    const custom = q.isOther && !sheet.assistant && line.match(/^([0-9０-９]{1,2})\s+(.+)$/);
+    if (custom) {
+      const value = Number(custom[1]!.normalize("NFKC"));
+      if (options[value - 1]?.freeform) {
+        answers.push({ value, note: custom[2] });
+        continue;
+      }
+    }
     const digits = numberReply(line);
     const names = optionNames(labels);
     const matches = labels.flatMap((label, i) => label === line || names[i] === line ? [i + 1] : []);
@@ -194,7 +206,7 @@ export function questionText(sheet: QuestionSheet, all: boolean, replyHint?: str
   ];
   if (group) lines.push("群聊中成员先回复者生效；飞书群聊请 @机器人 回复命令。");
   if (partial && !optional) lines.push(progress);
-  const simple = replyHint && !questions.some(q => q.isOther);
+  const simple = !!replyHint;
   if (!simple && n === 1 && questions[0]!.options.length) lines.push("直接回复下面一条命令：");
   for (const [i, q] of questions.entries()) {
     if (!all && i !== current) continue;
@@ -211,7 +223,11 @@ export function questionText(sheet: QuestionSheet, all: boolean, replyHint?: str
     const labels = numberedOptions(options.map((o) => o.label));
     options.forEach((choice, j) => {
       const prefix = !simple && (n === 1 || !all) ? `/a${j + 1}${suffix} ${choice.label}` : labels[j]!;
-      lines.push(`${prefix}${choice.freeform ? "：你的建议" : ""}${choice.description ? ` · ${choice.description}` : ""}`);
+      const note = choice.freeform && q.isOther
+        ? simple ? ` · 选这项请写「${j + 1} 你的建议」` : " 你的建议"
+        : "";
+      const description = q.options[j]?.description ?? (!note ? choice.description : undefined);
+      lines.push(`${prefix}${note}${description ? ` · ${description}` : ""}`);
     });
   }
   lines.push("");
@@ -223,7 +239,7 @@ export function questionText(sheet: QuestionSheet, all: boolean, replyHint?: str
   lines.push(review);
   if (!optional)
     lines.push(
-      `${Math.max(1, Math.ceil((sheet.expiresAt - Date.now()) / 60000))} 分钟内未回复会按 /a0 处理。不会默认选择推荐项，Codex 会自己决定下一步。`,
+      `${Math.max(1, Math.ceil((sheet.expiresAt - Date.now()) / 60000))} 分钟后只提交已答内容。不会默认选择推荐项，Codex 会自己决定下一步。`,
       group ? "停止任务需由管理员 @机器人 发送 /stop。" : "要停止整个任务，请回复 /stop。",
     );
   return lines.join("\n");

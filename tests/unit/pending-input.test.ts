@@ -388,7 +388,9 @@ test("async number replies preserve original labels, item identity and expected 
   assert.equal(manager.has("r"), false);
   assert.match(texts[0]!, /直接回复 1、2、3/);
   assert.doesNotMatch(texts[0]!, /\/[aq]|Q[0-9a-f]{10}/);
-  assert.equal(await manager.handleMessage({ ...input, rawText: "9" }), false);
+  assert.equal(await manager.handleMessage({ ...input, rawText: "9" }), true);
+  assert.match(texts.at(-1)!, /只有 3 个选项/);
+  assert.equal(calls.length, 0);
   await manager.handleMessage({ ...input, rawText: "3" });
   assert.equal(calls.length, 1);
   assert.equal(calls[0]?.[2], "t");
@@ -671,4 +673,21 @@ test("timeout reports the actual partial answers and keeps uncertain writes visi
     }
     assert.equal(m.clearTurn("r", "s", "t"), 1);
   }
+});
+
+test("a lone choice in a set gets a correction, and an Other note can be entered on its own line", async () => {
+  const f = asyncQuestions();
+  await f.ask("two");
+  assert.equal(await f.reply("1"), true);
+  assert.match(f.texts.at(-1)!, /本组共 2 题/);
+  assert.equal(f.calls.length, 0);
+  const g = asyncQuestions();
+  const q = g.input.request.questions[0]!;
+  g.input.request.questions = [{ ...q, isOther: true }, { ...q, id:"note", options: [] }];
+  await g.manager.start(g.input);
+  await g.reply("2 换一种格式\n1，2 只是示例");
+  assert.deepEqual(g.codex.answers[0]?.response.answers, {
+    choice: { answers: ["None of the above", "user_note: 换一种格式"] },
+    note: { answers: ["user_note: 1，2 只是示例"] },
+  });
 });

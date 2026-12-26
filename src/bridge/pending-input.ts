@@ -114,8 +114,9 @@ export class BridgePendingInputManager {
     const item = this.pendingByRoute.get(route);
     if (item) {
       if (item.uncertain) return "回答状态待核实，请在本机 Codex 查看，暂勿重复作答。";
-      const choices = item.request.questions[item.currentQuestionIndex]?.options.length;
-      return `Codex 正在等待你的${choices ? "选择。请按提示回复 /a1 等选项命令" : "回答。请发 /a1 后接文字"}。用 /a0 跳过本题，/stop 停止任务。`;
+      const selection = item.request.questions[item.currentQuestionIndex]?.options.length;
+      if (item.target.conversation.kind === "group") return "请点击原卡片，或 @机器人 发 /q 重看当前问题。";
+      return `Codex 正在等待你的${selection ? "选择" : "回答"}。发 /q 重看答法，/a0 跳过本题，/stop 停止任务。`;
     }
     if (this.optionalByRoute.get(route)?.size) return "当前有可选问答，任务仍在继续。发 /q 重看，按提示跳过。";
   }

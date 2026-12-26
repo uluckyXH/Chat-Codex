@@ -2264,12 +2264,12 @@ test("Bridge answers request_user_input with /a commands", async () => {
   await bridge.stop();
 
   const prompt = channel.sentMessages.find((message) => message.text.includes("Codex 暂停了当前任务，需要你确认后继续"))?.text ?? "";
-  assert.ok(prompt.includes("直接回复下面一条命令"));
-  assert.ok(prompt.includes("/a1 Yes (Recommended)"));
-  assert.ok(prompt.includes("/a2 No"));
-  assert.ok(prompt.includes("/a3 其他：你的建议"));
-  assert.equal(prompt.includes("1. Yes"), false);
-  assert.ok(channel.sentMessages.some((message) => message.text.includes("/a0 跳过这个问题")));
+  assert.ok(prompt.includes("直接回复 1、2、3 选择"));
+  assert.ok(prompt.includes("1. Yes (Recommended)"));
+  assert.ok(prompt.includes("2. No"));
+  assert.ok(prompt.includes("3. 其他 · 选这项请写「3 你的建议」"));
+  assert.doesNotMatch(prompt, /\/a[123] /);
+  assert.ok(prompt.includes("回「跳过」可不答"));
   assert.ok(channel.sentMessages.some((message) => message.text.includes("Codex 会自己决定下一步")));
   assert.ok(channel.sentMessages.some((message) => message.text.includes("正在等待你的选择")));
   assert.deepEqual(codex.resolvedInputs[0]?.response.answers.confirm_path.answers, [
@@ -2366,7 +2366,7 @@ test("Bridge delivers request_user_input prompts on weixin even when progress is
   await bridge.stop();
 
   assert.deepEqual(codex.resolvedInputs[0]?.response.answers.confirm_path.answers, ["Yes (Recommended)"]);
-  assert.ok(channel.sentMessages.some((message) => message.text.includes("/a0 跳过这个问题")));
+  assert.ok(channel.sentMessages.some((message) => message.text.includes("回「跳过」可不答")));
 });
 
 test("Bridge accepts the first group request_user_input answer and marks later answers stale", async () => {
@@ -2475,12 +2475,12 @@ test("Bridge does not add duplicate synthetic other choice when option already a
   await channel.emitText("已有其他建议");
   await waitFor(() => channel.sentMessages.some((message) => message.text.includes("Codex 暂停了当前任务，需要你确认后继续")));
   const prompt = channel.sentMessages.find((message) => message.text.includes("Codex 暂停了当前任务，需要你确认后继续"))?.text ?? "";
-  await channel.emitText("/a3 我感觉展示还可以再简化");
+  await channel.emitText("３ 我感觉展示还可以再简化");
   await bridge.waitForIdle();
   await bridge.stop();
 
-  assert.ok(prompt.includes("/a3 其他建议：你的建议"));
-  assert.equal(prompt.includes("/a4"), false);
+  assert.ok(prompt.includes("3. 其他建议 · 选这项请写「3 你的建议」"));
+  assert.equal(prompt.includes("4. 其他"), false);
   assert.deepEqual(codex.resolvedInputs[0]?.response.answers.debug_choice.answers, [
     "其他建议",
     "user_note: 我感觉展示还可以再简化",
