@@ -2,6 +2,8 @@
 
 关联[微信、飞书与 Codex CLI 0.180 适配计划](../../docs/2026-12-14-channel-adaptation-plan.zh-CN.md)。Chat-Codex 基线 [`a885b5f`](https://github.com/uluckyXH/Chat-Codex/commit/a885b5f0fe06c554d867c2ff2669c9e9289b08bd)，Node.js 26.14.0，npm 11.21.3。文档日期按会话记录。外部服务的部分时间戳晚于会话日期，以下是实际读取的版本与提交，不按日期推断当日发布状态。
 
+**以下为实施前记录。** 后续已更新协议清单和飞书 SDK，详见[分批修复与最终验证](2026-12-14-channel-implementation.md)。
+
 ## 八个交互场景
 
 后续记录见[场景 9 至 36](2026-12-14-chat-input-followup.md)。[依赖安全更新和飞书 SDK 适配](../../docs/2026-12-14-dependencies-feishu.zh-CN.md)补充了实际 SDK 连接配置、表单回调与依赖审计的隔离对照。
@@ -19,7 +21,7 @@
 | 7 | 飞书私聊收到审批卡后发 `/ok`，记录消息编辑次数，随后点击原卡同意按钮 | 没有发起卡片编辑。旧按钮返回「该审批已处理或不可用」，模拟 Codex 仍只收到一次批准。问题在卡片显示状态 |
 | 8 | 微信连续单发三张图片，随后发一条说明 | 依次出现暂存 1、2、3 个附件的三条提示。说明触发一次任务，三张图均按顺序收到。这里可以减掉重复回执，尚无证据表明本场景已触发平台限流 |
 
-复测入口为[聊天上下文](../../tests/integration/chat-context.test.ts)、[问答测试](../../tests/unit/pending-input.test.ts)、[模拟异步题组](../../tests/helpers/async-questions-codex.ts)、[飞书传输与卡片](../../tests/integration/feishu-quoted-input.test.ts)、[真实 CLI 回环脚本](../../scripts/test-codex-interop.mjs)。以上新增场景用临时脚本验证，尚未加入仓库的常规测试。
+复测入口为[聊天上下文](../../tests/integration/chat-context.test.ts)、[问答测试](../../tests/unit/pending-input.test.ts)、[模拟异步题组](../../tests/helpers/async-questions-codex.ts)、[飞书传输与卡片](../../tests/integration/feishu-quoted-input.test.ts)、[真实 CLI 回环脚本](../../scripts/test-codex-interop.mjs)。以上新增场景用临时脚本验证，后续回归见[实施记录](2026-12-14-channel-implementation.md)。
 
 ## 版本与渠道
 
@@ -53,7 +55,7 @@
 | 候选 SDK 的 `npm run test:package` | 10 组检查通过。隔离安装实际加载 SDK 1.78.0，190 个运行模块入包。模拟消息及 `value`、`name`、`form_name` 三种表单回调通过 |
 | 本机 CLI 和回环模型，`node scripts/test-codex-interop.mjs` | 13 个场景通过。覆盖冷启动、恢复、上下文刷新、写锁交接、两种微信进度模式、暂停题以及六种可选问答。原脚本暂停题用 `/a`，表中纯数字为另做的检查 |
 
-失败点是[本地参考协议清单测试](../../tests/unit/app-server-mappers.test.ts)。首个断言报告 `account/organizationMessages/dismiss`，逐方向对照还发现通知和实验方法缺项。独立分类试验把两个账号请求归入 `not_exposed`，图片读取和模型变更通知归入 `candidate`。测试没有被删除或放宽。当前主仓库仍需补齐清单，并按[固定样本测试](../../tests/unit/codex-protocol-contract.test.ts)保留无参考仓库时的检查能力。
+失败点是[本地参考协议清单测试](../../tests/unit/app-server-mappers.test.ts)。首个断言报告 `account/organizationMessages/dismiss`，逐方向对照还发现通知和实验方法缺项。独立分类试验把两个账号请求归入 `not_exposed`，图片读取和模型变更通知归入 `candidate`。测试没有被删除或放宽。当时主仓库仍需补齐清单，并按[固定样本测试](../../tests/unit/codex-protocol-contract.test.ts)保留无参考仓库时的检查能力。
 
 ### 如何复核协议
 

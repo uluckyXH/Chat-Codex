@@ -2,13 +2,13 @@
 
 这个目录存放 Chat-Codex 的设计和执行依据。后续开发时先读本文档，再进入具体需求或技术设计。
 
-## 2026-12-14 · 渠道复核与下一轮交互计划
+## 2026-12-14 · 渠道适配与交互改进
 
-[微信、飞书与 Codex CLI 0.180 适配计划](2026-12-14-channel-adaptation-plan.zh-CN.md)待实施。每批改动都按[所有交互的简化标准](2026-12-14-channel-adaptation-plan.zh-CN.md#所有交互的简化标准)验收。[手机端引导示例](2026-12-14-channel-adaptation-plan.zh-CN.md#用户看到的引导)说明数字与换行答题、跳过附件、逐题重看和审批异常。微信维持协议 `2.4.10`。
+[微信、飞书与 Codex CLI 0.180 适配计划](2026-12-14-channel-adaptation-plan.zh-CN.md)已在主分支实现。[分批提交及最终验证](../reports/tests/2026-12-14-channel-implementation.md)列出 36 组场景的实施结果、912 项回归和真机验收范围。每批改动都按[所有交互的简化标准](2026-12-14-channel-adaptation-plan.zh-CN.md#所有交互的简化标准)验收。[手机端引导示例](2026-12-14-channel-adaptation-plan.zh-CN.md#用户看到的引导)说明数字与换行答题、跳过附件、逐题重看和审批异常。微信维持协议 `2.4.10`。
 
-[依赖安全更新与飞书 SDK 适配](2026-12-14-dependencies-feishu.zh-CN.md)记录三条 CVE 公告、两条间接依赖的最低修复版本、飞书 SDK `1.78.0` 隔离验证、实施和回退顺序。尚未改动项目依赖。
+[依赖安全更新与飞书 SDK 适配](2026-12-14-dependencies-feishu.zh-CN.md)记录三条 CVE 公告、两条间接依赖的最低修复版本、飞书 SDK `1.78.0` 隔离验证、实施和回退顺序。项目已升级 `axios` 至 `1.22.0`、`es-toolkit` 至 `1.54.0`、飞书 SDK 至 `1.78.0`。
 
-[首轮核验 1 至 8](../reports/tests/2026-12-14-channel-compatibility.md)和[手机交互补查 9 至 36](../reports/tests/2026-12-14-chat-input-followup.md)按编号给出复现条件和验收要求。使用更新后的 Codex 参考仓库时，现有测试有一项协议分类失败，详见[隔离对照结果](../reports/tests/2026-12-14-channel-compatibility.md#隔离测试结果)。
+[首轮核验 1 至 8](../reports/tests/2026-12-14-channel-compatibility.md)和[手机交互补查 9 至 36](../reports/tests/2026-12-14-chat-input-followup.md)按编号给出复现条件和验收要求。原有协议清单漏项已修复。真实微信、飞书和 npm 新版本仍待验收。
 
 ## 2026-12-14 · 微信排队审批与多题回复
 

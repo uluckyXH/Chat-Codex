@@ -296,9 +296,11 @@ You can reply with a unique option label or type your answer to a single open-en
 
 These shortcuts and the approval queue are available on `main`. On npm `0.2.0`, follow the prompts shown by your installed version.
 
-If you send a screenshot alone, follow it with a caption or a task using `/plan`, `/code` or `/sendfile`. Switching sessions clears attachments staged for the previous session. During `/resume` selection, `1`, `/use 1` and `/resume 1` all select the first item on the page you are viewing.
+Follow a screenshot with a caption or a task using `/plan`, `/code` or `/sendfile`. If the prompt associates the screenshot with a question, send the caption to answer, `跳过` to skip without sending the image, or `/cancel` to discard the image and keep the question. Check `/status` for the staged count. Weixin acknowledges the first file immediately and groups reminders for two seconds.
 
-For blocking questions, use `/a2` to choose the second option, `/a0` to skip, or `/a 2 1 3` to answer three questions together. Use `/q` to review pending questions. When a question includes a selector, copy the full command from its prompt.
+For blocking questions, follow the same prompts in DMs. Reply with `2 1 3`, `2,1,3` or `２、１、３` to answer three choices. You can still send `/a2` to choose the second option or `/a0` to skip. Use `/q` to review outstanding questions and keep previous answers. When a question includes a selector, copy the full command from its prompt.
+
+During `/resume` selection, `1`, `/use 1` and `/resume 1` all select the first item on the displayed page. When browsing `/sessions`, use `/use 1` to switch. Switching clears old staged attachments. If the target changes after a permission warning, check the new scope before confirming.
 
 Feishu supports buttons, multi-question forms, plan actions and single-use group approvals. Subscribe to `card.action.trigger` for button callbacks. Set `CHAT_CODEX_FEISHU_QUESTION_CARDS=0` to use text for questions and controls. Mandatory human decisions require fresh approval each time.
 
@@ -315,6 +317,7 @@ Long replies are paginated. Answers over eight parts can be delivered as a Markd
 | `/q` / `/q Q<id>` | Review pending questions or a specific set |
 | `/retry <id>` | Retry the unfinished parts of an answer in the original session |
 | `/new` | Create a new Codex session for the current chat route |
+| `/new chat <task>` | Start a conversation with a task and any files attached to the same message |
 | `/resume [session\|number]` | Resume and bind an existing Codex session |
 | `/use [session\|number]` | Switch the active session for the current route |
 | `/sessions` | List sessions owned or used by the current route |
@@ -336,7 +339,7 @@ Long replies are paginated. Answers over eight parts can be delivered as a Markd
 | `/goal [objective]` | Show or set the experimental Goal |
 | `/goal pause` / `/goal resume` / `/goal clear` | Manage experimental Goal state |
 | `/model` | Show available models |
-| `/model <model or number> [effort]` | Switch model and reasoning effort |
+| `/model <model or number> [effort]` | Use a model name or a number from the last displayed list. For hidden models, use `/model all` followed by `/model all 1` for the first entry |
 | `/model effort <effort>` | Switch reasoning effort only |
 | `/model default` | Clear the current session model override |
 | `/sendfile <task>` | Allow Codex to declare files for this turn |

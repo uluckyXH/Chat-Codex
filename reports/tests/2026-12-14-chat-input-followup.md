@@ -1,6 +1,6 @@
 # 手机交互补查与验收清单
 
-承接[前八个场景](2026-12-14-channel-compatibility.md#八个交互场景)，编号 9 至 36 记录新增的 28 组复现条件、提示歧义和验收要求。编号用于跟踪场景，同一处实现可能解决多项。**均为待处理设计或回归要求。** [实施顺序](../../docs/2026-12-14-channel-adaptation-plan.zh-CN.md#实施顺序与验收)和[依赖、飞书 SDK 计划](../../docs/2026-12-14-dependencies-feishu.zh-CN.md)单独维护。
+承接[前八个场景](2026-12-14-channel-compatibility.md#八个交互场景)，编号 9 至 36 记录新增的 28 组复现条件、提示歧义和验收要求。编号用于跟踪场景，同一处实现可能解决多项。**下表记录修复前的复现条件。** [分批修复与最终验证](2026-12-14-channel-implementation.md)列出实施结果。 [实施顺序](../../docs/2026-12-14-channel-adaptation-plan.zh-CN.md#实施顺序与验收)和[依赖、飞书 SDK 计划](../../docs/2026-12-14-dependencies-feishu.zh-CN.md)单独维护。
 
 核验基线 [`b775e8a`](https://github.com/uluckyXH/Chat-Codex/commit/b775e8ad740e0153ef4bb102fb2a1e332e61d1d9)。使用项目现有编译产物、临时脚本、模拟 Codex、微信和飞书投递策略，以及飞书模拟收发和群成员。观察提交的题目、答案、附件、会话、次数和回执。未在真实账号执行审批、切换权限或发送文件。记录的是主分支表现，不能等同于 npm 0.2.0 的全部行为。
 
@@ -96,4 +96,4 @@ node --test \
 - 在[题组单测](../../tests/unit/pending-input.test.ts)覆盖 14 至 25。用可控计时器模拟超时与回写异常，并检查原始题目 ID、答案和请求次数。对已知旧题引用与普通历史引用分别测试。
 - 在[飞书模拟收发](../../tests/integration/feishu-quoted-input.test.ts)、[群权限](../../tests/integration/feishu-group-security.test.ts)和[审批队列](../../tests/integration/chat-approvals.test.ts)覆盖 17、26 至 31。每组卡片同时走按钮和文字路径，断言回执与结果一致。
 - 在[微信引用及收件测试](../../tests/integration/weixin-quote-protocol.test.ts)覆盖旧引用、同批入站、重启恢复与新增数字写法。保持当前协议版本。用[本机 CLI 回环模型](../../scripts/test-codex-interop.mjs)补正常提交与拒绝提交的端到端验证。
-- 本次临时复现尚未加入常规测试。每项修复前先把场景固化为能失败的测试，修复后复跑同一用例。真机卡片显示、群消息到达时序和微信图文组合仍待单列验收。
+- 后续已补充常规回归，见[最终验证](2026-12-14-channel-implementation.md#最终核验)。真机卡片显示、群消息到达时序和微信图文组合仍待单列验收。
