@@ -100,6 +100,10 @@ export class BridgePendingInputManager {
     return this.pendingByRoute.has(routeKey);
   }
 
+  hasQuestions(routeKey: string): boolean {
+    return this.has(routeKey) || !!this.optionalByRoute.get(routeKey)?.size;
+  }
+
   overview(route: string): string | undefined {
     const groups = this.sheets(route);
     if (!groups.length) return;
@@ -245,13 +249,18 @@ export class BridgePendingInputManager {
     if (!media || !text || message.conversation.kind !== "direct") return;
     const staged = media.questionRef(route);
     const inline = message.attachments?.length ?? 0;
+    if (text === "跳过" && !staged && media.count(route))
+      return "暂存附件没有关联到这道题，未发送。请先用 /cancel 清空，再发 /q 重看题目。";
     if (!staged && !inline) return;
     if (text.startsWith("/") && (!command || command.type === "review" || command.type === "invalid")) return;
     const ref = this.mediaQuestion(message);
     if (staged && staged !== ref) return "暂存附件仍属于原题，未发送。请用 /q 核对原题，或用 /cancel 清空附件。";
-    if (!ref) return command ? "这条答题命令不能附带文件。附件和答案均未发送，请用 /q 重看。" : undefined;
+    if (!ref) return command || text === "跳过"
+      ? "无法确认附件对应的题目，附件和答案均未发送。请用 /q 核对后单独回答。" : undefined;
     if (!staged && media.count(route)) return "已有其他暂存附件，未合并到本题。请先用 /cancel 清空，再发图和说明。";
-    const item = this.optionalByRoute.get(route)!.get(ref)!;
+    const item = this.optionalByRoute.get(route)?.get(ref);
+    if (!item || (item.readyAt !== undefined && message.receivedAt !== undefined && message.receivedAt < item.readyAt))
+      return "这条回复没有对应当前题目，附件未发送。请用 /q 重看。";
     if (command && ("ref" in command && command.ref && command.ref !== ref || command.type === "one" && (command.index ?? 0) !== 0))
       return "指定的题目和附件不匹配，未发送。请用 /q 核对。";
     const selection = command?.type === "one" ? command.selection
@@ -371,17 +380,22 @@ export class BridgePendingInputManager {
     const plain = !!text && !text.startsWith("/") && !input.commandName && !message.attachments?.length;
     const numeric = plain && isNumberReply(text);
     const closed = quote && !quoted ? this.closedReceipts.get(JSON.stringify([route, quote])) : undefined;
-    if (closed && closed.expiresAt > Date.now() && (command || numeric ||
+    if (closed && closed.expiresAt > Date.now() && (command || numeric || message.attachments?.length ||
         (plain && (closed.textReply || text === "跳过" || closed.labels.has(text))))) {
       return respond(`${interactionHeader("expired")}\n请用 /q 查看当前待答问题。`);
     }
     if (message.quotedMessage && command && command.type !== "review" && (!quoted || message.quotedMessage.conflictingIds)) {
       return respond("引用无法对应当前问题，本次未提交。请用 /q 重看后再回答。");
     }
+    if (command && message.attachments?.length && (command.type === "review" || target.conversation.kind === "group"))
+      return respond("附件未发送。请单独发 /q 重看问题，或使用原卡片回答。");
     const mediaResult = this.mediaAnswer(message, text, command);
     if (typeof mediaResult === "string") return respond(mediaResult);
     if (mediaResult) { await mediaResult; return true; }
-    if (plain && sheets.length && !this.options.hasApproval?.(route) && this.options.canUseShortcut?.(route) !== false) {
+    const approving = sheets.length > 0 && this.options.hasApproval?.(route);
+    if (plain && approving && target.conversation.kind === "direct" && (numeric || text === "跳过"))
+      return respond("仍有待审批的操作。这条回复未提交，也没有批准任何操作。请核对原审批，发 /q 重看问题。");
+    if (plain && sheets.length && !approving && this.options.canUseShortcut?.(route) !== false) {
       const sheet = message.quotedMessage ? quoted : sheets.length === 1 ? sheets[0] : undefined;
       if (!sheet && !message.quotedMessage && sheets.length > 1 && sheets.some(s => s.shortcut) &&
           (numeric || text === "跳过" || text.includes("\n"))) {

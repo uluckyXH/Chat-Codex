@@ -63,3 +63,22 @@ for (const id of ["weixin", "feishu"] as const) {
     });
   }
 }
+
+test("unrelated media cannot ride a skip, review or retry, even before a question is associated", async t => {
+  const channel = new MockChannelAdapter({ id: "weixin", media: true });
+  channel.getDeliveryPolicy = () => WeixinAdapter.prototype.getDeliveryPolicy();
+  const codex = new MockCodexAdapter();
+  const bridge = new Bridge({ codex, channel, cwd: process.cwd() });
+  await bridge.start();
+  t.after(() => bridge.stop());
+  await channel.emitAttachment(picture);
+  await channel.emitText("跳过");
+  assert.match(channel.sentMessages.at(-1)!.text, /未发送.*cancel/);
+  await channel.emitText("/cancel");
+  for (const text of ["跳过", "/q", "/retry demo"]) {
+    await channel.emitAttachment(picture, { text });
+    assert.match(channel.sentMessages.at(-1)!.text, /未发送|没有发送/);
+  }
+  await bridge.waitForIdle();
+  assert.equal(codex.runs.length, 0);
+});

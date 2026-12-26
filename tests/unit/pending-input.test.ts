@@ -479,7 +479,9 @@ test("numbers cannot bypass approval, sender or session checks, or answer an amb
   const { ask, reply, flags, calls, texts } = asyncQuestions();
   await ask("auth");
   flags.approval = true;
-  assert.equal(await reply("1 2"), false);
+  assert.equal(await reply("1 2"), true);
+  assert.match(texts.at(-1)!, /仍有待审批.*没有批准/);
+  assert.equal(calls.length, 0);
   flags.approval = false;
   flags.allowed = false;
   await reply("1 2");

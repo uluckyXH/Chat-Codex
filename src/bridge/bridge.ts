@@ -522,7 +522,10 @@ export class Bridge {
       this.channels.get(id)?.setRecoveryScope?.((message) => {
         if (
           !this.routeTrustGate.isTrusted(message) ||
-          this.pendingInput.has(message.routeKey) ||
+          this.pendingInput.hasQuestions(message.routeKey) ||
+          this.pendingMedia.count(message.routeKey) ||
+          this.sessionFlow.hasSessionSelection(message.routeKey) ||
+          this.sessionFlow.hasSessionCwdSelection(message.routeKey) ||
           this.approvals.open(message.routeKey).length ||
           this.routeQueue.isRouteBusy(message.routeKey)
         )
@@ -621,6 +624,10 @@ export class Bridge {
       return;
     }
     if (command?.name === "retry") {
+      if (hasInboundMedia) {
+        await this.delivery.sendText(target, "补发命令请单独发送。本次没有补发，附件也没有发送。");
+        return;
+      }
       if (!command.args[0] || command.args.length > 2 || command.args.length === 2 && command.args[1] !== "确认") {
         await this.delivery.sendText(target, "尚未补发。请复制原失败提示里的 /retry 编号。只有提示可能重复时才加「确认」。");
         return;
