@@ -6,7 +6,7 @@ import type { TranscriptSink } from "../logging/transcript.js";
 import type { ChannelRegistry } from "../channels/registry.js";
 import type { CodexEvent } from "../codex/types.js";
 import { panelText } from "./command-panels.js";
-import type { ChannelPanel, ChannelMedia, ChannelQuestion, ChannelTarget, ChannelToolProgress } from "../protocol/channel.js";
+import type { ChannelPanel, ChannelMedia, ChannelQuestion, ChannelTarget, ChannelToolProgress, QuestionCardStatus } from "../protocol/channel.js";
 import { extractBridgeSendFileRefs } from "./media-extractor.js";
 import { PROGRESS_SEND_FAILURE_COOLDOWN_MS, SEND_FILE_MAX_FILES } from "./bridge-types.js";
 import { sleep } from "./formatters.js";
@@ -175,7 +175,7 @@ export class BridgeDelivery {
     }
   }
 
-  closeQuestion(target: ChannelTarget, ref: string, status: "submitted" | "expired" | "unknown") {
+  closeQuestion(target: ChannelTarget, ref: string, status: QuestionCardStatus) {
     this.channels.get?.(target.channelId)?.closeQuestion?.(ref, status);
   }
 

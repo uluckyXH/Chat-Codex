@@ -529,3 +529,23 @@ test("Feishu group approval cards recheck roles, group enablement and deny sessi
   await Promise.all([click("approve"), click("approve")]);
   assert.deepEqual(f.codex.resolvedApprovals, [{ approvalKey: approve.approvalKey, decision: "approve" }]);
 });
+
+test("Feishu questions move to a read-only draft and then show the correct submission status", async t => {
+  const codex = new AsyncQuestionsCodex([{title:"选项",options:["甲","乙"]}, {title:"说明",options:[]}]);
+  const f = await fixture(t, {codex});
+  const edits: string[] = [];
+  Object.assign(f.factory.client.im.message, { patch: async (p: { data: {content:string} }) => {
+    if (p.data.content.includes("文字作答")) await new Promise(resolve => setTimeout(resolve, 20));
+    edits.push(p.data.content);
+    return {code:0};
+  }});
+  await f.emit("提问");
+  await waitFor(() => f.factory.client.replyPayloads.some(p => p.data.msg_type === "interactive"));
+  await f.emit("/a2");
+  await f.emit("跳过");
+  await waitFor(() => edits.length === 2);
+  assert.match(edits[0]!, /已开始文字作答/);
+  assert.match(edits[1]!, /已提交部分答案/);
+  assert.doesNotMatch(edits.join(""), /cc_submit/);
+  assert.equal(codex.submissions.length, 1);
+});

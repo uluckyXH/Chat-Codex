@@ -17,6 +17,7 @@ import type {
   ChannelMessage,
   ChannelMessageHandler,
   ChannelQuestion,
+  QuestionCardStatus,
   ChannelStatus,
   ChannelTarget,
   SendOptions,
@@ -118,6 +119,7 @@ export class FeishuAdapter implements ChannelAdapter {
   private handler?: ChannelMessageHandler;
   private readonly approvalCards: FeishuApprovalCardController;
   private readonly questionCards = new FeishuQuestionCards();
+  private readonly cardEdits = new Map<string, Promise<void>>();
   private readonly actionCards: FeishuActionCards;
   private readonly useQuestionCards: boolean;
   private status: ChannelStatus;
@@ -339,15 +341,22 @@ export class FeishuAdapter implements ChannelAdapter {
     return receipt;
   }
 
-  closeQuestion(ref: string, status: "submitted" | "expired" | "unknown"): void {
-    const id = this.questionCards.remove(ref);
-    if (!id || !this.client?.im.message.patch) return;
-    void this.client.im.message
-      .patch({
-        path: { message_id: id },
-        data: { content: JSON.stringify(questionResult(status)) },
-      })
-      .catch((error) => diagnostic("delivery.failed", { channelId: this.id, error }));
+  closeQuestion(ref: string, status: QuestionCardStatus): void {
+    const card = this.questionCards.locate(ref, status !== "draft");
+    if (card) this.editCard(card.id, questionResult(status, card.group));
+  }
+
+  private editCard(id: string, content: unknown) {
+    const messages = this.client?.im.message;
+    if (!messages?.patch) return;
+    const previous = this.cardEdits.get(id) ?? Promise.resolve();
+    const edit = previous.then(async () => {
+      const result = await messages.patch!({ path: { message_id: id }, data: { content: JSON.stringify(content) } });
+      if (result.code) throw new Error(`Feishu card update failed (${result.code})`);
+    }).catch(error => diagnostic("delivery.failed", { channelId: this.id, error })).finally(() => {
+      if (this.cardEdits.get(id) === edit) this.cardEdits.delete(id);
+    });
+    this.cardEdits.set(id, edit);
   }
 
   async sendMedia(target: ChannelTarget, media: ChannelMedia, options?: SendOptions): Promise<SendResult> {

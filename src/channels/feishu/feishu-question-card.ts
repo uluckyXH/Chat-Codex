@@ -1,4 +1,4 @@
-import type { ChannelQuestion, ChannelTarget } from "../../protocol/channel.js";
+import type { ChannelQuestion, ChannelTarget, QuestionCardStatus } from "../../protocol/channel.js";
 import type { FeishuCardActionTriggerEvent } from "./feishu-types.js";
 
 type Element = Record<string, unknown>;
@@ -17,9 +17,18 @@ function card(title: string, elements: Element[], color: string) {
   };
 }
 
-export function questionResult(status: "submitted" | "expired" | "unknown") {
-  const label = status === "submitted" ? "已提交" : status === "expired" ? "问题已失效" : "提交结果待核实";
-  return card(label, [paragraph("此卡片已关闭。")], status === "submitted" ? "green" : "grey");
+export function questionResult(status: QuestionCardStatus, group = false) {
+  const review = group ? "@机器人 /q" : "/q";
+  const copy: Record<QuestionCardStatus, [string, string]> = {
+    submitted: ["已提交", "本组问题已回答，无需重复提交。"],
+    expired: ["问题已失效", `发 ${review} 查看当前待答问题。`],
+    unknown: ["提交结果待核实", "请先在本机 Codex 核对，暂勿重复提交。"],
+    skipped: ["本组已跳过", "本组没有提交答案。"],
+    partial: ["已提交部分答案", "其余题目未回答，详见文字回执。"],
+    draft: ["已开始文字作答", `已保留之前的答案。发 ${review} 继续。`],
+  };
+  const [label, hint] = copy[status];
+  return card(label, [paragraph(hint)], status === "submitted" ? "green" : "grey");
 }
 
 function quickChoices(sheet: ChannelQuestion) {
@@ -29,7 +38,7 @@ function quickChoices(sheet: ChannelQuestion) {
     sheet.questions.length === 1 &&
     q.options.length > 0 &&
     q.options.length <= 4 &&
-    q.options.every((o) => !o.description && o.label.length <= 24)
+    q.options.every((o) => !o.description && !o.requiresNote && o.label.length <= 24)
   );
 }
 
@@ -75,7 +84,8 @@ export function buildQuestionCard(sheet: ChannelQuestion, group: boolean) {
     fields.push({
       tag: "input",
       name: `note${index}`,
-      placeholder: plain(q.allowText ? (q.options.length && !quick ? "自填答案或补充说明" : "填写自己的答案") : "补充说明（可选）"),
+      placeholder: plain(q.options.some(option => option.requiresNote) ? "选「其他」时必填说明" :
+        q.allowText ? (q.options.length && !quick ? "自填答案或补充说明" : "填写自己的答案") : "补充说明（可选）"),
     });
   }
   if (fields.length) {
@@ -127,7 +137,8 @@ function answers(sheet: ChannelQuestion, value: Record<string, unknown> | undefi
     const key = `q${i}`;
     const noteKey = `note${i}`;
     const note = fields[noteKey] ?? "";
-    if (typeof note !== "string" || note.length > 4096) return `第 ${i + 1} 题请填写 4096 字以内的文字。`;
+    if (typeof note !== "string" || note.length > 8192 || Array.from(note).length > 4096)
+      return `第 ${i + 1} 题请填写 4096 字以内的文字。`;
     allowed.add(noteKey);
     const hasSelect = !quickChoices(sheet) && (q.options.length > 0 || sheet.questions.length > 1);
     if (hasSelect) allowed.add(key);
@@ -138,6 +149,8 @@ function answers(sheet: ChannelQuestion, value: Record<string, unknown> | undefi
     } else if (hasSelect && typeof selection === "string" && /^o(?:0|[1-9]\d*)$/.test(selection)
       && Number(selection.slice(1)) <= q.options.length) {
       if (selection === "o0" && note.trim()) return `第 ${i + 1} 题已选择跳过，请先清空文字或取消跳过。`;
+      if (q.options[Number(selection.slice(1)) - 1]?.requiresNote && !note.trim())
+        return `第 ${i + 1} 题选了「其他」，请在下方填写说明。`;
       result.push({ value: Number(selection.slice(1)), note });
     } else return `第 ${i + 1} 题的选项无效，请重新选择。`;
   }
@@ -151,11 +164,11 @@ export class FeishuQuestionCards {
     this.cards.set(id, { target, sheet });
   }
 
-  remove(ref: string) {
+  locate(ref: string, close: boolean) {
     for (const [id, item] of this.cards) {
       if (item.sheet.ref === ref) {
-        this.cards.delete(id);
-        return id;
+        if (close) this.cards.delete(id);
+        return { id, group: item.target.conversation.kind === "group" };
       }
     }
     return undefined;

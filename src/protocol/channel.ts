@@ -104,6 +104,8 @@ export interface ChannelApprovalAction {
   message: ChannelMessage;
 }
 
+export type QuestionCardStatus = "submitted" | "expired" | "unknown" | "skipped" | "partial" | "draft";
+
 export interface ChannelQuestion {
   ref: string;
   blocking: boolean;
@@ -112,7 +114,7 @@ export interface ChannelQuestion {
   replyHint?: string;
   questions: Array<{
     title: string;
-    options: Array<{ label: string; description?: string }>;
+    options: Array<{ label: string; description?: string; requiresNote?: boolean }>;
     allowText: boolean;
   }>;
   /** Synchronously validate and reserve the submission. Only the bridge may resolve it. */
@@ -242,7 +244,7 @@ export interface ChannelAdapter {
   sendText(target: ChannelTarget, text: string, options?: SendOptions): Promise<SendResult>;
   sendApprovalRequest?(target: ChannelTarget, approval: ChannelApprovalRequest): Promise<SendResult>;
   sendQuestion?(target: ChannelTarget, question: ChannelQuestion): Promise<SendResult | undefined>;
-  closeQuestion?(ref: string, status: "submitted" | "expired" | "unknown"): void;
+  closeQuestion?(ref: string, status: QuestionCardStatus): void;
   sendMedia?(target: ChannelTarget, media: ChannelMedia, options?: SendOptions): Promise<SendResult>;
   sendTyping?(target: ChannelTarget, typing: boolean, options?: SendOptions): Promise<void>;
   sendToolProgress?(target: ChannelTarget, progress: ChannelToolProgress, options?: SendOptions): Promise<SendResult>;

@@ -292,7 +292,10 @@ export class BridgePendingInputManager {
               const labels = shortcut?.kind === "numbers" ? numberedOptions(options.map((o) => o.label)) : undefined;
               return {
                 title: q.header ? `${q.header} · ${q.question}` : q.question,
-                options: options.map(({ label, description }, i) => ({ label: labels?.[i] ?? label, description })),
+                options: options.map(({ label, description, freeform }, i) => ({
+                  label: labels?.[i] ?? label, description,
+                  requiresNote: !!q.isOther && freeform && !state.assistant,
+                })),
                 allowText: !!state.assistant || !q.options.length,
               };
             }),
@@ -494,6 +497,7 @@ export class BridgePendingInputManager {
     if (next < 0) return this.complete(pending, media);
     pending.shortcut = undefined;
     pending.currentQuestionIndex = next;
+    this.delivery.closeQuestion(pending.target, pending.ref, "draft");
     return this.present(pending, false);
   }
 
@@ -671,7 +675,9 @@ export class BridgePendingInputManager {
       session: pending.request.sessionId,
       turn: pending.request.turnId,
     });
-    this.delivery.closeQuestion(pending.target, pending.ref, status);
+    const answered = Object.values(pending.answers).filter(answer => answer.answers.length).length;
+    this.delivery.closeQuestion(pending.target, pending.ref, status !== "submitted" ? status :
+      answered === 0 ? "skipped" : answered < pending.request.questions.length ? "partial" : "submitted");
     if (pending.timer) clearTimeout(pending.timer);
     if (pending.selector !== undefined) {
       const optional = this.optionalByRoute.get(pending.routeKey);
