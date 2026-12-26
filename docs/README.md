@@ -4,7 +4,7 @@
 
 ## 2026-12-14 · 渠道复核与下一轮交互计划
 
-[微信、飞书与 Codex CLI 0.180 适配计划](2026-12-14-channel-adaptation-plan.zh-CN.md)待实施。[手机端引导示例](2026-12-14-channel-adaptation-plan.zh-CN.md#用户看到的引导)说明数字与换行答题、跳过附件、逐题重看和审批异常。微信维持协议 `2.4.10`。
+[微信、飞书与 Codex CLI 0.180 适配计划](2026-12-14-channel-adaptation-plan.zh-CN.md)待实施。每批改动都按[所有交互的简化标准](2026-12-14-channel-adaptation-plan.zh-CN.md#所有交互的简化标准)验收。[手机端引导示例](2026-12-14-channel-adaptation-plan.zh-CN.md#用户看到的引导)说明数字与换行答题、跳过附件、逐题重看和审批异常。微信维持协议 `2.4.10`。
 
 [依赖安全更新与飞书 SDK 适配](2026-12-14-dependencies-feishu.zh-CN.md)记录三条 CVE 公告、两条间接依赖的最低修复版本、飞书 SDK `1.78.0` 隔离验证、实施和回退顺序。尚未改动项目依赖。
 
