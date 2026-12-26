@@ -10,6 +10,14 @@
 - `openclaw-weixin-npm/` 和 `openclaw-lark-npm/` 被 Git 忽略。
 - 不下载完整 OpenClaw 源码；只下载需要参考的通讯渠道插件源码或插件 npm 包。
 
+## 2026-12-14 复核
+
+本轮[渠道适配计划](../docs/2026-12-14-channel-adaptation-plan.zh-CN.md)和[协议与实测结果](../reports/tests/2026-12-14-channel-compatibility.md)按实际读取的提交和 npm 发行物记录。以下版本供复核，运行依赖仍以主项目锁文件为准。
+
+- Codex 本地参考仓库从 `640a5d9e` 快进 597 个提交到 [`f8cc658d`](https://github.com/openai/codex/commit/f8cc658d4616a071489aa0d2d67a04b57cb20412)，与远程 `main` 一致。另从本机 CLI `0.180.0` 导出默认与实验协议。
+- 微信参考包仍为 `2.4.10` 和 `3.0.0-beta-1`。对照[腾讯主线 ffc7ae16](https://github.com/Tencent/openclaw-weixin/tree/ffc7ae1686e84da944579af37f4fbef522183688)的类型、请求和入站代码。
+- 飞书参考插件仍为 `2026.7.16` 和 `2026.8.5-beta.0`，本地参考仓库和远程均为 [`dde0be36`](https://github.com/larksuite/openclaw-lark/commit/dde0be3680d6fd5443cab426c8f4b3216266346a)。实际锁定 SDK `1.77.0`，候选 [`1.78.0`](https://registry.npmjs.org/@larksuiteoapi/node-sdk/1.78.0) 只在临时目录解包和试装。已核对 npm 完整性，候选 tarball SHA-256 为 `edc9da106b1e161b542b075db407c11eff593227ac5f324d9cf13c4e74010990`。
+
 ## 2026-12-12 复核
 
 本轮[开发计划](../docs/2026-12-12-adaptation-plan.zh-CN.md)和[核验报告](../reports/tests/2026-12-12-adaptation-baseline.md)区分参考版本、已安装依赖和功能验收。下表各包均已将本地 tarball 的 SHA-512 与该版本 npm `dist.integrity` 对照。稳定插件复用已下载的包，预发布插件及候选 SDK 仅作隔离对比。
