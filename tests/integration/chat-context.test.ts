@@ -222,3 +222,22 @@ test("model numbers follow the displayed identity, not the refreshed order or hi
   await send("/new");
   assert.match(await send("/model 1"), /未变.*新列表/);
 });
+
+test("Weixin groups burst reminders but preserves attachment order, errors, cancellation and independent batches", async t => {
+  const { channel, send, last, codex } = await fixture(t);
+  const add = (i: number) => channel.emitAttachment([{type:"image", id:String(i), localPath:"/tmp/photo-"+i+".png"}]);
+  const prompts = () => channel.sentMessages.filter(msg => msg.text.includes("附件暂存")).length;
+  await send("/new");
+  for (const n of [1,2,3]) await add(n);
+  assert.equal(prompts(), 1);
+  assert.match(last(), /可继续发图.*status/);
+  assert.match(await send("/status"), /待处理附件  3 个/);
+  await send("依次读图");
+  assert.match(codex.runs[0]!.prompt, /photo-1.*\n.*photo-2.*\n.*photo-3/);
+  for (const n of [4,5,6,7,8,9]) await add(n);
+  assert.equal(prompts(), 2);
+  assert.match(last(), /1 个未加入/);
+  assert.match(await send("/cancel"), /已取消 5 个/);
+  await add(10);
+  assert.equal(prompts(), 3);
+});

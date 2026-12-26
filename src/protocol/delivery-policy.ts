@@ -16,6 +16,8 @@ export interface ChannelRefreshCommandPolicy {
 export interface ChannelDeliveryPolicy {
   /** Present and resolve at most one approval at a time in this chat. */
   sequentialApprovals?: boolean;
+  /** Acknowledge the first file immediately and group further reminders in this window. */
+  mediaReminderWindowMs?: number;
   taskStart: ChannelTaskStartDelivery;
   progress: ChannelProgressDelivery;
   toolProgress?: ChannelToolProgressDelivery;

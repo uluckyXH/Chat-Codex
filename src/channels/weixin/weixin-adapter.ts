@@ -105,6 +105,7 @@ const DEFAULT_OUTBOUND_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_MEDIA_REQUEST_TIMEOUT_MS = 60_000;
 const WEIXIN_DELIVERY_POLICY: ChannelDeliveryPolicy = {
   sequentialApprovals: true,
+  mediaReminderWindowMs: 2_000,
   taskStart: "suppress",
   progress: "commentary",
   toolProgress: "suppress",

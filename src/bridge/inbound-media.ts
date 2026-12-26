@@ -6,6 +6,7 @@ export const PENDING_MEDIA_TTL_MS = 10 * 60 * 1000;
 export const PENDING_MEDIA_MAX_ATTACHMENTS = 5;
 
 export interface PendingRouteMedia {
+  remindedAt?: number;
   routeKey: string;
   sessionId?: string;
   questionRef?: string;
@@ -54,6 +55,7 @@ export class PendingMediaManager {
     if (accepted.length > 0) {
       this.pending.set(routeKey, {
         routeKey,
+        remindedAt: existing?.remindedAt,
         sessionId,
         questionRef: existing && existing.questionRef !== questionRef ? undefined : questionRef,
         attachments: [...current, ...accepted],
@@ -71,6 +73,15 @@ export class PendingMediaManager {
   questionRef(routeKey: string): string | undefined {
     this.pruneExpired(routeKey);
     return this.pending.get(routeKey)?.questionRef;
+  }
+
+  reminder(route: string, windowMs: number) {
+    const record = this.pending.get(route);
+    if (!record || !windowMs) return { send: true };
+    if (record.remindedAt !== undefined && this.now() - record.remindedAt < windowMs) return { send: false };
+    return { send: true, delivered: () => {
+      if (this.pending.get(route) === record) record.remindedAt = this.now();
+    }};
   }
 
   onBinding(routeKey: string, sessionId?: string): number {

@@ -943,10 +943,16 @@ export class Bridge {
       this.state.getBinding(message.routeKey)?.sessionId, ref);
     if (result.accepted.length > 0) {
       const exit = this.sessionFlow.cancelSessionSelection(message.routeKey) ? "已退出会话选择。\n" : "";
+      const windowMs = this.deliveryPolicyFor(message).mediaReminderWindowMs ?? 0;
+      const reminder = this.pendingMedia.reminder(message.routeKey, windowMs);
       const prompt = isFeishuGroupMessage(message)
         ? `群聊共享待处理附件：${result.total} 个；任何已登记成员可 @Bot 补充要求，管理员可 /cancel 清空。`
         : exit + pendingMediaPromptText(result.total, !!ref);
-      await this.delivery.sendText(target, prompt);
+      if (reminder.send || exit) {
+        const more = windowMs && result.total < PENDING_MEDIA_MAX_ATTACHMENTS
+          ? `\n可继续发图，最多 ${PENDING_MEDIA_MAX_ATTACHMENTS} 个。连续发送只提醒一次，/status 查看总数。` : "";
+        await this.delivery.sendText(target, prompt + more, reminder.delivered);
+      }
     }
     if (result.rejected.length > 0) {
       await this.delivery.sendText(target, pendingMediaOverflowText(result.rejected.length, result.total));
