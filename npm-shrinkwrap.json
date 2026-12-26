@@ -13,7 +13,7 @@
       "license": "MIT",
       "dependencies": {
         "@inkjs/ui": "^2.0.0",
-        "@larksuiteoapi/node-sdk": "^1.77.0",
+        "@larksuiteoapi/node-sdk": "^1.78.0",
         "ink": "^7.0.3",
         "qrcode-terminal": "^0.12.0",
         "react": "^19.2.6",
@@ -64,9 +64,9 @@
       }
     },
     "node_modules/@larksuiteoapi/node-sdk": {
-      "version": "1.77.0",
-      "resolved": "https://registry.npmjs.org/@larksuiteoapi/node-sdk/-/node-sdk-1.77.0.tgz",
-      "integrity": "sha512-ms59x9idWwH86jnxKPspxvo9g5dZev9Ixx0G/uPxNSfPYkhBA76tLljS90NXcqV7tU8RHgdcMS87+z+D03yWTg==",
+      "version": "1.78.0",
+      "resolved": "https://registry.npmjs.org/@larksuiteoapi/node-sdk/-/node-sdk-1.78.0.tgz",
+      "integrity": "sha512-USPra5eugLqjcdgg6AL05VVhnlzcVjPDSzRxxXWRGewjOnvg8vrmkVkhIC5/Hnk+n6rlreOM1LIZgc1s48+nxQ==",
       "inBundle": true,
       "license": "MIT",
       "dependencies": {

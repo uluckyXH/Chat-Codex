@@ -93,6 +93,28 @@ try {
   }
   assert.deepEqual(seen, ["in", "value", "button", "form"]);
   checks.push("installed SDK dispatches synthetic messages and all three form callback shapes");
+  // Exercise discovery, without calling start() or opening any socket. Use the installed SDK.
+  for (const [domain, host] of [[sdk.Domain.Feishu, "open.feishu.cn"], [sdk.Domain.Lark, "open.larksuite.com"]]) {
+    const calls = [];
+    const client = new sdk.WSClient({
+      appId: "fixture", appSecret: "fixture-only", domain, autoReconnect: false, loggerLevel: sdk.LoggerLevel.error,
+      httpInstance: {
+        async request(config) {
+          calls.push(config);
+          return { code: 0, data: {
+            URL: "wss://example.invalid/ws?device_id=demo&service_id=demo",
+            ClientConfig: { PingInterval: 10, ReconnectCount: 1, ReconnectInterval: 20, ReconnectNonce: 1 },
+          } };
+        },
+      },
+    });
+    assert.equal((await client.pullConnectConfig()).ok, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, `https://${host}/callback/ws/endpoint`);
+    assert.deepEqual(calls[0].data, { AppID: "fixture", AppSecret: "fixture-only" });
+    assert.equal(calls[0].headers.Authorization, undefined);
+  }
+  checks.push("Feishu and Lark WebSocket discovery retain the app secret flow");
   // Resolve from each consumer, including versions nested inside the SDK bundle.
   const fromSdk = createRequire(requireInstalled.resolve("@larksuiteoapi/node-sdk"));
   const fromAxios = createRequire(fromSdk.resolve("axios"));
