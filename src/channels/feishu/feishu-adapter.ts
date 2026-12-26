@@ -9,6 +9,7 @@ import {
 import type {
   ChannelAdapter,
   ChannelApprovalActionHandler,
+  ChannelApprovalDecision,
   ChannelApprovalRequest,
   ChannelCapabilities,
   ChannelControls,
@@ -314,6 +315,11 @@ export class FeishuAdapter implements ChannelAdapter {
 
   async sendApprovalRequest(target: ChannelTarget, approval: ChannelApprovalRequest): Promise<SendResult> {
     return this.approvalCards.send(target, approval);
+  }
+
+  closeApproval(id: string, key: string, result: ChannelApprovalDecision | "unknown" | "ended") {
+    const card = this.approvalCards.close(id, key, result);
+    if (card) this.editCard(id, card);
   }
 
   async sendControls(target: ChannelTarget, controls: ChannelControls) {

@@ -1,6 +1,7 @@
 import type {
   ChannelApprovalAction,
   ChannelApprovalActionHandler,
+  ChannelApprovalDecision,
   ChannelApprovalRequest,
   ChannelMessage,
   ChannelTarget,
@@ -9,6 +10,7 @@ import type {
 import {
   approvalTextCommandHint,
   buildFeishuApprovalCard,
+  buildFeishuApprovalResultCard,
   feishuApprovalCardCallback,
   parseFeishuApprovalCardAction,
 } from "./feishu-approval-card.js";
@@ -66,6 +68,23 @@ export class FeishuApprovalCardController {
   clear(): void {
     this.cards.clear();
     this.seenActions.clear();
+  }
+
+  close(id: string, key: string, result: ChannelApprovalDecision | "unknown" | "ended") {
+    const card = this.cards.get(id);
+    if (!card || card.request.approvalKey !== key) return;
+    // Remove the actionable binding before the best-effort network update.
+    this.cards.delete(id);
+    if (result !== "ended" && result !== "unknown") {
+      return buildFeishuApprovalResultCard(card.request, { status: "resolved", decision: result, text: "本次审批已处理。" });
+    }
+    const unknown = result === "unknown";
+    return {
+      config: { wide_screen_mode: true },
+      header: { title: { tag: "plain_text", content: unknown ? "审批结果待核实" : "审批已结束" }, template: "grey" },
+      elements: [{ tag: "div", text: { tag: "plain_text", content: unknown
+        ? "请在本机 Codex 核对，暂勿重复提交。" : "此审批已关闭，无需再次操作。" } }],
+    };
   }
 
   async send(target: ChannelTarget, approval: ChannelApprovalRequest): Promise<SendResult> {

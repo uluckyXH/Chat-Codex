@@ -264,7 +264,20 @@ export class BridgeDelivery {
       try {
         const result = await this.channels.sendApprovalRequest?.(target, approvalRequest);
         if (result) {
-          display.receipts.add(result.serverMessageId ?? result.messageId);
+          const id = result.serverMessageId ?? result.messageId;
+          display.receipts.add(id);
+          if (adapter.closeApproval) {
+            const key = pending.approvalKey;
+            display.closeCard = outcome => {
+              try { adapter.closeApproval?.(id, key, outcome); }
+              catch (error) { diagnostic("delivery.failed", { channelId: adapter.id, error }); }
+            };
+            if (!active()) {
+              display.closeCard("ended");
+              delete display.closeCard;
+              return;
+            }
+          }
           ready();
           try {
             this.transcript?.outbound(target, text, result);

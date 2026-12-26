@@ -633,6 +633,7 @@ export function formatPendingApprovalStatus(
   const chat = style === "chat";
   const field = (label: string, value: string) => chat ? `${label}  ${value}` : `- ${label}: ${value}`;
   const block = (body: string, language = "text") => chat ? body : "```" + language + "\n" + body + "\n```";
+  const suffix = approval.presentation?.requiresTarget ? " " + approval.approvalKey : "";
   return [
     ...(chat ? [] : ["", "**待处理审批**"]),
     field("类型", formatApprovalKindForUser(approval.kind)),
@@ -644,11 +645,12 @@ export function formatPendingApprovalStatus(
     hasTerminalInputDetails ? field("输入", formatTerminalInputForDisplay(approval.terminalInput ?? "")) : undefined,
     approval.cwd ? field("工作目录", chat ? approval.cwd : `\`${approval.cwd}\``) : undefined,
     !hasTerminalInputDetails && command ? block(command, "shell") : undefined,
-    decisions.includes("cancel") && !decisions.includes("deny") ? "回复 /NO 会中止当前任务。" : undefined,
+    decisions.includes("cancel") && !decisions.includes("deny") ? `回复 /NO${suffix} 会中止当前任务。` : undefined,
+    chat ? (suffix ? "请点原审批卡片，或复制下方完整命令。" : "可直接发送下方命令。若引用，请引用原审批消息。") : undefined,
     chat ? "可选回复" : "快捷回复：",
-    decisions.includes("approve") ? block("/OK") : undefined,
-    decisions.includes("approve-session") ? block("/P") : undefined,
-    decisions.includes("deny") || decisions.includes("cancel") ? block("/NO") : undefined,
+    decisions.includes("approve") ? block("/OK" + suffix) : undefined,
+    decisions.includes("approve-session") ? block("/P" + suffix) : undefined,
+    decisions.includes("deny") || decisions.includes("cancel") ? block("/NO" + suffix) : undefined,
   ];
 }
 

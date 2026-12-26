@@ -243,6 +243,7 @@ export interface ChannelAdapter {
   onApprovalAction?(handler: ChannelApprovalActionHandler): void;
   sendText(target: ChannelTarget, text: string, options?: SendOptions): Promise<SendResult>;
   sendApprovalRequest?(target: ChannelTarget, approval: ChannelApprovalRequest): Promise<SendResult>;
+  closeApproval?(messageId: string, key: string, result: ChannelApprovalDecision | "unknown" | "ended"): void;
   sendQuestion?(target: ChannelTarget, question: ChannelQuestion): Promise<SendResult | undefined>;
   closeQuestion?(ref: string, status: QuestionCardStatus): void;
   sendMedia?(target: ChannelTarget, media: ChannelMedia, options?: SendOptions): Promise<SendResult>;

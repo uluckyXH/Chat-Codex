@@ -96,9 +96,17 @@ export class ApprovalManager {
     pending.status = outcome;
     if (outcome === "resolved") {
       pending.resolvedAt = new Date().toISOString();
+      this.closeCard(pending, pending.decision ?? "ended");
       if (pending.decision === "cancel") this.cancelTurn(pending.routeKey, pending.sessionId, pending.turnId, "本轮已取消");
     }
+    if (outcome === "uncertain") this.closeCard(pending, "unknown");
     if (outcome === "pending") { pending.decision = undefined; pending.resolvedBy = undefined; }
+  }
+
+  private closeCard(pending: PendingApproval, result: ApprovalDecision | "unknown" | "ended") {
+    const close = pending.presentation?.closeCard;
+    if (pending.presentation) delete pending.presentation.closeCard;
+    close?.(result);
   }
 
   formatForGroup(pending: PendingApproval): string {
@@ -127,6 +135,7 @@ export class ApprovalManager {
       if (pending.presentation) delete pending.presentation.queuedTarget;
       pending.status = "resolved";
       pending.decision = "cancel";
+      this.closeCard(pending, "ended");
       pending.decisionReason = reason?.trim() || undefined;
       this.approvals.set(pending.approvalKey, pending);
       cancelled.push(pending);
@@ -140,6 +149,7 @@ export class ApprovalManager {
       if (pending.routeKey !== routeKey) continue;
       if (!["pending", "resolving", "uncertain"].includes(pending.status)) continue;
       if (pending.adapterApprovalId !== adapterApprovalId) continue;
+      this.closeCard(pending, "ended");
       if (pending.presentation) delete pending.presentation.queuedTarget;
       pending.status = "resolved";
       if (pending.decision === "cancel") this.cancelTurn(routeKey, pending.sessionId, pending.turnId, "本轮已取消");
@@ -205,12 +215,16 @@ export class ApprovalManager {
       if (approval.status === "pending" && approval.expiresAt && Date.parse(approval.expiresAt) <= now) {
         if (approval.presentation) delete approval.presentation.queuedTarget;
         approval.status = "expired";
+        this.closeCard(approval, "ended");
         this.approvals.set(approval.approvalKey, approval);
       }
     }
   }
 
-  clear(): void { this.approvals.clear(); }
+  clear(): void {
+    for (const item of this.approvals.values()) this.closeCard(item, "ended");
+    this.approvals.clear();
+  }
 }
 
 function shortId(id: string): string {

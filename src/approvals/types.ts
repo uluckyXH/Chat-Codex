@@ -34,6 +34,7 @@ export interface PendingApproval extends ApprovalRequest {
     readyAt?: number;
     readyWallTime?: number;
     requiresTarget?: boolean;
+    closeCard?(result: ApprovalDecision | "unknown" | "ended"): void;
     queuedTarget?: import("../protocol/channel.js").ChannelTarget;
   };
   approvalKey: string;

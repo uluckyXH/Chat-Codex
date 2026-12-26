@@ -36,7 +36,10 @@ export async function handleChannelApprovalAction(
     decision: action.decision,
   });
   if (!result.ok) {
-    return { status: "rejected", text: "该审批已处理或不可用。" };
+    const status = options.approvals.get(action.approvalKey)?.status;
+    const text = status === "uncertain" ? "审批结果待核实，请先在本机 Codex 查看，暂勿重复提交。"
+      : status === "pending" ? "审批尚未发出，可在原卡片上重试。" : "该审批已处理或不可用。";
+    return { status: "rejected", text };
   }
   return {
     status: "resolved",

@@ -549,3 +549,45 @@ test("Feishu questions move to a read-only draft and then show the correct submi
   assert.doesNotMatch(edits.join(""), /cc_submit/);
   assert.equal(codex.submissions.length, 1);
 });
+
+for (const path of ["text", "unsent", "unknown", "patch-error"] as const) {
+  test(`Feishu closes approvals once and guides recovery after ${path}`, async t => {
+    const f = await fixture(t);
+    const edits: string[] = [];
+    Object.assign(f.factory.client.im.message, { patch: async (p: { data: { content: string } }) => {
+      edits.push(p.data.content);
+      if (path === "patch-error") throw new Error("unavailable");
+      return { code: 0 };
+    }});
+    let calls = 0;
+    const resolve = f.codex.resolveApproval.bind(f.codex);
+    f.codex.resolveApproval = async (...args) => {
+      calls++;
+      if (calls === 1 && (path === "unsent" || path === "unknown"))
+        throw Object.assign(new Error("simulated"), { definitelyNotSent: path === "unsent" });
+      return resolve(...args);
+    };
+    await f.emit("approval");
+    await f.bridge.waitForIdle();
+    const sent = f.factory.client.replyPayloads.find(p => p.data.msg_type === "interactive")!;
+    const value = JSON.parse(sent.data.content).elements.find((e:{tag:string}) => e.tag === "action").actions[0].value;
+    const click = () => f.factory.dispatcher.emitCardAction(sampleFeishuCardActionEvent({
+      app_id:"cli_test", operator:{open_id:"ou_member"}, context:{open_chat_id:f.conversationId}, action:{value},
+    }));
+    if (path === "text" || path === "patch-error") await f.emit("/ok");
+    else {
+      const first = JSON.stringify(await click());
+      if (path === "unsent") {
+        assert.match(first, /尚未发出.*重试/);
+        assert.equal(edits.length, 0);
+        await click();
+      } else assert.match(first, /待核实.*暂勿/);
+    }
+    await waitFor(() => edits.length === 1);
+    assert.match(edits[0]!, path === "unknown" ? /待核实/ : /已通过/);
+    assert.doesNotMatch(edits[0]!, /"button"/);
+    await click();
+    assert.equal(calls, path === "unsent" ? 2 : 1);
+    assert.equal(f.codex.resolvedApprovals.length, path === "unknown" ? 0 : 1);
+  });
+}

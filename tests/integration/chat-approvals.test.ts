@@ -64,7 +64,7 @@ test("Weixin serial approvals bind /ok to the displayed item and never reuse pol
 });
 
 test("concurrent Feishu-style prompts require an exact quote or a matching explicit key", async t => {
-  const { approvals, codex, send, prompts, quote } = await approvalsFixture(t, false);
+  const { channel, approvals, codex, send, prompts, quote } = await approvalsFixture(t, false);
   assert.equal(prompts().length, 3);
   const [a,b] = approvals.list();
   await send("/ok");
@@ -74,6 +74,8 @@ test("concurrent Feishu-style prompts require an exact quote or a matching expli
   assert.equal(codex.resolvedApprovals.length, 0);
   await send("/ok", quote(0));
   await send(`/OK ${b!.approvalKey}`);
+  await send("/status full");
+  assert.ok(channel.sentMessages.at(-1)?.text.includes(`/OK ${approvals.list()[0]!.approvalKey}`));
   await send("/ok");
   await send(`/ok ${a!.approvalKey}`);
   assert.deepEqual(codex.resolvedApprovals.map(r => r.approvalKey), ["alpha","beta"]);
