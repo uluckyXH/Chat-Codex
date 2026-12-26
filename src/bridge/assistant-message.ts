@@ -12,12 +12,12 @@ export function interactionHeader(kind: keyof typeof captions, detail?: string):
   return `╭─【Chat-Codex 提示】\n│ ${captions[kind]}${detail ? " · " + detail : ""}\n╰────────────`;
 }
 
-const listPrefix = /^(\d+)(、|[.．](?=\s)|[)）])\s*(?=\S)/;
+const listPrefix = /^([0-9０-９]+)(、|[.．](?![0-9０-９])|[)）])\s*(?=\S)/;
 
 export function optionNumbering(options: string[]): "ordered" | "plain" | "mixed" {
   const matches = options.map((label) => listPrefix.exec(label.trim()));
   if (!matches.some(Boolean)) return "plain";
-  return matches.every((m, index) => m && m[1] === String(index + 1) && m[2] === matches[0]?.[2]) ? "ordered" : "mixed";
+  return matches.every((m, index) => m && m[1]!.normalize("NFKC") === String(index + 1) && m[2] === matches[0]?.[2]) ? "ordered" : "mixed";
 }
 
 export function numberedOptions(options: string[]): string[] {

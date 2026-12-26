@@ -554,3 +554,121 @@ test("a reply quoting an expired question cannot consume the new question", asyn
   assert.equal(manager.has("r"), true);
   manager.clearAll();
 });
+
+test("mobile separators, two-digit choices and full-width numbers work without changing the original labels", async () => {
+  for (const raw of ["2,1", "２，１", "2、1", "２\n１", "/a 2, 1"]) {
+    const f = asyncQuestions();
+    await f.ask("m");
+    await f.reply(raw);
+    assert.deepEqual(JSON.parse(String(f.calls[0]?.[1]).split("\n")[1]!).map((r: { answer: string }) => r.answer), ["表格", "1、中文"]);
+  }
+  const f = asyncQuestions();
+  await f.ask("single", [{title:"哪一项", options:Array.from({length:10}, (_, i) => "候选" + (i+1))}]);
+  assert.match(f.texts[0]!, /1 到 10/);
+  await f.reply("１０");
+  assert.match(String(f.calls[0]![1]), /候选10/);
+});
+
+test("bare replies to a paused group of questions use RPC, with no ordinary steer or partial writes", async () => {
+  for (const mixed of [true, false]) {
+    const f = asyncQuestions();
+    const q = f.input.request.questions[0]!;
+    f.input.request.questions = [q, { ...q, id: "two", options: mixed ? [] : q.options }];
+    await f.manager.start(f.input);
+    assert.match(f.texts[0]!, mixed ? /每题一行/ : /按题序回复数字/);
+    await f.reply("2\n1");
+    assert.equal(f.codex.answers.length, 0);
+    await f.reply(mixed ? "１\n２０２７，第一期" : "１，１");
+    assert.deepEqual(f.codex.answers[0]?.response.answers, {
+      choice: { answers: ["Yes"] }, two: { answers: [mixed ? "user_note: ２０２７，第一期" : "Yes"] },
+    });
+    assert.equal(f.calls.length, 0);
+  }
+});
+
+test("review of a partial draft can only guide the next question, never silently overwrite the first", async () => {
+  const f = asyncQuestions();
+  await f.ask("draft");
+  await f.reply("/a2");
+  await f.reply("/q");
+  assert.match(f.texts.at(-1)!, /已答 1\/2，当前第 2 题/);
+  assert.doesNotMatch(f.texts.at(-1)!, /按题序/);
+  await f.reply("/a 1 2");
+  assert.match(f.texts.at(-1)!, /已保留/);
+  await f.reply("３");
+  assert.match(String(f.calls[0]?.[1]), /表格.*双语/);
+  const mixed = asyncQuestions();
+  await mixed.ask("draft", [twoQuestions[0]!, ...freeText]);
+  await mixed.reply("/a1");
+  await mixed.reply("三天");
+  assert.match(String(mixed.calls[0]?.[1]), /文字.*三天/);
+});
+
+test("skip is an action even when an option shares its name, and quoted multiple numbers are never free text", async () => {
+  const f = asyncQuestions();
+  await f.ask("collision", [{ title: "怎么做", options: ["跳过", "继续"] }, ...freeText]);
+  assert.match(f.texts[0]!, /用序号/);
+  await f.reply("跳过\n明天");
+  assert.match(f.texts.at(-1)!, /跳过 1 题/);
+  assert.doesNotMatch(String(f.calls[0]?.[1]), /怎么做/);
+  const g = asyncQuestions();
+  await g.ask("m", [twoQuestions[0]!]);
+  await g.reply("1，2", { quotedMessage: { messageId: "mock-1", text: "原题" } });
+  assert.match(g.texts.at(-1)!, /只能选一项/);
+  assert.equal(g.calls.length, 0);
+});
+
+test("old label quotes expire and option normalization retains the original numbered answer", async () => {
+  for (const options of [["1.苹果","2.香蕉"],["１、苹果","２、香蕉"]]) {
+    const f=asyncQuestions();
+    await f.ask("m", [{ title:"水果", options }]);
+    assert.doesNotMatch(f.texts[0]!, /1\. [1１]/);
+    await f.reply("苹果");
+    assert.ok(String(f.calls[0]?.[1]).includes(options[0]!));
+    for (const text of ["香蕉","跳过","２"]) {
+      await f.reply(text, { quotedMessage: { messageId: "mock-1", text: "原题" } });
+      assert.match(f.texts.at(-1)!, /问题已失效/);
+    }
+  }
+});
+
+test("group one-answer commands need a live card or explicit group reference, early replies cannot answer the next prompt", async () => {
+  const f = asyncQuestions();
+  f.input.target.conversation.kind = "group";
+  await f.manager.start(f.input);
+  const selector = questionSelector(f.texts[0]);
+  await f.reply("/a1", {groupPolicy:"feishu"});
+  assert.match(f.texts.at(-1)!, /引用原题/);
+  await f.reply("/a1@Q"+selector, {groupPolicy:"feishu",receivedAt:0});
+  assert.equal(f.codex.answers.length, 0);
+  await f.reply("/a1@Q"+selector, {groupPolicy:"feishu"});
+  assert.equal(f.codex.answers.length, 1);
+});
+
+test("timeout reports the actual partial answers and keeps uncertain writes visible until resolution", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const fail of [false, true]) {
+    const codex = new InputCapableCodexAdapter();
+    const sent: string[] = [];
+    const m = new BridgePendingInputManager({ codex, delivery: delivery(sent), timeoutMs: 100 });
+    const input = startInput("r", "s", "t", "one");
+    input.request.questions.push({ ...input.request.questions[0]!, id: "second" });
+    await m.start(input);
+    await m.start(startInput("r", "s", "t", "next"));
+    await m.handleMessage({ ...input, rawText: "/a1" });
+    if (fail) codex.resolveUserInput = async () => { throw Error("lost acknowledgment"); };
+    t.mock.timers.tick(110);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    if (fail) {
+      assert.match(m.overview("r")!, /待核实/);
+      await m.handleMessage({ ...input, rawText: "/q" });
+      assert.match(sent.at(-1)!, /待核实/);
+      assert.equal(m.has("r"), true);
+      await m.handleResolved("r", "one");
+    } else {
+      assert.deepEqual(codex.answers[0]?.response.answers, { choice: {answers:["Yes"]}, second: {answers:[]} });
+      assert.match(sent.join("\n"), /已提交 1 题，剩余 1 题按未回答处理/);
+    }
+    assert.equal(m.clearTurn("r", "s", "t"), 1);
+  }
+});

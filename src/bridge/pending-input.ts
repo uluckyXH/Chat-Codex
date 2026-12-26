@@ -7,6 +7,7 @@ import { withCodexInputText, type CodexTurnInput } from "../codex/input.js";
 import {
   answerFor,
   choices,
+  currentSheet,
   shortcutSelections,
   parseAnswer,
   questionText,
@@ -16,7 +17,7 @@ import {
   type QuestionSheet,
   type Selection,
 } from "./question-sheet.js";
-import { formatAssistantMessage, interactionHeader, numberedOptions, questionContext } from "./assistant-message.js";
+import { formatAssistantMessage, interactionHeader, numberedOptions, optionNames, questionContext } from "./assistant-message.js";
 import { diagnostic } from "../logging/runtime-events.js";
 import { ChannelDeliveryUnknownError, isNumberReply } from "../protocol/channel.js";
 import { classifyInboundAttachments, codexInputFromTextAndAttachments, PENDING_MEDIA_MAX_ATTACHMENTS, type PendingMediaManager } from "./inbound-media.js";
@@ -58,6 +59,9 @@ interface PendingInputState extends QuestionSheet {
   timer?: ReturnType<typeof setTimeout>;
   resolving: boolean;
   discarded?: number;
+  readyAt?: number;
+  uncertain?: boolean;
+  timedOut?: boolean;
 }
 
 interface RecentlyResolvedInput {
@@ -84,7 +88,7 @@ export class BridgePendingInputManager {
   private readonly optionalByRoute = new Map<string, Map<string, PendingInputState>>();
 
   private readonly recentlyResolvedByRoute = new Map<string, RecentlyResolvedInput>();
-  private readonly closedReceipts = new Map<string, { expiresAt: number; textReply: boolean }>();
+  private readonly closedReceipts = new Map<string, { expiresAt: number; textReply: boolean; labels: Set<string> }>();
 
   constructor(private readonly options: BridgePendingInputOptions) {
     this.codex = options.codex;
@@ -99,6 +103,7 @@ export class BridgePendingInputManager {
   overview(route: string): string | undefined {
     const groups = this.sheets(route);
     if (!groups.length) return;
+    if (groups.some(item => item.uncertain)) return "回答状态待核实，请在本机 Codex 查看，暂勿重复作答。";
     const required = this.pendingByRoute.has(route);
     const optional = groups.length - Number(required);
     const counts = [required && "有问题等待回答", optional && `可选问答 ${optional} 组`].filter(Boolean);
@@ -108,6 +113,7 @@ export class BridgePendingInputManager {
   waitingHint(route: string): string | undefined {
     const item = this.pendingByRoute.get(route);
     if (item) {
+      if (item.uncertain) return "回答状态待核实，请在本机 Codex 查看，暂勿重复作答。";
       const choices = item.request.questions[item.currentQuestionIndex]?.options.length;
       return `Codex 正在等待你的${choices ? "选择。请按提示回复 /a1 等选项命令" : "回答。请发 /a1 后接文字"}。用 /a0 跳过本题，/stop 停止任务。`;
     }
@@ -268,10 +274,11 @@ export class BridgePendingInputManager {
     const route = state.routeKey;
     let shortcut: ReplyShortcut | undefined;
     const unique = this.sheets(route).length === 1 && !this.recentlyResolved(route);
-    if (all && !state.owner && !this.options.hasApproval?.(route) && this.options.canUseShortcut?.(route) !== false) {
-      shortcut = replyShortcut(state, unique ? "direct" : "quote");
+    const active = currentSheet(state);
+    if (!this.options.hasApproval?.(route) && this.options.canUseShortcut?.(route) !== false) {
+      shortcut = replyShortcut(active, unique ? "direct" : "quote");
     }
-    const replyHint = shortcut && shortcutHint(state, shortcut, state.displayed);
+    const replyHint = shortcut && shortcutHint(active, shortcut, state.displayed);
     const text = questionText(state, all, replyHint, unique && state.target.conversation.kind === "direct");
     try {
       const card = !state.displayed
@@ -329,6 +336,7 @@ export class BridgePendingInputManager {
       await this.delivery.sendText(state.target, `问题送达情况未知，请用 /q Q${state.ref} 重看。`);
     }
     if (!this.sheets(route).includes(state)) return;
+    state.readyAt = performance.now();
     state.shortcut = shortcut;
     state.displayed = true;
     if (!state.selector && !state.timer) {
@@ -359,7 +367,8 @@ export class BridgePendingInputManager {
     const plain = !!text && !text.startsWith("/") && !input.commandName && !message.attachments?.length;
     const numeric = plain && isNumberReply(text);
     const closed = quote && !quoted ? this.closedReceipts.get(JSON.stringify([route, quote])) : undefined;
-    if (closed && closed.expiresAt > Date.now() && (command || numeric || (plain && closed.textReply))) {
+    if (closed && closed.expiresAt > Date.now() && (command || numeric ||
+        (plain && (closed.textReply || text === "跳过" || closed.labels.has(text))))) {
       return respond(`${interactionHeader("expired")}\n请用 /q 查看当前待答问题。`);
     }
     if (message.quotedMessage && command && command.type !== "review" && (!quoted || message.quotedMessage.conflictingIds)) {
@@ -375,19 +384,25 @@ export class BridgePendingInputManager {
         return respond("有多组待答问题，请引用要回答的那条消息再回复。用 /q 查看待答问题。");
       }
       if (sheet?.displayed && sheet.shortcut && !message.quotedMessage?.conflictingIds) {
-        const selections = shortcutSelections(sheet, sheet.shortcut.kind, text, !!quoted);
+        const selections = shortcutSelections(currentSheet(sheet), sheet.shortcut.kind, text, !!quoted);
         if (selections && !quoted && this.recentlyResolved(route)) {
           return respond("请引用要回答的那条消息再回复，或用 /q 重看。");
         }
         if (typeof selections === "string") return respond(selections);
-        if (selections) command = { type: "batch", ref: sheet.ref, selections };
+        if (selections) command = sheet.owner
+          ? { type: "one", ref: sheet.ref, index: sheet.currentQuestionIndex, selection: selections[0]! }
+          : { type: "batch", ref: sheet.ref, selections };
       }
     }
     if (!command) {
+      if (sheets.length && /^\/[^/\s]+\/\S+/.test(text))
+        return respond("路径以斜杠开头，未当作命令或答案发送。回答文字题请在原文前加 /a1 和空格。");
       if (!blocking || input.commandName) return false;
       return respond(this.waitingHint(route)!);
     }
-    if (command.type === "invalid") return respond("每题选一项。请按题目中的示例回复，或用 /q 重看。");
+    if (command.type === "invalid") return respond(/^\/q/i.test(text)
+      ? "发 /q 重看待答问题。有多组时，复制对应题目下的完整命令。"
+      : "每题选一项。请按题目中的示例回复，或用 /q 重看。");
     if (command.type === "review" && !command.ref && !sheets.length) return respond("当前没有待答问题。");
     const ref = command.ref;
     if (command.type === "review" && !ref && !quoted && sheets.length > 1) {
@@ -412,13 +427,20 @@ export class BridgePendingInputManager {
       );
     }
     if (!this.allowed(pending, message)) return respond("当前用户无法回答该问题，或会话绑定已变更。");
+    if (pending.uncertain) return respond("回答状态待核实，请在本机 Codex 查看，暂勿重复作答。");
     if (pending.resolving || !pending.displayed) return respond("当前 Codex 输入请求正在处理，请稍候。");
     if (command.type === "review") {
       await this.present(pending, true);
       return true;
     }
-    if (command.type === "batch" && !ref && !quoted && target.conversation.kind === "group") {
-      return respond(`请使用 /a@Q${pending.ref} 指定题组。`);
+    if (!ref && !quoted && target.conversation.kind === "group" && (message.groupPolicy === "feishu" || command.type === "batch")) {
+      return respond(`请点击原卡片，或 @机器人 引用原题回复。发 /q Q${pending.ref} 查看答题命令。`);
+    }
+    if (pending.readyAt !== undefined && message.receivedAt !== undefined && message.receivedAt < pending.readyAt) {
+      return respond("这条回复早于当前题目，未提交。请用 /q 核对后再答。");
+    }
+    if (command.type === "batch" && pending.owner) {
+      return respond(`已保留之前的答案。请只回答第 ${pending.currentQuestionIndex + 1} 题，发 /q 可重看。`);
     }
     if (command.type === "one" && command.index === undefined && pending.request.questions[pending.currentQuestionIndex]?.options.length &&
         /^(?:[,，]|\d+(?:\s|,|，|$))/.test(command.selection.note ?? "")) {
@@ -490,7 +512,7 @@ export class BridgePendingInputManager {
       this.clearPending(pending);
       await this.delivery.sendText(
         pending.target,
-        pending.resolving ? submissionText(pending) : "Codex 已在 app-server 侧解决该输入请求。",
+        pending.resolving && !pending.uncertain ? submissionText(pending) : "本题已由 Codex 处理，无需再次回复。",
       );
       await this.startNextQueued(routeKey);
       return;
@@ -573,10 +595,17 @@ export class BridgePendingInputManager {
       }
     } catch (error) {
       diagnostic("queue.failed", { route: routeKey, error });
+      if (!this.sheets(routeKey).includes(pending)) return;
+      if (!pending.selector) {
+        // A failed RPC write may still have reached the server. Wait for resolution or turn cleanup.
+        pending.uncertain = true;
+        this.delivery.closeQuestion(pending.target, pending.ref, "unknown");
+        await this.delivery.sendText(pending.target, "回答状态待核实，请在本机 Codex 查看。暂勿重复提交，后续问题将等待本题处理。");
+        return;
+      }
       this.clearPending(pending, "unknown");
       this.markRecentlyResolved(routeKey);
       await this.delivery.sendText(pending.target, "未能确认回答是否已提交，请先查看任务状态。");
-      if (!pending.selector) await this.startNextQueued(routeKey);
       return;
     }
     const stillPending =
@@ -593,15 +622,8 @@ export class BridgePendingInputManager {
   private async timeoutRoute(routeKey: string, requestId: string): Promise<void> {
     const pending = this.pendingByRoute.get(routeKey);
     if (!pending || pending.resolving || pending.request.adapterRequestId !== requestId) return;
-    const response = responseWithEmptyAnswers(pending.request, pending.answers);
-    this.clearPending(pending);
-    this.markRecentlyResolved(routeKey);
-    await this.codex.resolveUserInput?.(pending.request.adapterRequestId, response);
-    await this.delivery.sendText(
-      pending.target,
-      ["Codex 等待选择已超时，Chat-Codex 已按“未回答”处理。", "不会默认选择推荐项；Codex 会自己决定下一步。"].join("\n"),
-    );
-    await this.startNextQueued(routeKey);
+    pending.timedOut = true;
+    await this.complete(pending);
   }
 
   private async startNextQueued(routeKey: string): Promise<void> {
@@ -631,10 +653,16 @@ export class BridgePendingInputManager {
     const media = this.options.media;
     if (media?.questionRef(pending.routeKey) === pending.ref)
       pending.discarded = media.cancel(pending.routeKey);
+    const labels = new Set<string>();
+    for (const q of pending.request.questions) {
+      const raw = q.options.map(o => o.label.trim());
+      for (const name of [...raw, ...optionNames(raw)]) labels.add(name);
+    }
     for (const receipt of pending.receipts) {
       this.closedReceipts.set(JSON.stringify([pending.routeKey, receipt]), {
         expiresAt: Date.now() + DEFAULT_TIMEOUT_MS,
-        textReply: pending.shortcut?.kind === "text",
+        textReply: !pending.request.questions[pending.currentQuestionIndex]?.options.length,
+        labels,
       });
       if (this.closedReceipts.size > 512) this.closedReceipts.delete(this.closedReceipts.keys().next().value!);
     }
@@ -670,6 +698,7 @@ export class BridgePendingInputManager {
 function submissionText(sheet: PendingInputState): string {
   const total = sheet.request.questions.length;
   const answered = Object.values(sheet.answers).filter(answer => answer.answers.length).length;
+  if (sheet.timedOut) return `等待选择已超时。已提交 ${answered} 题，剩余 ${total - answered} 题按未回答处理。不会默认选择推荐项。`;
   const media = sheet.discarded ? `本题的 ${sheet.discarded} 个附件未发送，已清空暂存。` : "";
   if (!answered) return (sheet.request.isBlocking === false ? "已跳过，任务继续执行。" : "已跳过，Codex 将继续处理。") + media;
   return `已提交 ${answered} 题${answered < total ? `，跳过 ${total - answered} 题` : ""}。` + media;

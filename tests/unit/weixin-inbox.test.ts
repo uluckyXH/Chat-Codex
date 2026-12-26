@@ -31,7 +31,8 @@ function fixture(t: test.TestContext) {
 test("Weixin recovers only unclaimed messages, with the original cursor, and no raw plaintext", async (t) => {
   const { root, open } = fixture(t);
   const first = open();
-  first.stage("cursor-1", [msg("1"), msg("2"), msg("2"), msg("3", "/OK"), msg("4", "3")], scope);
+  first.stage("cursor-1", [msg("1"), msg("2"), msg("2"), msg("3", "/OK"), msg("4", "3"),
+    msg("6", "２，１"), msg("7", "跳过"), msg("8", "1、2"), msg("9", "１\n２")], scope);
   const signal = new AbortController().signal;
   await assert.rejects(
     first.dispatch(false, signal, scope, async (raw, claim) => {

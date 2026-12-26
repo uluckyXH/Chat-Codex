@@ -36,6 +36,7 @@ const note = { title: "还有什么补充？" };
 const asyncSheets = {
   async: { questions: [fruit], hint: "直接回复 1、2、3", input: "3", answers: ["3、橙子"] },
   "async-batch": { questions: [format, fruit], hint: "按题序回复数字，例如 1 2", input: "1 2", answers: ["短文", "2、香蕉"] },
+  "async-mobile": { questions: [format, fruit], hint: "按题序回复数字", input: "２，１", answers: ["表格", "1、苹果"] },
   "async-label": { questions: [fruit], hint: "选项原文", input: "香蕉", answers: ["2、香蕉"] },
   "async-lines": { questions: [note, { title: "哪一年？" }], hint: "每题一行", input: "写给用户\n2027", answers: ["写给用户", "2027"] },
   "async-mixed": { questions: [format, note], hint: "每题一行", input: "2\n3 天", answers: ["表格", "3 天"] },
@@ -249,7 +250,8 @@ async function conversation(name) {
     assert.equal(prompt.split(title).length, 2);
     if (name === "rpc") {
       for (const q of questions) for (const item of q.options) assert.ok(prompt.includes(item.label));
-      await channel.emitText("/a 2 1 3");
+      assert.match(prompt, /按题序回复数字/);
+      await channel.emitText("2 1 3");
       await until(() => counter >= 2, "RPC response");
       const outputs = JSON.parse(bodies[1]).input.filter((i) => i.type === "function_call_output");
       const result = JSON.stringify(outputs);

@@ -248,9 +248,15 @@ export interface ChannelAdapter {
   sendToolProgress?(target: ChannelTarget, progress: ChannelToolProgress, options?: SendOptions): Promise<SendResult>;
 }
 
-/** Match the entire trimmed message. Never split a number such as "213" into separate answers. */
+/** Only normalize option positions. Keep free text, dates and decimal amounts intact. */
+export function numberReply(text: string): number[] | undefined {
+  const normalized = text.trim().replace(/[０-９]/g, ch => String(ch.charCodeAt(0) - 0xff10));
+  if (!/^\d{1,2}(?:(?:\s*[,，、]\s*|\s+)\d{1,2})*$/.test(normalized)) return;
+  return normalized.split(/[\s,，、]+/).map(Number);
+}
+
 export function isNumberReply(text: string): boolean {
-  return /^\d(?:\s+\d)*$/.test(text);
+  return numberReply(text) !== undefined;
 }
 
 export function isChannelApprovalDecision(value: unknown): value is ChannelApprovalDecision {

@@ -4,7 +4,7 @@ import type {
   CodexUserInputRequest,
   CodexUserInputResponse,
 } from "../codex/types.js";
-import type { ChannelTarget } from "../protocol/channel.js";
+import { numberReply, type ChannelTarget } from "../protocol/channel.js";
 import { formatAssistantMessage, interactionHeader, numberedOptions, optionNames, optionNumbering } from "./assistant-message.js";
 
 export interface QuestionSheet {
@@ -49,7 +49,7 @@ export function answerFor(sheet: QuestionSheet, index: number, selection: Select
   }
   const selected = options[value - 1];
   if (!selected) return `没有 /a${value} 这个选项。`;
-  if (selected.freeform && !note && !sheet.assistant && question.isOther) return "请选择其他时附加你的建议。";
+  if (selected.freeform && !note && !sheet.assistant && question.isOther) return `选「其他」需要补充说明，请回复 /a${value} 你的建议。`;
   return [selected.answer, ...(note ? [`user_note: ${note}`] : [])];
 }
 
@@ -58,13 +58,20 @@ export interface ReplyShortcut {
   mode: "direct" | "quote";
 }
 
+/** Once a draft exists, prompts and plain replies refer only to the next unanswered question. */
+export function currentSheet(sheet: QuestionSheet): QuestionSheet {
+  if (!Object.keys(sheet.answers).length) return sheet;
+  const question = sheet.request.questions[sheet.currentQuestionIndex]!;
+  return { ...sheet, request: { ...sheet.request, questions: [question] } };
+}
+
 export function replyShortcut(sheet: QuestionSheet, mode: ReplyShortcut["mode"]): ReplyShortcut | undefined {
-  if (!sheet.assistant || sheet.target.conversation.kind !== "direct") return;
+  if ((!sheet.assistant && sheet.request.isBlocking === false) || sheet.target.conversation.kind !== "direct") return;
   const { questions } = sheet.request;
   if (questions.length === 1 && !questions[0]!.options.length) return { kind: "text", mode };
   if (
     questions.length > 0 &&
-    questions.every(({ options }) => options.length <= 9 && optionNumbering(options.map((o) => o.label)) !== "mixed")
+    questions.every(({ options }) => (questions.length === 1 || options.length <= 9) && optionNumbering(options.map((o) => o.label)) !== "mixed")
   ) return { kind: questions.every(q => q.options.length) ? "numbers" : "lines", mode };
 }
 
@@ -74,10 +81,12 @@ function batchExample(questions: CodexUserInputQuestion[]): string {
 
 export function shortcutHint(sheet: QuestionSheet, { kind, mode }: ReplyShortcut, review: boolean): string {
   const { questions } = sheet.request;
-  const prefix = mode === "quote" ? "引用本条消息，" : "";
+  const collision = questions.some(q => optionNames(q.options.map(o => o.label)).includes("跳过"));
+  const prefix = (collision ? "选名为「跳过」的选项请用序号，直接写「跳过」表示不答。\n" : "") +
+    (mode === "quote" ? "引用本条消息，" : "");
   if (kind === "text") {
     const hint = `💡 ${prefix}直接回复文字即可。暂时不答就回「跳过」。`;
-    return mode === "quote" && review ? `${hint}\n无法引用时可发送 /q Q${sheet.ref} 1 文本 你的回答` : hint;
+    return mode === "quote" && review ? `${hint}\n无法引用时可发送 /q Q${sheet.ref} ${sheet.currentQuestionIndex + 1} 文本 你的回答` : hint;
   }
   if (kind === "lines") {
     const order = questions.map(q => q.options.length ? "选项数字" : "文字");
@@ -87,11 +96,12 @@ export function shortcutHint(sheet: QuestionSheet, { kind, mode }: ReplyShortcut
     return mode === "quote" && review ? `${hint}\n无法引用时，先答第一题，例如 ${first}` : hint;
   }
   const example = batchExample(questions);
-  const names = optionNames(questions[0]!.options.map((o) => o.label));
+  const names = optionNames(choices(questions[0]!).map((o) => o.label));
+  const range = names.length > 5 ? `1 到 ${names.length}` : names.map((_, i) => i + 1).join("、");
   const unique = new Set(names).size === names.length && names.every(name => !/^\d+$|^\/|[\r\n]/.test(name));
   const hint = questions.length === 1
-    ? `${prefix}直接回复 ${names.map((_, i) => i + 1).join("、")} 选择。${unique ? "也可回复选项原文。" : ""}${names.includes("跳过") ? "" : "回「跳过」可不答。"}`
-    : `💡 ${prefix}按题序回复数字，例如 ${example}\n也可每行写一个选项，不答的那行写「跳过」。`;
+    ? `${prefix}直接回复 ${range} 选择。${unique && !collision ? "也可回复选项原文。" : ""}${collision ? "" : "回「跳过」可不答。"}`
+    : `💡 ${prefix}按题序回复数字，例如 ${example}，也可用逗号或顿号分隔。\n也可每行写一个选项，不答的那行写「跳过」。`;
   if (mode === "quote" && review) {
     // Keep an explicit fallback for clients that cannot supply a quoted message ID.
     return `${hint}\n无法引用时可发送 /a@Q${sheet.ref} ${example}`;
@@ -106,9 +116,9 @@ export function numberReplyError(sheet: QuestionSheet, selections: Selection[]):
     return `本组共 ${questions.length} 题，每题选一项，请按题序回复，例如 ${batchExample(questions)}。`;
   }
   // A bare zero must not silently skip a question as the explicit /a0 command does.
-  const invalid = selections.findIndex(({ value }, i) => value < 1 || value > questions[i]!.options.length);
+  const invalid = selections.findIndex(({ value }, i) => value < 1 || value > choices(questions[i]!).length);
   if (invalid >= 0) {
-    return `第 ${invalid + 1} 题只有 ${questions[invalid]!.options.length} 个选项，请重新回复${questions.length > 1 ? "整组" : ""}数字。`;
+    return `第 ${invalid + 1} 题只有 ${choices(questions[invalid]!).length} 个选项，请重新回复${questions.length > 1 ? "整组" : ""}数字。`;
   }
 }
 
@@ -118,9 +128,10 @@ export function shortcutSelections(
 ): Selection[] | string | undefined {
   const { questions } = sheet.request;
   if (kind === "text") return [text === "跳过" ? { value: 0 } : { value: -1, note: text }];
-  if (kind === "numbers" && !/[\r\n]/.test(text) && /^\d(?:\s+\d)*$/.test(text)) {
-    const values = text.split(/\s+/).map(n => ({ value: Number(n) }));
-    if (!quoted && values.length === 1 && (questions.length !== 1 || !questions[0]?.options[values[0]!.value - 1])) return;
+  const numbers = kind === "numbers" && !/[\r\n]/.test(text) ? numberReply(text) : undefined;
+  if (numbers) {
+    const values = numbers.map(value => ({ value }));
+    if (!quoted && values.length === 1 && (questions.length !== 1 || !choices(questions[0]!)[values[0]!.value - 1])) return;
     return numberReplyError(sheet, values) ?? values;
   }
   const lines = text.split(/\r\n?|\n/).map(line => line.trim());
@@ -132,17 +143,19 @@ export function shortcutSelections(
   for (const [index, q] of questions.entries()) {
     const line = lines[index]!;
     if (!line) return `第 ${index + 1} 行为空。请填好后一起发送，暂时不答可写「跳过」。`;
-    const labels = q.options.map(o => o.label.trim());
+    const labels = choices(q).map(o => o.label.trim());
+    const digits = numberReply(line);
     const names = optionNames(labels);
     const matches = labels.flatMap((label, i) => label === line || names[i] === line ? [i + 1] : []);
-    if (line === "跳过" && !matches.length) answers.push({ value: 0 });
+    if (line === "跳过") answers.push({ value: 0 });
     else if (!labels.length) answers.push({ value: -1, note: line });
+    else if (digits && digits.length > 1) return `第 ${index + 1} 题只能选一项，请回复一个序号。`;
     else if (matches.length > 1 || (matches.length && /^\d+$/.test(line) && Number(line) !== matches[0])) {
       return questions.length === 1 ? "选项有歧义，请用 /a 加序号选择，例如 /a2。" : `第 ${index + 1} 题的选项有歧义，请改用序号后一起发送。`;
     } else if (matches.length === 1) answers.push({ value: matches[0]! });
-    else if (/^[1-9]$/.test(line) && Number(line) <= labels.length) answers.push({ value: Number(line) });
+    else if (digits?.[0] && digits[0] <= labels.length) answers.push({ value: digits[0] });
     else if (questions.length === 1 && !quoted) return;
-    else if (questions.length === 1 && quoted && !/^\d+$/.test(line)) answers.push({ value: -1, note: line });
+    else if (sheet.assistant && questions.length === 1 && quoted && !/^[0-9０-９]+$/.test(line)) answers.push({ value: -1, note: line });
     else return `第 ${index + 1} 题只有 ${labels.length} 个选项。请按选项序号修改后一起发送。`;
   }
   return answers;
@@ -150,14 +163,15 @@ export function shortcutSelections(
 
 export function questionText(sheet: QuestionSheet, all: boolean, replyHint?: string, direct = false): string {
   const { questions, isBlocking } = sheet.request;
-  if (sheet.assistant && all && replyHint) return formatAssistantMessage(sheet.assistant, replyHint);
+  const partial = !!Object.keys(sheet.answers).length;
+  if (sheet.assistant && all && replyHint && !partial) return formatAssistantMessage(sheet.assistant, replyHint);
   const group = sheet.target.conversation.kind === "group";
   const optional = isBlocking === false;
   const suffix = group || (optional && !(direct && sheet.assistant)) ? `@Q${sheet.ref}` : "";
   const current = sheet.currentQuestionIndex;
   const n = questions.length;
   const batch =
-    n > 1 && questions.every((q) => q.options.length)
+    !partial && n > 1 && questions.every((q) => q.options.length)
       ? `按题序回复 /a${suffix} ${batchExample(questions)}`
       : "";
   const command = `/a1${suffix}`;
@@ -179,7 +193,9 @@ export function questionText(sheet: QuestionSheet, all: boolean, replyHint?: str
       : `Codex 暂停了当前任务，需要你确认后继续。${direct ? "" : "Q" + sheet.ref}`,
   ];
   if (group) lines.push("群聊中成员先回复者生效；飞书群聊请 @机器人 回复命令。");
-  if (n === 1 && questions[0]!.options.length) lines.push("直接回复下面一条命令：");
+  if (partial && !optional) lines.push(progress);
+  const simple = replyHint && !questions.some(q => q.isOther);
+  if (!simple && n === 1 && questions[0]!.options.length) lines.push("直接回复下面一条命令：");
   for (const [i, q] of questions.entries()) {
     if (!all && i !== current) continue;
     lines.push(
@@ -189,24 +205,26 @@ export function questionText(sheet: QuestionSheet, all: boolean, replyHint?: str
     );
     const options = choices(q);
     if (!options.length) {
-      if (i === current) lines.push(`这个问题没有预设选项。请回复 ${command} 你的回答。`);
+      if (i === current) lines.push(simple ? "这个问题没有预设选项。" : `这个问题没有预设选项。请回复 ${command} 你的回答。`);
       else if (!Object.hasOwn(sheet.answers, q.id)) lines.push("本题填写文字。");
     }
     const labels = numberedOptions(options.map((o) => o.label));
     options.forEach((choice, j) => {
-      const prefix = n === 1 || !all ? `/a${j + 1}${suffix} ${choice.label}` : labels[j]!;
+      const prefix = !simple && (n === 1 || !all) ? `/a${j + 1}${suffix} ${choice.label}` : labels[j]!;
       lines.push(`${prefix}${choice.freeform ? "：你的建议" : ""}${choice.description ? ` · ${choice.description}` : ""}`);
     });
   }
   lines.push("");
-  if (all && batch) lines.push(batch);
-  if (n > 1 && questions[current]?.options.length)
+  if (replyHint) lines.push(replyHint);
+  else if (all && batch) lines.push(batch);
+  if (!replyHint && n > 1 && questions[current]?.options.length)
     lines.push(`逐题回复 ${command} 选当前第 ${current + 1} 题的第一项，命令后可补充文字。`);
-  lines.push(`/a0${suffix} 跳过这个问题`, review);
+  if (!simple) lines.push(`/a0${suffix} 跳过这个问题`);
+  lines.push(review);
   if (!optional)
     lines.push(
       `${Math.max(1, Math.ceil((sheet.expiresAt - Date.now()) / 60000))} 分钟内未回复会按 /a0 处理。不会默认选择推荐项，Codex 会自己决定下一步。`,
-      "要停止整个任务，请回复 /stop。",
+      group ? "停止任务需由管理员 @机器人 发送 /stop。" : "要停止整个任务，请回复 /stop。",
     );
   return lines.join("\n");
 }
@@ -231,12 +249,13 @@ export function parseAnswer(text: string): AnswerAction | undefined {
       selection: { value: question[3] === "文本" ? -1 : Number(question[3]), note: question[4] },
     };
   }
-  const batch = body.match(/^\/a(?:@q([a-z0-9_-]+))?\s+(\d+(?:\s+\d+)*)$/i);
-  if (batch)
+  const batch = body.match(/^\/a(?:@q([a-z0-9_-]+))?\s+([\s\S]+)$/i);
+  const values = batch && numberReply(batch[2]!);
+  if (batch && values)
     return {
       type: "batch",
       ref: batch[1]?.toLowerCase(),
-      selections: batch[2]!.split(/\s+/).map((v) => ({ value: Number(v) })),
+      selections: values.map(value => ({ value })),
     };
   const one = body.match(/^\/a(\d+)(?:@q([a-z0-9_-]+))?(?:\s+([\s\S]*))?$/i);
   if (one) {

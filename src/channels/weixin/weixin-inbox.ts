@@ -29,7 +29,8 @@ interface Snapshot {
 
 function isControlMessage(raw: WeixinMessage): boolean {
   const text = raw.item_list?.map((i) => i.text_item?.text ?? i.voice_item?.text).find(Boolean)?.trim() ?? "";
-  return text.startsWith("/") || /^\d+$/.test(text) || isNumberReply(text);
+  return text.startsWith("/") || /^[0-9０-９]+$/.test(text) || isNumberReply(text) ||
+    text.split(/\r?\n/).some(line => line.trim() === "跳过");
 }
 
 export class InboxError extends Error {
