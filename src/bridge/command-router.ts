@@ -12,7 +12,7 @@ export interface BridgeCommandHandlers {
   help(message: ChannelMessage): string | ChannelPanel;
   createNewSession(message: ChannelMessage, target: ChannelTarget, args: string[], rawText: string): Promise<unknown>;
   status(message: ChannelMessage, full: boolean): Promise<string | ChannelPanel>;
-  sessions(message: ChannelMessage, args: string[], commandName: string): Promise<string>;
+  sessions(message: ChannelMessage, args: string[], commandName: string): Promise<string | { text: string; delivered(): void }>;
   sessionDetail(message: ChannelMessage, sessionId: string): Promise<string>;
   sessionsCwd(message: ChannelMessage, target: ChannelTarget): Promise<void>;
   resumeOrUseSession(message: ChannelMessage, target: ChannelTarget, sessionRef: string | undefined): Promise<void>;
@@ -73,6 +73,14 @@ export class BridgeCommandRouter {
     rawText: string,
   ): Promise<void> {
     const deliveryPolicy = this.deliveryPolicyFor(message);
+    const fixedArgs: Record<string, number> = {
+      use: 1, resume: 1, progress: 1, mode: 1, "context-refresh": 1, "ctx-refresh": 1,
+      context: 1, ctx: 1, cancel: 0, stop: 0, permission: 2, permissions: 2, perm: 2, policy: 2,
+    };
+    if (Object.hasOwn(fixedArgs, name) && args.length > fixedArgs[name]!) {
+      await this.delivery.sendText(target, `/${name} 参数过多，未执行。请发 /help 查看用法。`);
+      return;
+    }
     const refreshCommand = refreshCommandFor(deliveryPolicy, name);
     if (refreshCommand) {
       this.logger.info("channel refresh command received", {
@@ -143,10 +151,12 @@ export class BridgeCommandRouter {
             return;
           }
         }
-        await this.delivery.sendText(target, await this.handlers.sessions(message, args, name));
-        return;
       case "all-sessions":
-        await this.delivery.sendText(target, await this.handlers.sessions(message, args, name));
+        {
+          const listing = await this.handlers.sessions(message, args, name);
+          if (typeof listing === "string") await this.delivery.sendText(target, listing);
+          else await this.delivery.sendText(target, listing.text, listing.delivered);
+        }
         return;
       case "use":
       case "resume":

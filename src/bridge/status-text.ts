@@ -297,9 +297,9 @@ export class BridgeStatusText {
     ].join("\n");
   }
 
-  async sessionsText(message: ChannelMessage, args: string[] = [], commandName = "sessions"): Promise<string> {
+  async sessionsText(message: ChannelMessage, args: string[] = [], commandName = "sessions") {
     const request = parseSessionListRequest(commandName, args);
-    const stateKey = sessionListStateKey(message.routeKey, request.scope);
+    const stateKey = sessionListStateKey(JSON.stringify([message.routeKey, message.sender.id]), request.scope);
     const existing = this.sessionListStates.get(stateKey);
     const reusableState = request.action && existing?.scope === request.scope && !sessionListStateExpired(existing.createdAt)
       ? existing
@@ -318,7 +318,7 @@ export class BridgeStatusText {
       ? basePage + (request.action === "next" ? 1 : -1)
       : request.page ?? 1;
     const page = paginateSessionList(items, request.scope, requestedPage);
-    this.sessionListStates.set(stateKey, {
+    const delivered = () => this.sessionListStates.set(stateKey, {
       scope: request.scope,
       page: page.page,
       pageSize: page.pageSize,
@@ -326,7 +326,7 @@ export class BridgeStatusText {
       items,
       notice,
     });
-    return formatSessionListPage(page, {
+    const text = formatSessionListPage(page, {
       notice,
       title: "Codex 会话",
       scopeLabel: request.scope === "all" ? "全部可发现" : "当前聊天",
@@ -335,6 +335,7 @@ export class BridgeStatusText {
         : "当前聊天暂无 Codex 会话。发送 `/new` 创建新会话，或发送 `/resume` 进入会话选择。",
       pageCommand: request.scope === "all" ? "/sessions all" : "/sessions",
     });
+    return { text, page, delivered };
   }
 
   async sessionDetailText(message: ChannelMessage, sessionId: string): Promise<string> {

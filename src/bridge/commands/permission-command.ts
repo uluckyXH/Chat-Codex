@@ -7,6 +7,7 @@ import type { BridgeStatusText } from "../status-text.js";
 import { isConfirmed } from "../formatters.js";
 
 export interface PermissionCommandOptions {
+  previews: Map<string, { mode: CodexPermissionMode; sessionId?: string; actor: string }>;
   codex: CodexAdapter;
   state: MemoryStateStore;
   delivery: BridgeDelivery;
@@ -49,17 +50,26 @@ export async function handlePermissionCommand(
     return;
   }
   const scope = sessionId ? `作用范围  当前会话 ${sessionId}` : "作用范围  默认策略，会影响后续新会话";
-  if (mode !== "approval" && !isConfirmed(args.slice(1))) {
+  const previous = options.previews.get(message.routeKey);
+  const changed = previous && (previous.actor !== message.sender.id || previous.mode !== mode || previous.sessionId !== sessionId);
+  if (mode === "approval" && args.length !== 1) {
+    await options.delivery.sendText(target, "设置未变。恢复手动审批请发 /permission approval。");
+    return;
+  }
+  if (mode !== "approval" && (!isConfirmed(args.slice(1)) || changed)) {
+    options.previews.set(message.routeKey, { mode, actor: message.sender.id, sessionId });
     const explanation = mode === "full"
       ? "完全权限会跳过审批和沙箱，Codex 可以直接执行命令并修改工作区外的文件。请仅对可信任务启用。"
       : "Approve for me 会让 Codex 自动审阅审批请求。保留工作区沙箱，仍可能要求本人确认。";
     await options.delivery.sendText(target, [
+      ...(changed ? ["确认对象已变化，请核对当前会话和权限模式。"] : []),
       explanation, scope, "", "尚未切换。确认后发送下方完整命令。", `${group ? "@机器人 " : ""}/permission ${mode} confirm`,
     ].join("\n"));
     return;
   }
   const policy: CodexRunPolicy = mode === "full" ? { permissionMode: mode } : { permissionMode: mode, sandbox: "workspace-write" };
   options.codex.setRunPolicy(policy, sessionId);
+  options.previews.delete(message.routeKey);
   if (sessionId) options.state.setSessionRunPolicy(sessionId, policy);
   const info = options.runPolicyStatus(sessionId);
   const explanation = mode === "full"

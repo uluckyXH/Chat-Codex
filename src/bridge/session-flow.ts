@@ -91,6 +91,9 @@ export class BridgeSessionFlow {
   private readonly syncRouteCollaborationModeFromSession: BridgeSessionFlowOptions["syncRouteCollaborationModeFromSession"];
   private readonly recordSessionContextSnapshot?: BridgeSessionFlowOptions["recordSessionContextSnapshot"];
   private readonly selections = new Map<string, SessionSelectionState>();
+  private readonly displayedPages = new Map<string, {
+    actor: string; sessionId?: string; createdAt: number; items: SessionListItem[];
+  }>();
   private readonly cwdSelections = new Map<string, SessionCwdSelectionState>();
   private pendingInitialRouteBinding?: InitialRouteBinding;
   private pendingInitialRouteKey?: string;
@@ -124,12 +127,21 @@ export class BridgeSessionFlow {
   }
 
   cancelSessionSelection(routeKey: string): boolean {
+    this.displayedPages.delete(routeKey);
     const cancelledSelection = this.selections.delete(routeKey);
     const cancelledCwdSelection = this.cwdSelections.delete(routeKey);
     return cancelledSelection || cancelledCwdSelection;
   }
 
+  rememberSessionPage(message: ChannelMessage, items: SessionListItem[], sessionId?: string) {
+    this.cancelSessionSelection(message.routeKey);
+    if (items.length && sessionId === this.state.getBinding(message.routeKey)?.sessionId) {
+      this.displayedPages.set(message.routeKey, { actor: message.sender.id, sessionId, createdAt: Date.now(), items });
+    }
+  }
+
   private bindingNotice(routeKey: string, sessionId: string): string {
+    this.displayedPages.delete(routeKey);
     const count = this.options.onBinding?.(routeKey, sessionId) ?? 0;
     return count ? `\n已清除旧会话的 ${count} 个暂存附件，未发送到当前会话。` : "";
   }
@@ -238,14 +250,15 @@ export class BridgeSessionFlow {
     if (choiceIndex !== undefined) {
       if (this.hasSessionSelection(message.routeKey)) return this.handleSessionSelectionReply(message, target, sessionRef);
       if (this.hasSessionCwdSelection(message.routeKey)) return this.handleSessionCwdSelectionReply(message, target, sessionRef);
-      const choices = await this.selectableSessionItemsForRoute(message.routeKey);
-      const choice = choices[choiceIndex - 1];
-      if (!choice) {
-        await this.beginSessionSelection(message, target, `没有第 ${choiceIndex} 项，请重新选择。`);
+      const page = this.displayedPages.get(message.routeKey);
+      const choice = page?.items[choiceIndex - 1];
+      if (!page || page.actor !== message.sender.id || sessionListStateExpired(page.createdAt) ||
+          this.state.getBinding(message.routeKey)?.sessionId !== page.sessionId || !choice?.selectable) {
+        await this.beginSessionSelection(message, target, "本页编号无效、已过期或不可切换。当前会话未变，请重新选择。");
         return;
       }
       const result = await this.bindSessionById(message, target, choice.id);
-      if (!result.ok) await this.delivery.sendText(target, result.message);
+      if (!result.ok) await this.delivery.sendText(target, result.message + "\n当前会话未变，发 /resume 重新选择。");
       return;
     }
 
@@ -659,7 +672,7 @@ export class BridgeSessionFlow {
       createdAt: Date.now(),
       hiddenUnavailableCount,
     };
-    this.cwdSelections.delete(message.routeKey);
+    this.cancelSessionSelection(message.routeKey);
     this.selections.set(message.routeKey, selection);
     await this.showSessionSelection(target, selection, intro);
   }
@@ -677,16 +690,6 @@ export class BridgeSessionFlow {
       ...(page.page < page.totalPages ? [{ label: "下一页", command: "page" as const, args: ["next"] }] : []),
       { label: "取消切换", command: "cancel" },
     ]);
-  }
-
-  private async selectableSessionItemsForRoute(routeKey: string): Promise<SessionListItem[]> {
-    const items = await buildSessionList({
-      state: this.state,
-      codex: this.codex,
-      routeKey,
-      scope: "selectable",
-    });
-    return items.filter((item) => item.selectable);
   }
 
   private sessionSelectionText(selection: SessionSelectionState, intro?: string): string {

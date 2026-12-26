@@ -134,6 +134,7 @@ export class Bridge {
   private readonly routeProgressModes = new Map<string, ProgressDeliveryMode>();
   private readonly routeCollaborationModes = new Map<string, CodexCollaborationMode>();
   private readonly routeCompactStates = new Map<string, CompactState>();
+  private readonly permissionPreviews: import("./commands/permission-command.js").PermissionCommandOptions["previews"] = new Map();
   private readonly routeMessages = new Map<string, ChannelMessage>();
   private readonly routeTargets = new Map<string, ChannelTarget>();
   private readonly pendingMedia = new PendingMediaManager();
@@ -248,7 +249,10 @@ export class Bridge {
       timeoutMs: options.requestUserInputTimeoutMs,
     });
     this.sessionFlow = new BridgeSessionFlow({
-      onBinding: (route, sessionId) => this.pendingMedia.onBinding(route, sessionId),
+      onBinding: (route, sessionId) => {
+        this.clearCompactConfirmation(route);
+        return this.pendingMedia.onBinding(route, sessionId);
+      },
       codex: this.codex,
       state: this.state,
       delivery: this.delivery,
@@ -337,7 +341,11 @@ export class Bridge {
       isRouteBusy: (routeKey) => this.routeQueue.isRouteBusy(routeKey),
       routeSteerPendingCount: (routeKey) => this.routeSteering.pendingCount(routeKey),
       pendingMediaCount: (routeKey) => this.pendingMedia.count(routeKey),
-      questionOverview: (route) => this.pendingInput.overview(route),
+      questionOverview: (route) => [
+        this.pendingInput.overview(route),
+        (this.sessionFlow.hasSessionSelection(route) || this.sessionFlow.hasSessionCwdSelection(route))
+          ? "正在选择会话或目录，回复本页编号，发 /cancel 退出。" : undefined,
+      ].filter(Boolean).join("\n") || undefined,
       compactStateForRoute: (routeKey) => this.compactStateForRoute(routeKey),
       collaborationModeForRoute: (routeKey, sessionId) => this.collaborationModeForRoute(routeKey, sessionId),
       progressModeFor: (routeKey) => this.progressModeFor(routeKey),
@@ -372,10 +380,23 @@ export class Bridge {
           routeSteering: this.routeSteering,
         }, message, target, args, rawText),
         status: (message, full) => this.statusTextRenderer.statusText(message, full),
-        sessions: (message, args, commandName) => this.statusTextRenderer.sessionsText(message, args, commandName),
+        sessions: async (message, args, commandName) => {
+          const sessionId = this.state.getBinding(message.routeKey)?.sessionId;
+          const list = await this.statusTextRenderer.sessionsText(message, args, commandName);
+          return { text: list.text, delivered: () => {
+            list.delivered();
+            this.sessionFlow.rememberSessionPage(message, list.page.items, sessionId);
+          }};
+        },
         sessionDetail: (message, sessionId) => this.statusTextRenderer.sessionDetailText(message, sessionId),
-        sessionsCwd: (message, target) => this.sessionFlow.beginSessionCwdSelection(message, target),
-        resumeOrUseSession: (message, target, sessionRef) => this.sessionFlow.resumeOrUseSession(message, target, sessionRef),
+        sessionsCwd: async (message, target) => {
+          await this.exitCompactPrompt(target);
+          await this.sessionFlow.beginSessionCwdSelection(message, target);
+        },
+        resumeOrUseSession: async (message, target, sessionRef) => {
+          await this.exitCompactPrompt(target);
+          await this.sessionFlow.resumeOrUseSession(message, target, sessionRef);
+        },
         cancel: (message, target) => handleCancelCommand({
           sessionFlow: this.sessionFlow,
           pendingMedia: this.pendingMedia,
@@ -444,6 +465,7 @@ export class Bridge {
           statusText: this.statusTextRenderer,
         }, message, target, args),
         permission: async (message, target, args) => handlePermissionCommand({
+          previews: this.permissionPreviews,
           codex: this.codex,
           state: this.state,
           delivery: this.delivery,
@@ -594,6 +616,10 @@ export class Bridge {
       return;
     }
     if (command?.name === "retry") {
+      if (!command.args[0] || command.args.length > 2 || command.args.length === 2 && command.args[1] !== "确认") {
+        await this.delivery.sendText(target, "尚未补发。请复制原失败提示里的 /retry 编号。只有提示可能重复时才加「确认」。");
+        return;
+      }
       const sessionId = this.state.getBinding(message.routeKey)?.sessionId;
       await this.delivery.retry({ ...target, context: { ...target.context, sessionId } }, command.args[0] ?? "", command.args[1] === "确认");
       return;
@@ -712,6 +738,9 @@ export class Bridge {
       await this.delivery.sendText(target, attachments.failed.length ? inboundMediaSaveFailedText() : inboundMediaUnsupportedText());
       return;
     }
+    if (this.sessionFlow.cancelSessionSelection(message.routeKey))
+      await this.delivery.sendText(target, "已退出会话选择。本次任务使用当前会话。");
+    this.clearCompactConfirmation(message.routeKey);
     const input = await this.taskInput(message, target, text, attachments.usable);
     return group ? withGroupConversationPromptPrefix(message, input, "say") : input;
   }
@@ -940,11 +969,17 @@ export class Bridge {
     }
   }
 
+  private async exitCompactPrompt(target: ChannelTarget) {
+    if (this.cancelCompactConfirmation(target.routeKey))
+      await this.delivery.sendText(target, "已退出压缩确认，未执行压缩。");
+  }
+
   private compactStateForRoute(routeKey: string): CompactState {
     return this.routeCompactStates.get(routeKey) ?? { type: "none" };
   }
 
   private setCompactState(routeKey: string, state: CompactState): void {
+    if (state.type === "confirming") this.sessionFlow.cancelSessionSelection(routeKey);
     if (state.type === "none") {
       this.routeCompactStates.delete(routeKey);
       return;

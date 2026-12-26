@@ -142,3 +142,56 @@ for (const id of ["weixin", "feishu"] as const) {
     assert.equal(codex.runs.at(-1)!.sessionId, "mock-codex-2");
   });
 }
+
+for (const id of ["weixin", "feishu"] as const) {
+  test(`${id} read-only history numbers use the last delivered page and don't take ordinary messages`, async t => {
+    const { send, codex } = await fixture(t, id);
+    const routeKey = id + ":mock-account:direct:mock-user";
+    for (let i = 0; i < 12; i++) await codex.startSession({ routeKey, cwd: process.cwd() });
+    const page = await send("/sessions all 2");
+    const expected = page.match(/1\. Session: .(mock-codex-\d+)/)?.[1];
+    assert.ok(expected);
+    await codex.startSession({ routeKey, cwd: process.cwd() });
+    await send("/use 1");
+    await send("普通任务");
+    assert.equal(codex.runs.at(-1)?.sessionId, expected);
+    await send("/sessions all");
+    await send("1");
+    assert.equal(codex.runs.at(-1)?.prompt, "1");
+    await send("/new");
+    assert.match(await send("/use 1"), /编号无效|重新选择/);
+  });
+
+  test(`${id} opening a new prompt retires old menus without dropping attachments`, async t => {
+    const { send, image, codex } = await fixture(t, id);
+    await send("/new");
+    await image();
+    await send("/compact");
+    await send("/resume");
+    assert.match(await send("/status"), /正在选择.*cancel/);
+    assert.match(await send("/cancel"), /已退出切换会话.*\n仍有 1 个/);
+    assert.match(await send("/cancel"), /已取消 1 个/);
+    await send("/resume");
+    await send("/plan 计划");
+    await send("新任务");
+    assert.deepEqual(codex.runs.map(x => x.prompt), ["计划", "新任务"]);
+    await send("/compact");
+    await send("/new");
+    assert.doesNotMatch(await send("/status"), /compact confirm/);
+  });
+
+  test(`${id} permission previews don't transfer to a new session and extra parameters cannot mutate settings`, async t => {
+    const { send, codex } = await fixture(t, id);
+    await send("/new");
+    await send("/permission auto");
+    await send("/new");
+    assert.match(await send("/permission auto confirm"), /确认对象已变化.*\n[\s\S]*尚未切换/);
+    assert.equal(codex.getRunPolicy("mock-codex-2").permissionMode, "approval");
+    await send("/permission auto confirm");
+    assert.equal(codex.getRunPolicy("mock-codex-2").permissionMode, "approve-for-me");
+    for (const cmd of ["/use 1 2","/model 2 high 其他","/progress silent 其他","/cancel 附件","/context-refresh off 其他"])
+      assert.match(await send(cmd), /参数过多/);
+    assert.match(await send("/retry"), /原失败提示/);
+    assert.match(await send("/q 1"), /重看待答问题/);
+  });
+}

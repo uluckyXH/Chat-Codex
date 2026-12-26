@@ -128,7 +128,8 @@ export function formatSessionListPage(page: SessionListPage, options: FormatSess
   lines.push("");
   if (options.selectionMode) {
     lines.push("直接回复编号完成切换；回复 `n` 下一页，`p` 上一页；回复“取消”退出。");
-  } else if (options.pageCommand) {
+  } else if (options.pageCommand && page.totalItems) {
+    lines.push("发 /use 加本页编号切换会话，普通消息仍发到当前会话。");
     lines.push(`发送 \`${options.pageCommand} next\` / \`${options.pageCommand} prev\` 翻页；发送 \`/use\` 进入切换选择。`);
   }
   return lines.join("\n").trimEnd();

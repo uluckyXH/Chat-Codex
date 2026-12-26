@@ -76,9 +76,10 @@ export class BridgeDelivery {
     this.approvalSendRetryDelayMs = options.approvalSendRetryDelayMs;
   }
 
-  async sendText(target: ChannelTarget, text: string): Promise<void> {
+  async sendText(target: ChannelTarget, text: string, delivered?: () => void): Promise<void> {
     try {
       await this.deliverText(target, text);
+      delivered?.();
     } catch (error) {
       this.logger.warn("channel text send failed", {
         ...deliveryLogMeta(target),
@@ -107,10 +108,10 @@ export class BridgeDelivery {
     }
   }
 
-  async sendControls(target: ChannelTarget, title: string, body: string | ChannelPanel, actions: Control[]) {
-    if (await this.offerControls(target, title, body, actions)) return;
+  async sendControls(target: ChannelTarget, title: string, body: string | ChannelPanel, actions: Control[], delivered?: () => void) {
+    if (await this.offerControls(target, title, body, actions)) return delivered?.();
     const text = typeof body === "string" ? body : panelText(title, body);
-    await this.sendText(target, text);
+    await this.sendText(target, text, delivered);
   }
 
   pages(target: ChannelTarget, text: string, ref?: string): string[] {

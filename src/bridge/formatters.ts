@@ -375,7 +375,7 @@ export function parseModelCommandArgs(args: string[]): ParsedModelCommand {
     if (extra.length > 0) return { type: "error", message: `未知参数: ${extra.join(" ")}` };
     return { type: "set", modelRef, effort: maybeEffort };
   }
-  if (maybeEffortKeyword && extra.length > 0) return { type: "error", message: `未知参数: ${[maybeEffortKeyword, maybeEffort, ...extra].filter(Boolean).join(" ")}` };
+  if (maybeEffort || extra.length > 0) return { type: "error", message: "参数过多，原设置未变。请发 /model 查看可用模型和用法。" };
   return { type: "set", modelRef, ...(maybeEffortKeyword ? { effort: maybeEffortKeyword } : {}) };
 }
 
