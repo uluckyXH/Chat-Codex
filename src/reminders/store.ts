@@ -45,6 +45,8 @@ export interface Run {
   page: number;
   state: "queued" | "running" | "ready" | "sending" | "sent" | "failed" | "unknown" | "cancelled" | "missed" | "quiet";
   waiting?: boolean;
+  /** Durable boundary before turn/start. The response can be lost. */
+  submitting?: boolean;
   thread?: string;
   turn?: string;
   note?: string;

@@ -737,3 +737,24 @@ test("scheduled stream ignores foreign turns and never promotes partial output a
   assert.match(sent, /定时任务未完成/);
   assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 1);
 });
+
+test("an ambiguous scheduled turn/start or an explicit interruption never sends a false result or reruns", async (t) => {
+  for (const timeout of [true, false]) {
+    const f = await fixture(t);
+    await f.send("设置");
+    let attempts = 0;
+    f.model.run = async function* (sessionId, prompt, options): AsyncIterable<CodexEvent> {
+      attempts++;
+      options!.scheduled!.beforeStart();
+      if (timeout) throw new Error("timeout after submit");
+      const ids = { sessionId, turnId: "interrupted" };
+      yield { ...ids, type: "turn.started" };
+      yield { ...ids, type: "turn.interrupted" };
+    };
+    await f.restart(180000);
+    await f.restart();
+    assert.equal(attempts, 1);
+    assert.match(f.overview()[0].last, timeout ? /提交结果待核实/ : /已中止/);
+    assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 0);
+  }
+});

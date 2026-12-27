@@ -30,6 +30,7 @@ import type {
   ReminderRegistration,
   ReminderTurn,
 } from "./types.js";
+import { ReminderBusyError } from "../reminders/execute.js";
 import { TimerHost } from "../reminders/timer-host.js";
 import { savedTool } from "../reminders/legacy.js";
 import { resolveCodexHome } from "./session-context-fingerprint.js";
@@ -476,8 +477,8 @@ export class AppServerCodexAdapter implements CodexAdapter {
         : undefined,
     };
     if (scheduled) {
+      if (stored.currentTurnId) throw new ReminderBusyError("等待绑定会话空闲");
       scheduled.beforeStart();
-      if (stored.currentTurnId) throw new Error("绑定会话正在执行其他任务。");
     }
     const guide =
       !scheduled &&
@@ -489,7 +490,10 @@ export class AppServerCodexAdapter implements CodexAdapter {
     try {
       await this.request("turn/start", params, { onResult: registerTurn });
     } catch (error) {
-      if (guide && !turnId && error instanceof AppServerRequestError) options.reminders?.rejected?.();
+      if (!turnId && error instanceof AppServerRequestError) {
+        if (guide) options.reminders?.rejected?.();
+        scheduled?.rejected?.();
+      }
       for (const frame of release()) this.dispatchFrame(frame);
       if (
         error instanceof Error &&
@@ -499,11 +503,10 @@ export class AppServerCodexAdapter implements CodexAdapter {
       }
       throw error;
     }
-    if (guide) options.reminders?.accepted?.();
-    if (options.signal?.aborted && stored.currentTurnId === turnId) await this.cancel(sessionId);
-    yield { type: "turn.started", sessionId, turnId, startedAt: runningStartedAt(stored.status) };
-
     try {
+      if (guide) options.reminders?.accepted?.();
+      if (options.signal?.aborted && stored.currentTurnId === turnId) await this.cancel(sessionId);
+      yield { type: "turn.started", sessionId, turnId, startedAt: runningStartedAt(stored.status) };
       for await (const event of queue) yield event;
     } finally {
       this.reminderTurns.delete(turnId);

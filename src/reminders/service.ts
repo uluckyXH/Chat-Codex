@@ -106,6 +106,10 @@ export class ReminderService {
     }
   }
 
+  canContinue(run: Run) {
+    return this.authorize(run.job.destination) && this.store.valid(run) && this.store.run(run.id)?.state === "running";
+  }
+
   start() {
     this.engine.start();
   }

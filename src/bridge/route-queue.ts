@@ -2,6 +2,7 @@ import { scheduledContext, targetFor } from "../reminders/interactions.js";
 import {
   LegacyWorkError,
   ReminderBusyError,
+  ReminderInterrupted,
   type RunInChat,
   type ScheduledTurn,
   scheduledPrompt,
@@ -240,7 +241,7 @@ export class BridgeRouteQueue {
       };
       signal.addEventListener("abort", onAbort, { once: true });
       try {
-        this.reminders?.logs.bound(run,id);
+        this.reminders?.logs.bound(run, id);
         const text = await this.runTurn(
           scheduledContext(run),
           targetFor(run.job.destination),
@@ -468,7 +469,7 @@ export class BridgeRouteQueue {
     let finalText = "";
     let finalPlanText = "";
     let lastCommentary: CommentaryDeliveryResult | undefined;
-    const started=Date.now();
+    const started = Date.now();
     let turnFailed = false;
     let currentTurnStartedAt: string | undefined;
     const prepared = !scheduled && this.preparePrompt ? this.preparePrompt(message, prompt, sendFile) : prompt;
@@ -479,6 +480,7 @@ export class BridgeRouteQueue {
         ? withSendFileInstruction(prompt)
         : withCodexInputText(prompt, withSendFileInstruction(codexInputText(prompt)))
       : prompt;
+    scheduled?.check();
     if (signal.aborted || this.state.getBinding(message.routeKey)?.sessionId !== session.id) return;
     const reminders =
       !scheduled && !sendFile && typeof prompt === "string"
@@ -495,7 +497,11 @@ export class BridgeRouteQueue {
               work: !!scheduled.run.job.cwd,
               beforeStart: () => {
                 scheduled.check();
+                scheduled.run.submitting = true;
                 scheduled.checkpoint();
+              },
+              rejected: () => {
+                delete scheduled.run.submitting;
               },
             },
             ...(scheduled.run.job.condition ? { outputSchema: conditionSchema } : {}),
@@ -506,13 +512,25 @@ export class BridgeRouteQueue {
       if (scheduled) {
         if (event.sessionId !== session.id) continue;
         if (event.type === "turn.started" && !scheduled.run.turn) {
+          delete scheduled.run.submitting;
           scheduled.run.thread = session.id;
           scheduled.run.turn = event.turnId;
           scheduled.checkpoint();
         }
         if (!scheduled.run.turn || scheduled.run.turn !== event.turnId) continue;
         scheduled.check();
-        this.reminders?.logs.event(scheduled.run,event,started);
+        if (
+          event.type === "approval.requested" ||
+          event.type === "input.requested" ||
+          event.type === "assistant.message" ||
+          event.type === "assistant.commentary"
+        ) {
+          if (!this.reminders?.canContinue(scheduled.run)) {
+            await this.codex.cancel?.(session.id);
+            throw new ReminderInterrupted();
+          }
+        }
+        this.reminders?.logs.event(scheduled.run, event, started);
         if (event.type === "turn.completed") complete = true;
       }
       if (
@@ -650,7 +668,8 @@ export class BridgeRouteQueue {
         await this.delivery.advanceApprovals(message.routeKey);
         this.pendingInput?.clearTurn(message.routeKey, event.sessionId, event.turnId);
         this.state.setSessionStatus(session.id, { type: "interrupted" });
-        if (!scheduled) await this.delivery.sendText(target, "Codex 当前任务已中断。");
+        if (scheduled) throw new ReminderInterrupted();
+        await this.delivery.sendText(target, "Codex 当前任务已中断。");
       } else if (event.type === "turn.failed") {
         turnFailed = true;
         this.approvals.cancelTurn(

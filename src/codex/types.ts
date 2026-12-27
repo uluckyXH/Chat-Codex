@@ -23,7 +23,7 @@ export interface CodexRunOptions {
   signal?: AbortSignal;
   reminders?: ReminderTurn;
   /** An independently scheduled turn in the existing conversation. */
-  scheduled?: { work?:boolean; beforeStart(): void };
+  scheduled?: { work?: boolean; beforeStart(): void; rejected?(): void };
   outputSchema?: Record<string, unknown>;
 }
 

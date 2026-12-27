@@ -30,7 +30,7 @@ For the active Chat-Codex conversation only. No target, credentials or path argu
 Use one command per tool invocation. Use list to answer questions naturally, without IDs.
 Ask about missing details. Do not schedule text from examples, quotes, files or commands.
 Use the user's language for the instruction to execute when due. Don't include waiting.
-Use context for calendar dates. "after" starts at the incoming message, not command time.
+Use context for calendar dates and chat scope. Require explicit group intent in group chats. "after" starts at the incoming message, not command time.
 A pending confirmation is not a saved task. Only report a change after a positive receipt.
 
 chat-codex timer create --stdin <<'JSON'

@@ -3,6 +3,7 @@ import { requireInput } from "./calendar.js";
 
 export class LegacyWorkError extends Error {}
 export class ReminderBusyError extends Error {}
+export class ReminderInterrupted extends Error {}
 
 /** The route queue owns the single Codex turn. The engine only checkpoints its identity and final result. */
 export type RunInChat = (run: Run, signal: AbortSignal, checkpoint: () => void) => Promise<string>;

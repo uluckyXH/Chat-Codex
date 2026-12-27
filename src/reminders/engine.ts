@@ -2,7 +2,7 @@ import { withRunTrace } from "./diagnostics.js";
 import type { TurnScheduler } from "../bridge/turn-scheduler.js";
 import { ChannelDeliveryUnknownError, type SendResult } from "../protocol/channel.js";
 import { requireInput, TimerInputError } from "./calendar.js";
-import { scheduledResult, LegacyWorkError, ReminderBusyError, type RunInChat } from "./execute.js";
+import { scheduledResult, LegacyWorkError, ReminderInterrupted, ReminderBusyError, type RunInChat } from "./execute.js";
 import type { Destination, ReminderStore, Run } from "./store.js";
 
 export interface EngineOptions {
@@ -161,9 +161,18 @@ export class ReminderEngine {
         return;
       }
       const message = error instanceof Error ? error.message : "";
-      const uncertain = signal.aborted || error instanceof ChannelDeliveryUnknownError;
+      const uncertain = signal.aborted || error instanceof ChannelDeliveryUnknownError || !!run.submitting;
       run.state = uncertain ? "unknown" : "failed";
-      if (uncertain) run.note = from === "sending" ? "发送中断，送达待核实" : "执行中断，结果待核实";
+      if (error instanceof ReminderInterrupted) {
+        run.state = "cancelled";
+        run.note = "本轮已中止，未发送结果";
+      } else if (uncertain)
+        run.note =
+          from === "sending"
+            ? "发送中断，送达待核实"
+            : run.submitting
+              ? "提交结果待核实，请先查看绑定会话的历史。"
+              : "执行中断，结果待核实";
       else if (error instanceof LegacyWorkError) {
         run.note = "旧项目任务已暂停，当前会话权限超出原只读范围。请重新确认任务。";
         store.atomic(() => {

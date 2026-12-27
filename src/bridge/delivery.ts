@@ -179,17 +179,33 @@ export class BridgeDelivery {
     this.channels.get?.(target.channelId)?.closeQuestion?.(ref, status);
   }
 
-  async deliverText(target: ChannelTarget, text: string, options?:SendOptions, page?:number) {
-    const meta = { channelId: target.channelId, route: target.routeKey, bytes: Buffer.byteLength(text),page,attempt:options?.scheduled?1:undefined };
+  async deliverText(target: ChannelTarget, text: string, options?: SendOptions, page?: number) {
+    const meta = {
+      channelId: target.channelId,
+      route: target.routeKey,
+      bytes: Buffer.byteLength(text),
+      page,
+      attempt: options?.scheduled ? 1 : undefined,
+    };
     diagnostic("delivery.attempt", meta);
     // Scheduled pages have already been split and checkpointed individually.
-    const sending=options?.scheduled ? this.channels.require(target.channelId).sendText(target,text,options)
-      : this.channels.sendText(target,text,options);
+    const sending = options?.scheduled
+      ? this.channels.require(target.channelId).sendText(target, text, options)
+      : this.channels.sendText(target, text, options);
     const result = await sending.catch((error) => {
-      diagnostic(error instanceof ChannelDeliveryUnknownError ? "delivery.unknown" : "delivery.failed", { ...meta, error });
+      const message = error instanceof Error ? error.message : "";
+      const code = options?.scheduled
+        ? /\b(?:ret|errcode|code)=(-2|-14|45009|45011|45047|45048|429)\b/.exec(message)?.[1]
+        : undefined;
+      diagnostic(error instanceof ChannelDeliveryUnknownError ? "delivery.unknown" : "delivery.failed", {
+        ...meta,
+        error,
+        code: code ? Number(code) : undefined,
+        phase: code === "-14" ? "login" : code === "-2" ? "delivery" : code ? "rate_limit" : undefined,
+      });
       throw error;
     });
-    diagnostic(options?.scheduled && !result.serverMessageId?"delivery.unknown":"delivery.accepted", meta);
+    diagnostic(options?.scheduled && !result.serverMessageId ? "delivery.unknown" : "delivery.accepted", meta);
     try {
       this.transcript?.outbound(target, text, result);
     } catch {
