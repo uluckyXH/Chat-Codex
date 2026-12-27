@@ -181,7 +181,8 @@ A follow-up like “Remind me in 15 minutes” uses the time the follow-up arriv
 “已投递到当前轮次” means Codex accepted an input during an active turn. Check channel receipts separately. To inspect scheduled runs from source, use `node dist/src/cli.js logs --timer`. Add a displayed `T-` reference to filter by task. The timer view shows the actual scheduled prompt and outgoing message pages. Check the delivery events for acceptance. Use `--no-text` before sharing output.
 
 - Send `/timer` for tasks, pending confirmations and delivery status. Use the latest list numbers with `/timer show 1`, `/timer pause 1`, `/timer resume 1`, `/timer skip 1` and `/timer cancel 1`. Cancellations can be undone for five minutes.
-- In a paired Weixin or Feishu DM, a clear request for a new web lookup or project check takes effect when you receive the “已设置” receipt. No extra `/timer confirm` is needed. Quoted requests and possible duplicates still need confirmation. Feishu group reminders require admin confirmation.
+- In a paired Weixin or Feishu DM, a clear request for a new web lookup or project check takes effect when you receive the “已设置” receipt. No extra `/timer confirm` is needed. Quoted requests and possible duplicates still need confirmation.
+- In a paired Feishu group, an admin or super admin can say “@Bot Remind everyone here to join the meeting in three minutes” or “@Bot Check the project every Tuesday at 9 AM and post the changes here.” Clear requests for the whole group take effect immediately. Results go only to that group. Use a DM for personal reminders.
 - Scheduled work stays in its original project and follows the bound session's permissions and execution approvals. Legacy checks pause if those permissions exceed their original read-only scope.
 - Press `t` on the live log screen to inspect results and manage tasks. Press `p` to pause or resume, `x` to cancel or `f` to resend unconfirmed pages. Verify ambiguous deliveries on the device first.
 - Keep the host awake, the service running and the channel connected. Model and network latency affect arrival. Intervals accept positive whole seconds. On restart or detected wake, Chat-Codex skips missed occurrences and sends one warning per affected task to the original chat. One-time tasks end. Recurring tasks resume on their original schedule.
@@ -203,7 +204,7 @@ Select the bot in Feishu's mention picker wherever you see `@Bot`. **Mention it 
 | Role | Common actions |
 | --- | --- |
 | Registered members | Ask questions, share images and files, add instructions, answer prompts, and check identity with `/whoami`. |
-| Admins and super admin | Check or stop a task with `/status` and `/stop`, request files with `/sendfile`, and check approval rules with `/group policy`. |
+| Admins and super admin | Check or stop a task with `/status` and `/stop`, manage your own group schedules with `/timer`, request files with `/sendfile`, and check approval rules with `/group policy`. |
 | Super admin only | Appoint admins with `/group admin add @member`, change approval rules, and manage models, permissions, and plan mode. |
 
 - **Task approvals.** By default, admins and the super admin handle one-time approvals with `@Bot /OK <id>` or `@Bot /NO <id>`. The super admin can open one-time approvals to other members. Groups do not support `/P`.

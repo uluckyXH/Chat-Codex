@@ -102,6 +102,20 @@ const server = http.createServer(async (req, res) => {
   if (scenario === "timer-web-fired") {
     item.content[0].text = JSON.stringify({ status: "notify", summary: "模拟公告已更新。" });
   }
+  if (["group-native", "group-cli"].includes(scenario) && n <= 2) {
+    const action = n === 1 ? "context" : "create";
+    const task = { kind: "after", seconds: 180, mode: "work", instruction: "在本群汇报项目变更" };
+    const cmd =
+      n === 1
+        ? "chat-codex timer context"
+        : "chat-codex timer create --stdin <<'JSON'\n" + JSON.stringify(task) + "\nJSON";
+    item = {
+      type: "function_call",
+      call_id: scenario + "-" + n,
+      name: scenario === "group-native" ? "manage_reminder" : "exec_command",
+      arguments: JSON.stringify(scenario === "group-cli" ? { cmd } : n === 1 ? { action } : { action, ...task }),
+    };
+  }
   if (scenario === "legacy-work" && n === 1) {
     const cmd = 'chat-codex timer create --stdin <<\'JSON\'\n{"mode":"work","kind":"after","seconds":300,"instruction":"查看示例服务状态"}\nJSON';
     item = { type: "function_call", name: "exec_command", call_id: "legacy-work", arguments: JSON.stringify({ cmd }) };
@@ -356,6 +370,93 @@ async function legacyConversation() {
   }
   process.env.PATH = originalPath;
   console.log("legacy ok · one guide, local create/list, restart, bound turn and follow-up");
+}
+
+async function scheduledGroup(name) {
+  const dir = path.join(root, name);
+  const setup = new FileStateStore({ rootDir: dir });
+  const channel = new MockChannelAdapter({ id: "mock", accountId: "bot", groupPolicy: "feishu" });
+  channel.reminderIdentity = () => "fixture";
+  const sendText = channel.sendText.bind(channel);
+  channel.sendText = async (...args) => {
+    const result = await sendText(...args);
+    return { ...result, serverMessageId: "ack-" + result.messageId };
+  };
+  const key = "mock:bot:group:oc_team";
+  const at = new Date().toISOString();
+  const peer = { conversationKind: "group", conversationId: "oc_team", senderId: "ou_super" };
+  setup.trustRoute({
+    routeKey: key,
+    channelId: "mock",
+    accountId: "bot",
+    conversationKind: "group",
+    conversationId: "oc_team",
+    trustedAt: at,
+    trustedBySenderId: peer.senderId,
+    trustMethod: "pairing_code",
+    createdAt: at,
+    updatedAt: at,
+  });
+  if (name === "group-cli") {
+    const old = adapter();
+    try {
+      reset("original-group");
+      const session = await old.startSession({ cwd, routeKey: key });
+      for await (const event of old.run(session.id, "Existing group conversation"))
+        assert.notEqual(event.type, "turn.failed");
+      setup.bindSession(key, session);
+    } finally {
+      await old.stop();
+    }
+  }
+  // A new process restores the binding from disk without inheriting a live adapter.
+  const state = new FileStateStore({ rootDir: dir });
+  let now = Date.now();
+  const codex = new AppServerCodexAdapter({
+    codexHome: home,
+    requestTimeoutMs: 10000,
+    runPolicy: { permissionMode: "approval", sandbox: "workspace-write" },
+  });
+  const bridge = new Bridge({
+    state,
+    channel,
+    codex,
+    cwd,
+    feishuGroupMemberStateRootDir: dir,
+    reminders: { file: path.join(dir, "timers.sqlite"), now: () => now, zone: "Asia/Shanghai" },
+  });
+  try {
+    await bridge.start();
+    await channel.emitText("/name 管理员", peer);
+    reset(name);
+    await channel.emitText("三分钟后在本群汇报项目变更", peer);
+    await bridge.waitForIdle();
+    assert.equal(counter, 3, JSON.stringify(channel.sentMessages.map((m) => m.text)));
+    const context = JSON.parse(bodies[1])
+      .input.filter((i) => i.type === "function_call_output")
+      .at(-1);
+    assert.match(JSON.stringify(context), /whole current group/);
+    assert.ok(channel.sentMessages.some((m) => m.text.includes("已设置") && m.text.includes("结果将发到本群")));
+    assert.ok(!channel.sentMessages.some((m) => m.text.includes("/timer confirm")));
+    const sessionId = state.getBinding(key).sessionId;
+    if (name === "group-cli") assert.equal(sessionId, setup.getBinding(key).sessionId);
+    assert.equal(bridge.reminderOverview()[0].status, "active");
+    reset("group-fired");
+    now += 180000;
+    await channel.emitText("/timer", peer);
+    const scheduled = () => channel.sentMessages.filter((m) => m.options?.scheduled);
+    await until(() => bridge.reminderOverview()[0].last.includes("已受理"), "scheduled group delivery");
+    assert.equal(counter, 1);
+    assert.equal(scheduled().length, 1);
+    assert.equal(scheduled()[0].target.routeKey, key);
+    assert.equal(scheduled()[0].text, "done-group-fired");
+    assert.equal(state.getBinding(key).sessionId, sessionId);
+    assert.match(bodies[0], /This is a scheduled task/);
+    assert.ok(bodies[0].includes("三分钟后在本群汇报项目变更"));
+    console.log(name, "ok · scoped group context, immediate work activation and delivery to the same group");
+  } finally {
+    await bridge.stop();
+  }
 }
 
 async function liveSteering() {
@@ -748,6 +849,8 @@ stream_max_retries = 0
   );
   const originalConfig=fs.readFileSync(path.join(home,"config.toml"));
   await legacyConversation();
+  await scheduledGroup("group-native");
+  await scheduledGroup("group-cli");
   const fixtureConfig = path.join(home, "config.toml");
   try {
     fs.appendFileSync(fixtureConfig, "\n[features.current_time_reminder]\nenabled = true\nsleep_tool = true\n");

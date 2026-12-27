@@ -424,7 +424,7 @@ export class ReminderService {
       return await channel.sendControls(target, {
         title: draft ? "定时任务 · 请确认" : "定时任务",
         body: receipt,
-        labels: draft ? ["确认", "放弃"] : ["查看我的提醒"],
+        labels: draft ? ["确认", "放弃"] : [d.kind === "group" ? "查看我在本群的任务" : "查看我的提醒"],
         beforeSend,
         invoke: (index) => {
           try {
@@ -473,7 +473,7 @@ export class ReminderService {
         this.engine.wake();
         return result.message;
       }
-      return "发 /timer 查看任务。" + timerHint;
+      return "发 /timer 查看任务。" + timerHint(actor);
     } catch (e) {
       this.logs.rejected(this.options.state.getBinding(m.routeKey)?.sessionId, e);
       return safeHint(e);

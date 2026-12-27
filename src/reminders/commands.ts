@@ -3,8 +3,13 @@ import { resend } from "./engine.js";
 import { type Actor, ReminderManager, nextLabel, states, summary } from "./manager.js";
 import { ownerKey, type Job, type Result, type Run } from "./store.js";
 
-export const timerHint =
-  "直接说「三分钟后提醒我喝水」或「每周二上午九点提醒我交周报」。到点会再调用 Codex，需保持服务运行。";
+export function timerHint(actor: Actor) {
+  const example =
+    actor.destination.kind === "group"
+      ? "直接说「三分钟后提醒全群开会」或「每周二九点检查项目变更并在本群汇报」。私人提醒请发私聊。"
+      : "直接说「三分钟后提醒我喝水」或「每周二上午九点提醒我交周报」。";
+  return example + "到点会再调用 Codex，需保持服务运行。";
+}
 const menuKey = (a: Actor) => "menu:" + ownerKey(a.destination);
 
 function history(run: Run) {
@@ -50,7 +55,7 @@ export class ReminderCommands {
       shown.length
         ? "用上面的序号操作，10 分钟内有效。\n/timer show 1  详情和记录\n/timer pause 1  暂停    /timer resume 1  恢复\n/timer skip 1  跳过一次    /timer cancel 1  取消"
         : "还没有生效的提醒。",
-      timerHint,
+      timerHint(actor),
     ]
       .filter(Boolean)
       .join("\n\n");

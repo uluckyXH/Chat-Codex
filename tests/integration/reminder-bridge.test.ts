@@ -9,12 +9,16 @@ import { startDiagnostics, logFiles, withTrace } from "../../src/logging/runtime
 import { RuntimeLogStore, RuntimeTuiLogger, RuntimeTuiTranscriptSink } from "../../src/cli/tui/runtime-log.js";
 import { AppServerRequestError } from "../../src/codex/app-server/rpc-client.js";
 import { Bridge } from "../../src/bridge/bridge.js";
+import { ApprovalManager } from "../../src/approvals/approval-manager.js";
+import { GroupAccessService } from "../../src/group-access/service.js";
 import { MockChannelAdapter } from "../../src/channels/mock/mock-channel-adapter.js";
 import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
 import type { CodexAdapter, CodexEvent, CodexRunOptions, CodexPromptInput } from "../../src/codex/types.js";
 import type { ChannelMessage, ChannelTarget, ReminderCardHandler, SendOptions } from "../../src/protocol/channel.js";
 import { MemoryStateStore } from "../../src/state/memory-state-store.js";
 import { ReminderStore } from "../../src/reminders/store.js";
+import { reminderTool } from "../../src/reminders/manager.js";
+import { timerHelp } from "../../src/reminders/timer-cli.js";
 import { FeishuAdapter } from "../../src/channels/feishu/feishu-adapter.js";
 import { FakeFeishuTransportFactory, sampleFeishuTextEvent } from "../helpers/feishu-fakes.js";
 
@@ -455,6 +459,272 @@ async function feishuProject(t: TestContext, quoted: boolean) {
   );
   assert.equal(model.calls[1].sessionId, model.calls[0].sessionId);
 }
+
+async function feishuGroup(t: TestContext) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-group-reminders-"));
+  const factory = new FakeFeishuTransportFactory();
+  const channel = new FeishuAdapter({
+    appId: "cli_group",
+    appSecret: "fixture",
+    accountId: "work",
+    groupEnabled: true,
+    transportFactory: factory,
+  });
+  const state = new MemoryStateStore();
+  const chat = "oc_team";
+  const routeKey = "feishu:work:group:" + chat;
+  const route = {
+    routeKey,
+    channelId: channel.id,
+    accountId: "work",
+    conversationKind: "group" as const,
+    conversationId: chat,
+    trustedBySenderId: "ou_super",
+    trustMethod: "pairing_code" as const,
+    trustedAt: date,
+    createdAt: date,
+    updatedAt: date,
+  };
+  state.trustRoute(route);
+  const access = new GroupAccessService({ state });
+  access.ensureForTrustedRoute(route);
+  access.mutate(routeKey, { kind: "local" }, { action: "admin_add", target: "ou_admin" });
+  const model = new Model();
+  const approvals = new ApprovalManager();
+  let now = then,
+    n = 0;
+  const bridge = new Bridge({
+    state,
+    channel,
+    approvals,
+    codex: model,
+    cwd: root,
+    feishuGroupMemberStateRootDir: root,
+    reminders: { file: ":memory:", now: () => now, zone: "Asia/Shanghai" },
+  });
+  t.after(async () => {
+    await bridge.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  await bridge.start();
+  const emit = async (text: string, sender = "ou_admin") => {
+    const id = ++n;
+    factory.client.createResponse = { code: 0, data: { message_id: "om_card_" + id, chat_id: chat } };
+    await factory.dispatcher.emitReceive(
+      sampleFeishuTextEvent({
+        app_id: "cli_group",
+        event_id: "ev_group_" + id,
+        sender: { sender_id: { open_id: sender }, sender_type: "user" },
+        message: {
+          message_id: "om_group_" + id,
+          chat_id: chat,
+          chat_type: "group",
+          content: JSON.stringify({ text: "@_bot " + text }),
+          mentions: [{ key: "@_bot", id: { open_id: "ou_bot" }, name: "Bot" }],
+        },
+      }),
+    );
+  };
+  await emit("/name 超管", "ou_super");
+  await emit("/name 管理员");
+  await emit("/name 成员", "ou_member");
+  const cards = () => factory.client.createPayloads.filter((p) => p.data.msg_type === "interactive");
+  return {
+    model,
+    access,
+    bridge,
+    emit,
+    routeKey,
+    chat,
+    cards,
+    approvals,
+    client: factory.client,
+    async due() {
+      now += 180_000;
+      await emit("/timer", "ou_super");
+    },
+  };
+}
+
+for (const mode of ["reminder", "work"]) {
+  test(`Feishu group ${mode} goes live without a draft and delivers to the original chat and thread`, async (t) => {
+    const f = await feishuGroup(t);
+    const sender = mode === "work" ? "ou_admin" : "ou_super";
+    const instruction = mode === "work" ? "检查本周变更并在本群汇报" : "提醒全群开会";
+    const answer = mode === "work" ? "本周变更已检查" : "开会时间到了";
+    f.model.step = (role, o) => {
+      if (role === "main") {
+        const context = JSON.parse(o.reminders!.invoke({ action: "context" }).text);
+        assert.equal(context.chat, "group");
+        const result = o.reminders!.invoke({ ...create, mode, instruction });
+        assert.ok(result.success);
+        return "我会按时通知本群。";
+      }
+      assert.equal(role, mode);
+      assert.equal(o.reminders, undefined);
+      return answer;
+    };
+    await f.emit("三分钟后" + instruction, sender);
+    await f.bridge.waitForIdle();
+    assert.equal(f.bridge.reminderOverview()!.length, 1);
+    assert.equal(f.bridge.reminderOverview()![0].status, "active");
+    const [receipt] = f.cards();
+    assert.equal(receipt.data.receive_id, f.chat);
+    assert.match(receipt.data.content, /已设置/);
+    assert.match(receipt.data.content, /结果将发到本群/);
+    assert.match(receipt.data.content, /查看我在本群的任务/);
+    assert.doesNotMatch(receipt.data.content, /尚未生效|\/timer confirm|请确认/);
+    await f.due();
+    await eventually(() => f.cards().some((p) => p.data.content.includes(answer)));
+    assert.deepEqual(
+      f.model.calls.map((c) => c.role),
+      ["main", mode],
+    );
+    assert.equal(f.model.calls[1].sessionId, f.model.calls[0].sessionId);
+    assert.ok(f.model.calls[1].input.endsWith(instruction));
+    const results = f.cards().filter((p) => p.data.content.includes(answer));
+    assert.equal(results.length, 1);
+    assert.equal(results[0].params.receive_id_type, "chat_id");
+    assert.equal(results[0].data.receive_id, f.chat);
+  });
+}
+
+test("open approvals do not grant timer access and removing the admin role blocks the due turn", async (t) => {
+  const f = await feishuGroup(t);
+  f.access.mutate(f.routeKey, { kind: "local" }, { action: "approval", policy: "any_non_blocked" });
+  let memberHadTool = false;
+  f.model.step = (_, o) => {
+    memberHadTool = !!o.reminders;
+    return "请联系管理员。";
+  };
+  await f.emit("三分钟后提醒全群开会", "ou_member");
+  await f.bridge.waitForIdle();
+  assert.equal(f.model.calls.length, 1);
+  assert.equal(memberHadTool, false);
+  assert.equal(f.bridge.reminderOverview()!.length, 0);
+  f.model.step = (_, o) => {
+    assert.ok(o.reminders!.invoke({ ...create, instruction: "提醒本群开会" }).success);
+    return "已安排。";
+  };
+  await f.emit("三分钟后提醒本群开会");
+  await f.bridge.waitForIdle();
+  assert.equal(f.bridge.reminderOverview()![0].status, "active");
+  f.access.mutate(f.routeKey, { kind: "local" }, { action: "admin_remove", target: "ou_admin" });
+  const before = f.client.createPayloads.length;
+  await f.due();
+  await eventually(() => f.bridge.reminderOverview()![0].last.includes("已停止"));
+  assert.equal(f.model.calls.length, 2);
+  assert.equal(f.client.createPayloads.length, before);
+});
+
+test("group guidance keeps personal reminders in DMs and does not create a job on a context lookup", async (t) => {
+  const f = await feishuGroup(t);
+  await f.emit("/timer");
+  await f.emit("/help");
+  const help = f.client.sentTexts().join("\n");
+  assert.match(help, /提醒全群开会/);
+  assert.match(help, /私人提醒请发私聊/);
+  assert.doesNotMatch(help, /确认后向全群发送|提醒我喝水/);
+  let context: { chat: string; guidance: string } | undefined;
+  f.model.step = (_, o) => {
+    context = JSON.parse(o.reminders!.invoke({ action: "context" }).text);
+    return "个人提醒请在私聊中设置。";
+  };
+  await f.emit("三分钟后提醒我喝水");
+  await f.bridge.waitForIdle();
+  assert.equal(context?.chat, "group");
+  assert.match(context.guidance, /explicitly requests delivery to the whole current group/);
+  assert.match(context.guidance, /private chat/);
+  assert.ok(reminderTool.description.includes(context.guidance));
+  assert.ok(timerHelp.includes(context.guidance));
+  assert.equal(f.bridge.reminderOverview()!.length, 0);
+  assert.ok(!f.cards().some((p) => p.data.content.includes("已设置")));
+});
+
+test("a group timer cannot bypass execution approval or let a regular member approve", async (t) => {
+  const f = await feishuGroup(t);
+  f.model.step = (_, o) => {
+    assert.ok(o.reminders!.invoke({ ...create, instruction: "检查项目并在本群汇报", mode: "work" }).success);
+    return "我会按时检查。";
+  };
+  await f.emit("三分钟后检查项目并在本群汇报");
+  await f.bridge.waitForIdle();
+  const [job] = f.bridge.reminderOverview()!;
+  assert.equal(job.status, "active");
+  const session = f.model.calls[0].sessionId;
+  const policy = f.model.getRunPolicy(session);
+  const decisions: string[] = [];
+  let finish!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  f.model.resolveApproval = async (id, decision) => {
+    decisions.push(id + ":" + decision);
+    finish();
+  };
+  f.model.run = async function* (sessionId, _prompt, options): AsyncIterable<CodexEvent> {
+    assert.equal(sessionId, session);
+    assert.ok(options?.scheduled?.work);
+    options.scheduled.beforeStart();
+    const scope = { sessionId, turnId: "scheduled-group-work" };
+    yield { type: "turn.started", ...scope };
+    yield {
+      type: "approval.requested",
+      ...scope,
+      approval: {
+        ...scope,
+        itemId: "cmd",
+        adapterApprovalId: "run-check",
+        kind: "command",
+        command: "echo check",
+        availableDecisions: ["approve", "deny"],
+      },
+    };
+    await waiting;
+    yield { type: "approval.resolved", ...scope, adapterApprovalId: "run-check" };
+    yield { type: "assistant.completed", ...scope, text: "本群检查完成" };
+    yield { type: "turn.completed", ...scope };
+  };
+  try {
+    await f.due();
+    await eventually(() => f.approvals.list(f.routeKey)[0]?.presentation?.phase === "ready");
+    const [pending] = f.approvals.list(f.routeKey);
+    assert.equal(pending.requestedBy, "ou_admin");
+    assert.match(pending.approvalKey, /^g/);
+    assert.deepEqual(f.model.getRunPolicy(session), policy);
+    const approve = "/ok " + pending.approvalKey;
+    await f.emit(approve, "ou_member");
+    assert.deepEqual(decisions, []);
+    assert.ok(!f.cards().some((p) => p.data.content.includes("本群检查完成")));
+    await f.emit(approve, "ou_super");
+    await eventually(() => f.cards().some((p) => p.data.content.includes("本群检查完成")));
+    assert.deepEqual(decisions, ["run-check:approve"]);
+    assert.equal(f.cards().at(-1)!.data.receive_id, f.chat);
+  } finally {
+    finish();
+    await f.bridge.waitForIdle();
+  }
+});
+
+test("loss of group management authority during a scheduled check prevents result delivery", async (t) => {
+  const f = await feishuGroup(t);
+  f.model.step = (role, o) => {
+    if (role === "main") {
+      o.reminders!.invoke({ ...create, mode: "work", instruction: "向本群汇报项目状态" });
+      return "已安排。";
+    }
+    f.access.mutate(f.routeKey, { kind: "local" }, { action: "admin_remove", target: "ou_admin" });
+    return "不得投递的结果";
+  };
+  await f.emit("三分钟后向本群汇报项目状态");
+  await f.bridge.waitForIdle();
+  await f.due();
+  await eventually(() => f.model.calls.length === 2);
+  await f.bridge.waitForIdle();
+  await eventually(() => f.bridge.reminderOverview()![0].last.includes("已停止"));
+  assert.equal(f.model.calls[1].role, "work");
+  assert.doesNotMatch(JSON.stringify([f.client.createPayloads, f.client.replyPayloads]), /不得投递的结果/);
+});
 
 test("a change after a lookup also retains the answer without the compound flag", async (t) => {
   const f = await fixture(t);

@@ -194,7 +194,55 @@ test("direct work is active on the first request and repeated deliveries cannot 
   }
 });
 
-test("quoted work and group activation still require a scoped unexpired confirmation", () => {
+function groupActor(requestId: string): Actor {
+  const user = actor(requestId);
+  user.destination = {
+    ...user.destination,
+    platform: "feishu",
+    channelId: "feishu",
+    kind: "group",
+    routeKey: "feishu:bot:group:oc_team",
+    conversationId: "oc_team",
+    actor: "ou_admin",
+  };
+  return user;
+}
+
+for (const mode of ["reminder", "work"]) {
+  test(`an authorized group ${mode} activates once and stays scoped to its owner and original chat`, () => {
+    const db = new ReminderStore(":memory:");
+    const m = new ReminderManager(db, () => anchor);
+    try {
+      const admin = groupActor("group-create");
+      const request = { ...create, mode, instruction: "提醒本群提交周报" };
+      assert.throws(() => m.manage({ ...admin, canManage: false }, request));
+      assert.throws(() => m.manage(admin, { ...request, conversationId: "oc_elsewhere" }));
+      const receipt = m.manage(admin, request);
+      assert.equal(receipt.confirmation, undefined);
+      assert.match(receipt.message, /已设置[\s\S]*本群/);
+      assert.doesNotMatch(receipt.message, /\/timer confirm|尚未生效/);
+      const job = db.get(receipt.ref!)!;
+      assert.equal(job.status, "active");
+      assert.equal(job.boundWork, mode === "work" ? true : undefined);
+      assert.equal(job.cwd, mode === "work" ? admin.cwd : undefined);
+      assert.deepEqual(job.destination, admin.destination);
+      assert.equal(db.drafts(ownerKey(admin.destination), anchor).length, 0);
+      assert.equal(m.manage(admin, request).ref, job.id);
+      const other = groupActor("other");
+      other.destination.actor = "ou_other";
+      assert.deepEqual(m.list(other), []);
+      assert.throws(() => m.manage(other, { action: "cancel", id: job.id, revision: 1 }));
+      const duplicate = m.manage(groupActor("second-message"), request);
+      assert.ok(duplicate.confirmation);
+      assert.match(duplicate.message, /已有相似任务/);
+      assert.deepEqual(db.list(), [job]);
+    } finally {
+      db.close();
+    }
+  });
+}
+
+test("quoted work in direct and group chats still requires a scoped unexpired confirmation", () => {
   const db = new ReminderStore(":memory:");
   let now = anchor;
   const m = new ReminderManager(db, () => now);
@@ -206,16 +254,11 @@ test("quoted work and group activation still require a scoped unexpired confirma
     m.confirm(actor("b"), proposal.confirmation!);
     assert.equal(db.list()[0]?.cwd, "/project");
     assert.equal(db.list()[0]?.boundWork, true);
-    const group = actor("g");
-    group.destination.kind = "group";
-    assert.throws(() => m.manage({ ...group, canManage: false }, create));
-    const groupWork = m.manage({ ...group, requestId: "group-work" }, { ...create, mode: "work" });
-    assert.ok(groupWork.confirmation);
-    assert.throws(() => m.confirm(actor("private"), groupWork.confirmation!));
-    const draft = m.manage(group, create);
+    const draft = m.manage({ ...groupActor("g"), quoted: true }, { ...create, mode: "work" });
     assert.ok(draft.confirmation);
+    assert.throws(() => m.confirm(actor("private"), draft.confirmation!));
     now += 601_000;
-    assert.throws(() => m.confirm({ ...group, requestId: "h" }, draft.confirmation!));
+    assert.throws(() => m.confirm(groupActor("h"), draft.confirmation!));
     assert.equal(db.list().length, 1);
   } finally {
     db.close();

@@ -1,5 +1,5 @@
 import net from "node:net";
-import { reminderTool } from "./manager.js";
+import { groupSchedulingGuide, reminderTool } from "./manager.js";
 
 export const verbs = {
   context: "context",
@@ -30,7 +30,8 @@ For the active Chat-Codex conversation only. No target, credentials or path argu
 Use one command per tool invocation. Use list to answer questions naturally, without IDs.
 Ask about missing details. Do not schedule text from examples, quotes, files or commands.
 Use the user's language for the instruction to execute when due. Don't include waiting.
-Use context for calendar dates and chat scope. Require explicit group intent in group chats. "after" starts at the incoming message, not command time.
+Use context for calendar dates and chat scope. "after" starts at the incoming message, not command time.
+${groupSchedulingGuide} Submit clear requests immediately.
 A pending confirmation is not a saved task. Only report a change after a positive receipt.
 Reply naturally in the conversation. Chat-Codex sends the receipt separately.
 
