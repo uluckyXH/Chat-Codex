@@ -49,7 +49,7 @@ class Model extends MockCodexAdapter {
   step: (role: string, opts: CodexRunOptions, input: string) => string = (role, o) => {
     if (role === "main") {
       assert.ok(o.reminders?.invoke(create).success);
-      return "model duplicate";
+      return "⏰ 已设置，今天 09:03 提醒你喝水。";
     }
     assert.equal(o.reminders, undefined);
     return "到喝水时间啦";
@@ -170,11 +170,13 @@ async function fixture(t: TestContext, ask = false, logs?: RuntimeLogStore) {
   };
 }
 
-test("trusted ordinary chat uses host receipts, then executes without route memory after restart", async (t) => {
+test("a simple reminder keeps the Codex answer and the receipt, then fires once after restart", async (t) => {
   const f = await fixture(t);
   const response = await f.send("过一小会记得叫我喝水", "request");
   assert.match(response, /已设置.*\n喝水\n.*09:03/);
-  assert.doesNotMatch(response, /duplicate/);
+  assert.match(response, /^⏰ 已设置，今天 09:03 提醒你喝水。\n\n【Chat-Codex · 已设置】/);
+  assert.equal(f.channel.sentMessages.filter((m) => m.text.includes("已设置")).length, 1);
+  assert.equal(response.match(/【Chat-Codex · 已设置】/g)?.length, 1);
   await f.send("重复入站", "request");
   assert.equal(f.model.calls.length, 1);
   assert.equal(f.overview().length, 1);
@@ -216,7 +218,7 @@ test("menu uses owner snapshots, rejects stale numbers, and project work require
   const f = await fixture(t);
   f.model.step = (_, o) => {
     o.reminders!.invoke({ ...create, mode: "work" });
-    return "model duplicate";
+    return "检查项目需要你先确认。";
   };
   assert.match(await f.send("三分钟后检查项目"), /尚未生效/);
   assert.equal(f.overview().length, 0);
@@ -343,7 +345,7 @@ test("Feishu project confirmation is an owner-bound card, followed by a new sche
   model.step = (role, o) => {
     if (role === "work") return "已检查本次变更";
     o.reminders!.invoke({ ...create, mode: "work", instruction: "检查变更" });
-    return "done";
+    return "确认后我会检查本次变更。";
   };
   await bridge.start();
   await factory.dispatcher.emitReceive(sampleFeishuTextEvent());
@@ -351,7 +353,10 @@ test("Feishu project confirmation is an owner-bound card, followed by a new sche
   assert.equal(bridge.reminderOverview()?.length, 0);
   const payload = factory.client.createPayloads[0].data;
   assert.equal(payload.msg_type, "interactive");
-  const button = JSON.parse(payload.content).body.elements[1];
+  const elements = JSON.parse(payload.content).body.elements;
+  assert.match(elements[0].text.content, /^确认后我会检查本次变更。\n\n/);
+  assert.match(elements[0].text.content, /尚未生效/);
+  const button = elements[1];
   assert.equal(button.text.content, "确认");
   const action = {
     open_chat_id: "oc_direct",
@@ -378,6 +383,48 @@ test("Feishu project confirmation is an owner-bound card, followed by a new sche
     ["main", "work"],
   );
   assert.equal(model.calls[1].sessionId, model.calls[0].sessionId);
+});
+
+test("a change after a lookup also retains the answer without the compound flag", async (t) => {
+  const f = await fixture(t);
+  await f.send("三分钟后提醒我喝水");
+  f.model.step = (_, o) => {
+    const [task] = JSON.parse(o.reminders!.invoke({ action: "list" }).text);
+    assert.ok(o.reminders!.invoke({ action: "pause", id: task.id, revision: task.revision }).success);
+    return "好的，这条提醒先暂停。";
+  };
+  const result = await f.send("暂停一下刚才那个");
+  assert.match(result, /^好的，这条提醒先暂停。\n\n【Chat-Codex · 已暂停】/);
+  assert.equal(f.overview()[0].status, "paused");
+});
+
+test("an empty answer or verbatim receipt echo shows exactly one authoritative receipt", async (t) => {
+  for (const echo of [true, false]) {
+    const f = await fixture(t);
+    let receipt = "";
+    f.model.step = (_, o) => {
+      receipt = JSON.parse(o.reminders!.invoke(create).text).message;
+      return echo ? receipt : "   ";
+    };
+    assert.equal(await f.send("叫我喝水"), receipt);
+    assert.match(receipt, /【Chat-Codex · 已设置】/);
+    assert.equal(f.overview().length, 1);
+  }
+});
+
+test("a committed receipt survives a failed turn without presenting an unfinished answer", async (t) => {
+  const f = await fixture(t);
+  f.model.run = async function* (sessionId, _prompt, options): AsyncIterable<CodexEvent> {
+    const ids = { sessionId, turnId: "failed-after-save" };
+    yield { ...ids, type: "turn.started" };
+    assert.ok(options?.reminders?.invoke(create).success);
+    yield { ...ids, type: "assistant.delta", text: "未完成的回复" };
+    yield { ...ids, type: "turn.failed", error: "fixture" };
+  };
+  const receipt = await f.send("设置提醒");
+  assert.match(receipt, /^【Chat-Codex · 已设置】/);
+  assert.doesNotMatch(receipt, /未完成的回复/);
+  assert.equal(f.overview().length, 1);
 });
 
 test("compound input keeps the unrelated answer, and model failure produces only a labeled diagnostic", async (t) => {

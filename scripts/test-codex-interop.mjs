@@ -273,7 +273,7 @@ async function legacyConversation() {
       await bridge.start();
       if (phase === 1) {
         const receipt = await send("legacy-create", "三分钟后提醒我喝水");
-        assert.match(receipt, /已设置/);
+        assert.match(receipt, /^done-legacy-create\n\n【Chat-Codex · 已设置】/);
         assert.equal(bridge.reminderOverview().length, 1);
         assert.equal(await send("legacy-list", "我目前有哪些定时任务？"), "done-legacy-list");
         const output = JSON.parse(bodies[1]).input.filter(i=>i.type==="function_call_output").at(-1);
@@ -364,7 +364,7 @@ async function scheduledWeixin() {
     await until(() => sent.length > 0, "timer receipt");
     await first.waitForIdle();
     assert.equal(sent.length, 1);
-    assert.match(sent[0].item_list[0].text_item.text, /已设置/);
+    assert.match(sent[0].item_list[0].text_item.text, /^done-timer-create\n\n【Chat-Codex · 已设置】/);
     assert.equal(first.reminderOverview().length, 1);
   } finally {
     await first.stop();

@@ -170,7 +170,7 @@ The pairing survives restarts. Pair each Weixin contact, Feishu DM, and Feishu g
 
 Available on the main branch. The published npm version 0.2.0 predates this feature. Use the [development setup](#development-quick-start), the default Codex app-server adapter and a Node.js build with `node:sqlite`. Node 22.13 or later is recommended. Local protocol checks use Codex CLI 0.180.0.
 
-In a paired Weixin or Feishu chat, say “Tell me when my tea has steeped for three minutes” or “Every Tuesday at 9 AM, remind me to submit my report.” You can follow up with “Move that to ten” or “Skip this week.” Check the time and zone on the Chat-Codex receipt. The host time zone is the default.
+In a paired Weixin or Feishu chat, say “Tell me when my tea has steeped for three minutes” or “Every Tuesday at 9 AM, remind me to submit my report.” You can follow up with “Move that to ten” or “Skip this week.” When you create or change a reminder, Weixin shows the Codex answer and the Chat-Codex receipt together. Feishu keeps both on the same card with its action buttons. Check the time and zone on the receipt. The host time zone is the default.
 
 Ordinary messages go directly to the bound Codex conversation. New sessions register `manage_reminder`. For an older session without the tool, the first eligible text receives one short English hint about `chat-codex timer`. Restarting or switching sessions does not repeat it. Use `/timer guide` to explicitly request another hint.
 

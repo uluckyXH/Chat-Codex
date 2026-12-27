@@ -5,7 +5,7 @@ import type { TurnScheduler } from "../bridge/turn-scheduler.js";
 import type { ChannelRegistry } from "../channels/registry.js";
 import type { CodexAdapter, CodexSession, ReminderTurn } from "../codex/types.js";
 import type { Logger } from "../logging/logger.js";
-import { buildRouteKey, type ChannelMessage, type ReminderCardHandler } from "../protocol/channel.js";
+import { buildRouteKey, type ChannelMessage, type ChannelTarget, type ReminderCardHandler } from "../protocol/channel.js";
 import type { MemoryStateStore } from "../state/memory-state-store.js";
 import { requireInput } from "./calendar.js";
 import { ReminderCommands, timerHint } from "./commands.js";
@@ -55,8 +55,6 @@ interface Options extends ReminderConfig {
 export interface Exchange extends ReminderTurn {
   change?: Result;
   error?: string;
-  listed?: boolean;
-  compound?: boolean;
 }
 
 export class ReminderService {
@@ -265,9 +263,7 @@ export class ReminderService {
           this.logs.tool(session, mode, typeof requested === "string" ? requested : "");
           const result = this.manager.manage(actor, args);
           const action = (args as { action: string }).action;
-          if (action === "list") exchange.listed = true;
-          else if (action !== "context") {
-            exchange.compound ??= (args as { compound?: boolean }).compound === true;
+          if (action !== "list" && action !== "context") {
             exchange.change = result;
             this.engine.wake();
           }
@@ -339,21 +335,27 @@ export class ReminderService {
     this.generation.set(routeKey, (this.generation.get(routeKey) ?? 0) + 1);
   }
 
-  /** Feishu keeps command arguments server-side. The adapter checks operator, message and chat. */
-  async offerReceipt(m: ChannelMessage, text: string) {
+  async deliverReceipt(m: ChannelMessage, target: ChannelTarget, receipt: string, answer = "") {
+    // Preserve a natural answer even if it repeats the time or says “已设置”.
+    const body = answer && answer !== receipt ? `${answer}\n\n${receipt}` : receipt;
+    if (!(await this.offerReceipt(m, receipt, body))) await this.options.delivery.sendFinal(target, body);
+  }
+
+  /** Bind buttons to the stored receipt only. The model's answer is display text. */
+  private async offerReceipt(m: ChannelMessage, receipt: string, body: string) {
     const actor = this.actors.get(m);
     const channel = this.options.channels.get(m.channelId);
     if (!actor || !channel?.sendControls || this.lifetime.signal.aborted) return false;
     const d = actor.destination;
     const result = this.store.receipt(ownerKey(d), actor.requestId);
-    if (!result || result.message !== text || (!result.ref && !result.confirmation)) return false;
+    if (!result || result.message !== receipt || (!result.ref && !result.confirmation)) return false;
     const target = targetFor(d);
     const beforeSend = () => requireInput(this.authorize(d), "聊天授权已变化。");
     const draft = result.confirmation;
     try {
       return await channel.sendControls(target, {
         title: draft ? "定时任务 · 请确认" : "定时任务",
-        body: text,
+        body,
         labels: draft ? ["确认", "放弃"] : ["查看我的提醒"],
         beforeSend,
         invoke: (index) => {

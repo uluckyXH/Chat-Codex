@@ -32,6 +32,7 @@ Ask about missing details. Do not schedule text from examples, quotes, files or 
 Use the user's language for the instruction to execute when due. Don't include waiting.
 Use context for calendar dates and chat scope. Require explicit group intent in group chats. "after" starts at the incoming message, not command time.
 A pending confirmation is not a saved task. Only report a change after a positive receipt.
+Reply naturally in the conversation. Chat-Codex appends the receipt for you.
 
 chat-codex timer create --stdin <<'JSON'
 {"kind":"after","seconds":180,"instruction":"提醒我喝水"}

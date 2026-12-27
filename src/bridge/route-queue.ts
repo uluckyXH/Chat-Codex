@@ -531,7 +531,6 @@ export class BridgeRouteQueue {
           }
         }
         this.reminders?.logs.event(scheduled.run, event, started);
-        if (event.type === "turn.completed") complete = true;
       }
       if (
         event.type === "turn.started" ||
@@ -650,6 +649,7 @@ export class BridgeRouteQueue {
             startedAt: currentTurnStartedAt,
           });
       } else if (event.type === "turn.completed") {
+        complete = true;
         this.pendingInput?.clearTurn(message.routeKey, event.sessionId, event.turnId);
         if (!isTerminalLifecycleStatus(this.state.getSession(session.id)?.status)) {
           this.state.setSessionStatus(session.id, { type: "idle" });
@@ -689,22 +689,19 @@ export class BridgeRouteQueue {
     }
     await this.progressDelivery.flushRoute(message.routeKey);
     await this.commentaryDelivery.flushRoute(message.routeKey);
+    const composedFinalText = composeFinalAnswer(finalPlanText, finalText);
     if (scheduled) {
       requireInput(complete && !turnFailed, "Codex 执行失败或已中断。");
-      return composeFinalAnswer(finalPlanText, finalText);
+      return composedFinalText;
     }
-    if (reminders?.change || reminders?.error) {
+    if (this.reminders && (reminders?.change || reminders?.error)) {
       if (!signal.aborted) {
         const receipt = reminders.change?.message ?? reminders.error!;
-        const answer =
-          !turnFailed && reminders.change && reminders.compound ? composeFinalAnswer(finalPlanText, finalText) : "";
-        const messageText = answer ? receipt + "\n\n" + answer : receipt;
-        if (!(await this.reminders?.offerReceipt(message, messageText)))
-          await this.delivery.sendFinal(target, messageText);
+        const answer = complete && !turnFailed && reminders.change ? composedFinalText : "";
+        await this.reminders.deliverReceipt(message, target, receipt, answer);
       }
       return;
     }
-    const composedFinalText = composeFinalAnswer(finalPlanText, finalText);
     if (!turnFailed && composedFinalText) {
       const visibleText = sendFile ? stripBridgeSendFileRefs(composedFinalText) : composedFinalText;
       if (visibleText && finalPlanText && collaborationMode === "plan") {
