@@ -157,3 +157,124 @@ test("moving one occurrence earlier and snoozing do not move the weekly schedule
     assert.equal(localTime(db.get(ref!)!.next!,zone),"2026-12-22T17:45:00");
   }finally{db.close()}
 });
+
+import { ReminderEngine, resend, type EngineOptions } from "../../src/reminders/engine.js";
+import { LimitedTurnScheduler } from "../../src/bridge/turn-scheduler.js";
+import type { CodexAdapter, CodexEvent } from "../../src/codex/types.js";
+import { ChannelDeliveryUnknownError } from "../../src/protocol/channel.js";
+
+function clockTest(t: test.TestContext, patch: Partial<EngineOptions> = {}) {
+  let now = anchor;
+  const store = new ReminderStore(":memory:");
+  const calls: string[] = [];
+  const pages: string[] = [];
+  const engine = new ReminderEngine({
+    store,now:()=>now,emptyDir:"/tmp",scheduler:new LimitedTurnScheduler(1),authorize:()=>true,
+    client:role=>({
+      async startSession({cwd}) { return {id:"thread",cwd,createdAt:""}; },
+      async *run(sessionId,input,options): AsyncIterable<CodexEvent> {
+        assert.equal(options?.reminders,undefined);
+        calls.push(String(input));
+        const scope = {sessionId,turnId:"turn-"+calls.length};
+        yield {...scope,type:"turn.started"};
+        yield {...scope,type:"assistant.commentary",text:"private progress"};
+        yield {...scope,type:"assistant.completed",text:role === "work" ?
+          JSON.stringify({status:calls.length === 1 ? "notify" : "unchanged", summary:"checked"}) : "answer "+calls.length};
+        yield {...scope,turnId:"wrong",type:"assistant.completed",text:"wrong"};
+        yield {...scope,type:"turn.completed"};
+      },
+    } as CodexAdapter),
+    report:()=>{},pages:(_,s)=>s.split(" "),
+    async send(run,check) {
+      check();
+      pages.push(run.pages[run.page]);
+      return {channelId:"wx",messageId:"client",serverMessageId:"server",deliveredAt:""};
+    },...patch,
+  });
+  t.after(async()=>{await engine.stop();store.close();});
+  return {engine,store,calls,pages,async tick(ms=0) { now += ms; engine.start(); await engine.drain(); }};
+}
+
+test("every due time starts a separate Codex turn and delivers only its final result", async t=>{
+  const {store,tick,calls,pages} = clockTest(t);
+  const job = task();
+  job.rule = {kind:"interval",first:anchor,period:900000};
+  store.save(job);
+  await tick();
+  await tick(900000);
+  assert.deepEqual(pages,["answer","1","answer","2"]);
+  assert.equal(calls.length,2);
+  assert.equal(JSON.parse(calls[0]).instruction,job.instruction);
+  assert.doesNotMatch(calls.join(""),/peer|bot|wx/);
+  assert.deepEqual(store.recent("job").map(r=>[r.state,r.turn,r.receipts.length]),[["sent","turn-2",2],["sent","turn-1",2]]);
+});
+
+test("unknown delivery never retries on its own, confirmation retries only the missing page",async t=>{
+  let fail = true;
+  const sent: number[] = [];
+  const {store,tick,calls} = clockTest(t,{async send(run) {
+    sent.push(run.page);
+    if (fail && run.page === 1) throw new ChannelDeliveryUnknownError("timeout");
+    return {messageId:"client",serverMessageId:"server",channelId:"wx",deliveredAt:""};
+  }});
+  store.save(task());
+  await tick();
+  await tick(50);
+  const run = store.recent("job")[0];
+  assert.equal(run.state,"unknown");
+  assert.throws(()=>resend(store,run,anchor));
+  fail = false;
+  resend(store,run,anchor,true);
+  await tick();
+  assert.deepEqual(sent,[0,1,1]);
+  assert.equal(calls.length,1);
+  assert.equal(store.run(run.id)?.state,"sent");
+});
+
+test("a missing server ID does not confirm delivery, failed execution never echoes stored instructions",async t=>{
+  const a = clockTest(t,{async send(){return {messageId:"client",channelId:"wx",deliveredAt:""};}});
+  a.store.save(task());
+  await a.tick();
+  assert.equal(a.store.recent("job")[0].state,"unknown");
+  const b = clockTest(t,{client(){throw Error("secret");}});
+  b.store.save(task());
+  await b.tick();
+  assert.deepEqual(b.pages,[]);
+  assert.equal(b.store.recent("job")[0].state,"failed");
+  assert.doesNotMatch(b.store.recent("job")[0].note!,/secret/);
+});
+
+test("recheck pairing inside a delayed send and abort a queued task on stop",async t=>{
+  let trusted = true;
+  let posted = false;
+  const a = clockTest(t,{authorize:()=>trusted,async send(_,check) {
+    trusted = false;
+    check();
+    posted = true;
+    throw Error();
+  }});
+  a.store.save(task());
+  await a.tick();
+  assert.equal(posted,false);
+  const scheduler = new LimitedTurnScheduler(1);
+  const b = clockTest(t,{scheduler});
+  let release!: () => void;
+  const blocker = scheduler.run({routeKey:"chat",enqueuedAt:""},()=>new Promise<void>(r=>{release=r;}));
+  b.store.save(task());
+  b.engine.start();
+  await b.engine.stop();
+  assert.equal(b.calls.length,0);
+  assert.equal(scheduler.getStatus().queued,0);
+  release();
+  await blocker;
+});
+
+test("conditional work carries a successful baseline and only verified no-change stays quiet",async t=>{
+  const {store,tick,calls,pages} = clockTest(t);
+  store.save({...task(),cwd:"/project",condition:"only changes",rule:{kind:"interval",first:anchor,period:900000}});
+  await tick();
+  await tick(900000);
+  assert.equal(JSON.parse(calls[1]).previousResult,"checked");
+  assert.deepEqual(pages,["checked"]);
+  assert.equal(store.recent("job")[0].state,"quiet");
+});

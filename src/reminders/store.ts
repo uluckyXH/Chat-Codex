@@ -47,6 +47,9 @@ export interface Run {
   note?: string;
   receipts: string[];
   previous?: string;
+  clientReceipt?: string;
+  retryOnInbound?: boolean;
+  acknowledged?: boolean;
 }
 
 export type Change = { job: Job; previous?: Job; action: string };
@@ -161,6 +164,12 @@ export class ReminderStore {
 
   run(id: string) { return decode<Run>(this.db.prepare("SELECT data FROM runs WHERE id=?").get(id)); }
 
+  baseline(job: Job) {
+    const row = this.db.prepare("SELECT data FROM runs WHERE job=? AND revision=? AND state='sent' ORDER BY due DESC LIMIT 1")
+      .get(job.id,job.revision);
+    return decode<Run>(row)?.pages.join("\n").slice(0,4000);
+  }
+
   recent(job: string, count = 3): Run[] {
     return this.db.prepare("SELECT data FROM runs WHERE job=? ORDER BY due DESC,rowid DESC LIMIT ?")
       .all(job,count).map(r => decode<Run>(r)!);
@@ -232,7 +241,7 @@ export class ReminderStore {
       for (const table of ["drafts","actions"]) this.db.prepare(`DELETE FROM ${table} WHERE expires<=?`).run(now);
       this.db.prepare("DELETE FROM receipts WHERE created<?").run(cutoff);
       this.db.prepare("DELETE FROM runs WHERE due<? AND state NOT IN ('queued','running','ready','sending')").run(cutoff);
-      this.db.prepare("DELETE FROM jobs WHERE due IS NULL AND updated<? AND NOT EXISTS(SELECT 1 FROM runs WHERE runs.job=jobs.id)").run(cutoff);
+      this.db.prepare("DELETE FROM jobs WHERE due IS NULL AND json_extract(data, '$.status') != 'paused' AND updated<? AND NOT EXISTS(SELECT 1 FROM runs WHERE runs.job=jobs.id)").run(cutoff);
     });
   }
 }

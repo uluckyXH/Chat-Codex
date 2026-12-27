@@ -4,6 +4,7 @@ export interface ScheduledTurn {
   routeKey: string;
   sessionId?: string;
   enqueuedAt: string;
+  background?: boolean;
 }
 
 export interface TurnSchedulerRunOptions {
@@ -32,6 +33,7 @@ export class TurnSchedulerAbortError extends Error {
 interface QueuedTurn<T> {
   turn: ScheduledTurn;
   task: () => Promise<T>;
+  cleanup?(): void;
   signal?: AbortSignal;
   resolve(value: T): void;
   reject(error: unknown): void;
@@ -79,7 +81,18 @@ export class LimitedTurnScheduler implements TurnScheduler {
         resolve,
         reject,
       };
-      this.queue.push(queued as QueuedTurn<unknown>);
+      const index = turn.background ? -1 : this.queue.findIndex(item => item.turn.background);
+      this.queue.splice(index < 0 ? this.queue.length : index, 0, queued as QueuedTurn<unknown>);
+      if (options.signal) {
+        const abort = () => {
+          const index = this.queue.indexOf(queued as QueuedTurn<unknown>);
+          if (index < 0) return;
+          this.queue.splice(index, 1);
+          reject(abortError());
+        };
+        options.signal.addEventListener("abort", abort, { once: true });
+        queued.cleanup = () => options.signal?.removeEventListener("abort", abort);
+      }
       this.drain();
     });
   }
@@ -97,6 +110,7 @@ export class LimitedTurnScheduler implements TurnScheduler {
     while (this.running < this.maxConcurrentTurns && this.queue.length > 0) {
       const next = this.queue.shift();
       if (!next) return;
+      next.cleanup?.();
       if (next.signal?.aborted) {
         next.reject(abortError());
         continue;
