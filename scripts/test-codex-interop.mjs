@@ -84,6 +84,28 @@ const server = http.createServer(async (req, res) => {
       arguments: JSON.stringify({ action: "create", kind: "after", seconds: 30, instruction: "检查烤箱" }),
     };
   }
+  if (scenario === "timer-web-create" && n === 1) {
+    item = {
+      type: "function_call",
+      call_id: "web-check",
+      name: "manage_reminder",
+      arguments: JSON.stringify({
+        action: "create",
+        kind: "interval",
+        seconds: 300,
+        mode: "work",
+        instruction: "联网查看示例服务的额度重置公告",
+        condition: "仅在有新公告时通知",
+      }),
+    };
+  }
+  if (scenario === "timer-web-fired") {
+    item.content[0].text = JSON.stringify({ status: "notify", summary: "模拟公告已更新。" });
+  }
+  if (scenario === "legacy-work" && n === 1) {
+    const cmd = 'chat-codex timer create --stdin <<\'JSON\'\n{"mode":"work","kind":"after","seconds":300,"instruction":"查看示例服务状态"}\nJSON';
+    item = { type: "function_call", name: "exec_command", call_id: "legacy-work", arguments: JSON.stringify({ cmd }) };
+  }
   if(n===1 && ["legacy-create","legacy-list"].includes(scenario)){
     const cmd=scenario==="legacy-list" ? "chat-codex timer list" :
       'chat-codex timer create --stdin <<\'JSON\'\n{"kind":"after","seconds":180,"instruction":"喝水测试"}\nJSON';
@@ -320,6 +342,12 @@ async function legacyConversation() {
         assert.equal(await send("legacy-follow", "刚才那个提醒是什么？"), "done-legacy-follow");
         assert.equal(counter, 1);
         assert.ok(bodies[0].includes("done-legacy-fired"));
+        assert.equal(await send("legacy-work", "五分钟后查看示例服务的状态"), "done-legacy-work");
+        assert.match(channel.sentMessages.at(-2).text, /^【Chat-Codex · 已设置】/);
+        const work = bridge.reminderOverview().filter((job) => job.status === "active");
+        assert.equal(work.length, 1);
+        assert.equal(work[0].project, cwd);
+        console.log("legacy private work ok · local timer CLI activates a project check without a draft");
       }
     } finally {
       await bridge.stop();
@@ -558,9 +586,49 @@ async function scheduledWeixin() {
     assert.match(warning.item_list[0].text_item.text, /错过执行[\s\S]*检查烤箱[\s\S]*未投递给 Codex/);
     assert.doesNotMatch(warning.item_list[0].text_item.text, /test_weixin_context|This is a scheduled task/);
     console.log("weixin wake ok · one missed notice with the trusted token, no inbound or model request");
+    sent.length = 0;
+    reset("timer-web-create");
+    await second.handleMessage({ ...inbound, id: "103", text: "每五分钟联网检查示例服务的额度重置公告，有新公告才告诉我。" });
+    await second.waitForIdle();
+    assert.equal(counter, 2);
+    assert.match(sent[0].item_list[0].text_item.text, /^【Chat-Codex · 已设置】/);
+    assert.equal(sent[1].item_list[0].text_item.text, "done-timer-web-create");
+    assert.doesNotMatch(JSON.stringify(sent), /尚未生效|\/timer confirm/);
+    const work = second.reminderOverview().filter((job) => job.status === "active");
+    assert.equal(work.length, 1);
+    assert.equal(work[0].project, cwd);
   } finally {
     await second.stop();
     finish();
+  }
+  sent.length = 0;
+  clock += 300_000;
+  reset("timer-web-fired");
+  const third = open();
+  try {
+    await third.start();
+    await until(() => sent.length > 0, "Weixin direct work result");
+    await third.waitForIdle();
+    assert.equal(counter, 1);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to_user_id, "peer");
+    assert.equal(sent[0].context_token, "test_weixin_context");
+    assert.equal(sent[0].item_list[0].text_item.text, "模拟公告已更新。");
+    const request = JSON.parse(bodies[0]).input.filter((i) => i.role === "user").at(-1);
+    assert.match(request.content.map((s) => s.text).join(""), /联网查看示例服务的额度重置公告\n\n仅在有新公告时通知$/);
+    const db = new ReminderStore(file);
+    try {
+      const active = db.list().filter((job) => job.status === "active");
+      assert.equal(active.length, 1);
+      assert.equal(active[0].boundWork, true);
+      assert.equal(active[0].next, clock + 300_000);
+      assert.equal(db.recent(active[0].id)[0].thread, bound);
+    } finally {
+      db.close();
+    }
+    console.log("weixin private work ok · immediate activation, conditional check, same thread and recipient after restart");
+  } finally {
+    await third.stop();
   }
 }
 

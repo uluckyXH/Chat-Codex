@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { nextTime, readRule, localTime } from "../../src/reminders/calendar.js";
-import { ReminderStore, type Job } from "../../src/reminders/store.js";
+import { ownerKey, ReminderStore, type Job } from "../../src/reminders/store.js";
 import { ReminderManager, type Actor } from "../../src/reminders/manager.js";
 import { ReminderEngine, resend, type EngineOptions } from "../../src/reminders/engine.js";
 import { scheduledPrompt } from "../../src/reminders/execute.js";
@@ -167,20 +167,51 @@ test("the tool changes only the calling user's task and replays an inbound event
   }
 });
 
-test("group or project activation requires a scoped unexpired confirmation", () => {
+test("direct work is active on the first request and repeated deliveries cannot create a second job", () => {
+  const db = new ReminderStore(":memory:");
+  const m = new ReminderManager(db, () => anchor);
+  try {
+    const user = actor("message");
+    const work = { ...create, mode: "work", instruction: "联网检查服务公告", condition: "有更新才通知" };
+    assert.throws(() => m.manage({ ...user, canManage: false }, work));
+    assert.throws(() => m.manage(user, { ...work, cwd: "/other" }));
+    const receipt = m.manage(user, work);
+    assert.equal(receipt.confirmation, undefined);
+    assert.match(receipt.message, /^【Chat-Codex · 已设置】/);
+    const job = db.get(receipt.ref!)!;
+    assert.equal(job.status, "active");
+    assert.equal(job.cwd, user.cwd);
+    assert.equal(job.boundWork, true);
+    assert.equal(job.condition, work.condition);
+    assert.equal(db.drafts(ownerKey(user.destination), anchor).length, 0);
+    assert.equal(m.manage(user, work).ref, receipt.ref);
+    const repeated = m.manage(actor("another-message"), work);
+    assert.ok(repeated.confirmation);
+    assert.match(repeated.message, /已有相似任务/);
+    assert.deepEqual(db.list(), [job]);
+  } finally {
+    db.close();
+  }
+});
+
+test("quoted work and group activation still require a scoped unexpired confirmation", () => {
   const db = new ReminderStore(":memory:");
   let now = anchor;
   const m = new ReminderManager(db, () => now);
   try {
-    const proposal = m.manage(actor("a"), { ...create, mode: "work", condition: "仅失败时" });
+    const proposal = m.manage({ ...actor("a"), quoted: true }, { ...create, mode: "work", condition: "仅失败时" });
     assert.ok(proposal.confirmation);
     assert.equal(db.list().length, 0);
     assert.throws(() => m.confirm({ ...actor("b"), cwd: "/other" }, proposal.confirmation!));
     m.confirm(actor("b"), proposal.confirmation!);
     assert.equal(db.list()[0]?.cwd, "/project");
+    assert.equal(db.list()[0]?.boundWork, true);
     const group = actor("g");
     group.destination.kind = "group";
     assert.throws(() => m.manage({ ...group, canManage: false }, create));
+    const groupWork = m.manage({ ...group, requestId: "group-work" }, { ...create, mode: "work" });
+    assert.ok(groupWork.confirmation);
+    assert.throws(() => m.confirm(actor("private"), groupWork.confirmation!));
     const draft = m.manage(group, create);
     assert.ok(draft.confirmation);
     now += 601_000;

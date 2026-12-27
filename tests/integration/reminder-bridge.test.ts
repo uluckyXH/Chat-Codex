@@ -132,13 +132,14 @@ async function fixture(t: TestContext, ask = false, logs?: RuntimeLogStore) {
     await bridge.stop();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const send = async (text: string, id = String(++seq)) => {
+  const send = async (text: string, id = String(++seq), quotedMessage?: ChannelMessage["quotedMessage"]) => {
     const m: ChannelMessage = {
       channelId: "wx",
       accountId: "bot",
       routeKey,
       id,
       text,
+      quotedMessage,
       sender: { id: "peer" },
       timestamp: new Date(now).toISOString(),
       conversation: { kind: "direct", id: "peer" },
@@ -226,13 +227,53 @@ test("an unbound chat honors ask and an old thread gets the original message dir
   assert.equal(f.overview().length, 1);
 });
 
-test("menu uses owner snapshots, rejects stale numbers, and project work requires confirmation", async (t) => {
+test("a paired Weixin DM schedules a recurring web check immediately and preserves its condition", async (t) => {
+  const f = await fixture(t);
+  const instruction = "联网查看示例服务的额度重置公告";
+  const condition = "有新的重置消息时才通知";
+  f.model.step = (role, o) => {
+    if (role === "main") {
+      const result = o.reminders!.invoke({
+        action: "create",
+        kind: "interval",
+        seconds: 300,
+        mode: "work",
+        instruction,
+        condition,
+      });
+      assert.ok(result.success);
+      assert.ok(JSON.parse(result.text).ref);
+      return "我会每五分钟检查一次。";
+    }
+    assert.equal(role, "work");
+    assert.ok(o.outputSchema);
+    return JSON.stringify({ status: "notify", summary: "示例服务已发布新公告。" });
+  };
+  await f.send("每五分钟帮我联网查一下额度重置公告，有新消息才通知我。", "web-check");
+  assert.match(f.channel.sentMessages.at(-2)!.text, /^【Chat-Codex · 已设置】[\s\S]*09:05:00/);
+  assert.equal(f.channel.sentMessages.at(-1)?.text, "我会每五分钟检查一次。");
+  assert.ok(!f.channel.sentMessages.some((m) => m.text.includes("/timer confirm")));
+  await f.send("重复入站", "web-check");
+  assert.equal(f.model.calls.length, 1);
+  assert.equal(f.overview().length, 1);
+  assert.equal(f.overview()[0].status, "active");
+  assert.doesNotMatch(await f.send("/timer"), /待确认|\/timer confirm/);
+  await f.restart(300000);
+  assert.equal(f.model.calls.length, 2);
+  assert.equal(f.model.calls[1].sessionId, f.model.calls[0].sessionId);
+  assert.ok(f.model.calls[1].input.endsWith(instruction + "\n\n" + condition));
+  assert.equal(f.channel.sentMessages.at(-1)?.text, "示例服务已发布新公告。");
+  assert.match(f.overview()[0].next, /09:10:00/);
+});
+
+test("menu uses owner snapshots, rejects stale numbers, and still handles quoted work drafts", async (t) => {
   const f = await fixture(t);
   f.model.step = (_, o) => {
     o.reminders!.invoke({ ...create, mode: "work" });
     return "检查项目需要你先确认。";
   };
-  assert.equal(await f.send("三分钟后检查项目"), "检查项目需要你先确认。");
+  const reply = await f.send("三分钟后检查项目", "quoted", { messageId: "past", text: "项目" });
+  assert.equal(reply, "检查项目需要你先确认。");
   assert.match(f.channel.sentMessages.at(-2)!.text, /尚未生效/);
   assert.equal(f.overview().length, 0);
   assert.match(await f.send("/timer confirm"), /已设置/);
@@ -318,7 +359,10 @@ test("local operator can pause/resume with the same revision checks as chat", as
   );
 });
 
-test("Feishu project confirmation is an owner-bound card, followed by a new scheduled card to the original chat", async (t) => {
+test("Feishu direct work gets an active receipt card and runs in the original chat", (t) => feishuProject(t, false));
+test("Feishu quoted work still requires the owner to confirm the card", (t) => feishuProject(t, true));
+
+async function feishuProject(t: TestContext, quoted: boolean) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-timer-"));
   const factory = new FakeFeishuTransportFactory();
   const channel = new FeishuAdapter({
@@ -355,34 +399,45 @@ test("Feishu project confirmation is an owner-bound card, followed by a new sche
     await bridge.stop();
     fs.rmSync(dir, { recursive: true, force: true });
   });
+  const answer = quoted ? "确认后我会检查本次变更。" : "我会按时检查变更。";
   model.step = (role, o) => {
     if (role === "work") return "已检查本次变更";
     o.reminders!.invoke({ ...create, mode: "work", instruction: "检查变更" });
-    return "确认后我会检查本次变更。";
+    return answer;
   };
   await bridge.start();
-  await factory.dispatcher.emitReceive(sampleFeishuTextEvent());
+  await factory.dispatcher.emitReceive(
+    sampleFeishuTextEvent({
+      message: { content: JSON.stringify({ text: "三分钟后检查项目变更" }), parent_id: quoted ? "om_old" : undefined },
+    }),
+  );
   await bridge.waitForIdle();
-  assert.equal(bridge.reminderOverview()?.length, 0);
+  assert.equal(bridge.reminderOverview()?.length, quoted ? 0 : 1);
   const payload = factory.client.createPayloads[0].data;
   assert.equal(payload.msg_type, "interactive");
   const elements = JSON.parse(payload.content).body.elements;
-  assert.doesNotMatch(elements[0].text.content, /确认后我会检查本次变更/);
-  assert.match(elements[0].text.content, /尚未生效/);
-  const replies = factory.client.replyPayloads.filter((p) => p.data.content.includes("确认后我会检查本次变更"));
+  assert.ok(!elements[0].text.content.includes(answer));
+  const replies = factory.client.replyPayloads.filter((p) => p.data.content.includes(answer));
   assert.equal(replies.length, 1);
   assert.doesNotMatch(replies[0].data.content, /尚未生效/);
   const button = elements[1];
-  assert.equal(button.text.content, "确认");
-  const action = {
-    open_chat_id: "oc_direct",
-    open_message_id: "om_create",
-    operator: { open_id: "ou_user" },
-    action: { value: button.behaviors[0].value },
-  };
-  await factory.dispatcher.emitCardAction({ ...action, operator: { open_id: "other" } });
-  assert.equal(bridge.reminderOverview()?.length, 0);
-  await factory.dispatcher.emitCardAction(action);
+  if (quoted) {
+    assert.match(elements[0].text.content, /尚未生效/);
+    assert.equal(button.text.content, "确认");
+    const action = {
+      open_chat_id: "oc_direct",
+      open_message_id: "om_create",
+      operator: { open_id: "ou_user" },
+      action: { value: button.behaviors[0].value },
+    };
+    await factory.dispatcher.emitCardAction({ ...action, operator: { open_id: "other" } });
+    assert.equal(bridge.reminderOverview()?.length, 0);
+    await factory.dispatcher.emitCardAction(action);
+  } else {
+    assert.match(elements[0].text.content, /已设置/);
+    assert.equal(button.text.content, "查看我的提醒");
+    assert.doesNotMatch(payload.content, /尚未生效|\/timer confirm/);
+  }
   assert.equal(bridge.reminderOverview()?.length, 1);
   await bridge.stop();
   clock.time += 180000;
@@ -399,7 +454,7 @@ test("Feishu project confirmation is an owner-bound card, followed by a new sche
     ["main", "work"],
   );
   assert.equal(model.calls[1].sessionId, model.calls[0].sessionId);
-});
+}
 
 test("a change after a lookup also retains the answer without the compound flag", async (t) => {
   const f = await fixture(t);
@@ -591,9 +646,14 @@ test("switching the binding before firing always uses the current owned session"
   assert.equal(f.model.calls.at(-1)!.sessionId, current);
 });
 
-test("scheduled questions and approvals use the ordinary bound session controls", async (t) => {
+test("directly scheduled work still waits for Codex execution approval and answers in the bound session", async (t) => {
   const f = await fixture(t);
-  await f.send("设置");
+  f.model.step = (_, options) => {
+    assert.ok(options.reminders!.invoke({ ...create, mode: "work", instruction: "检查项目" }).success);
+    return "我会按时检查。";
+  };
+  await f.send("三分钟后检查项目");
+  assert.equal(f.overview()[0].status, "active");
   let resolveApproval!: () => void, resolveInput!: () => void;
   const approved = new Promise<void>((r) => {
     resolveApproval = r;
@@ -615,7 +675,7 @@ test("scheduled questions and approvals use the ordinary bound session controls"
     },
   });
   f.model.run = async function* (sessionId, input, options): AsyncIterable<CodexEvent> {
-    assert.ok(options?.scheduled);
+    assert.ok(options?.scheduled?.work);
     assert.equal(options.reminders, undefined);
     const scope = { sessionId, turnId: "scheduled-interactive" };
     yield { ...scope, type: "turn.started" };
@@ -657,7 +717,8 @@ test("scheduled questions and approvals use the ordinary bound session controls"
   };
   try {
     const chat = f.restart(180000);
-    for (let j = 0; j < 120 && !f.channel.sentMessages.some((m) => m.text.includes("echo demo")); j++) await wait(5);
+    await eventually(() => f.channel.sentMessages.some((m) => m.text.includes("echo demo")));
+    assert.equal(approval, "");
     await emit("/ok");
     assert.equal(approval, "approval-approve");
     for (let j = 0; j < 120 && !f.channel.sentMessages.some((m) => m.text.includes("选哪种格式")); j++) await wait(5);
@@ -680,6 +741,23 @@ test("unbound triggers notify the chat without launching a hidden session", asyn
   assert.equal(f.model.calls.length, 1);
   assert.match(f.overview()[0].last, /未绑定会话/);
   assert.match(f.channel.sentMessages.at(-1)!.text, /未绑定会话/);
+});
+
+test("directly scheduled work cannot follow a later binding into a different project", async (t) => {
+  const f = await fixture(t);
+  f.model.step = (_, options) => {
+    assert.ok(options.reminders!.invoke({ ...create, mode: "work", instruction: "查看变更" }).success);
+    return "已安排检查。";
+  };
+  await f.send("三分钟后查看项目变更");
+  const [job] = f.overview();
+  assert.equal(job.status, "active");
+  const other = await f.model.startSession({ routeKey: f.routeKey, cwd: path.join(job.project!, "other") });
+  f.state.bindSession(f.routeKey, other);
+  await f.restart(180000);
+  assert.equal(f.model.calls.length, 1);
+  assert.match(f.overview()[0].last, /当前绑定项目已改变/);
+  assert.match(f.channel.sentMessages.at(-1)!.text, /当前绑定项目已改变/);
 });
 
 test("a legacy read-only project never inherits new write permissions silently", async (t) => {

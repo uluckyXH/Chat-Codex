@@ -90,11 +90,12 @@ const fields = {
   mode: {
     type: "string",
     enum: ["reminder", "work"],
-    description: "reminder generates text only. work runs in the currently bound project after explicit confirmation.",
+    description:
+      "Use reminder for text only. Use work for web lookups or project tasks under the bound session's permissions. Submit clear requests in direct chats immediately.",
   },
   condition: {
     type: "string",
-    description: "Only if the user explicitly wants conditional notifications for project work.",
+    description: "For work mode, include a notification condition only if the user requested one.",
   },
   zone: { type: "string", description: "IANA time zone, default to the provided zone." },
   kind: { type: "string", enum: ["after", "once", "interval", "daily", "weekly", "monthly", "yearly"] },
@@ -350,6 +351,12 @@ export class ReminderManager {
       }
       record(change);
       if (!approved && actor.quoted) return this.propose(owner, change, "这条消息包含引用，请确认操作。", now);
+      // The paired sender's request authorizes scheduling in this project.
+      // Existing jobs retain their original scope, including legacy read-only jobs.
+      if (change.action === "create" && actor.destination.kind === "direct") {
+        if (change.job.cwd) change.job.boundWork = true;
+        return this.commit(change, now);
+      }
       if (
         !approved &&
         (change.job.cwd || actor.destination.kind === "group") &&
