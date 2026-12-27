@@ -235,16 +235,19 @@ export class ReminderStore {
   }
 
   /** Only unstarted work can be recovered automatically. An expired in-flight lease is ambiguous. */
-  claim(now: number, graceMs = 30 * 60_000): Run | undefined {
-    return this.atomic(() => {
+  claim(now: number, graceMs = 30 * 60_000, onTerminal?: (run: Run) => void): Run | undefined {
+    const terminal: Run[] = [];
+    const claimed = this.atomic(() => {
       for (const row of this.db
         .prepare("SELECT data FROM runs WHERE state IN ('running','sending') AND lease<=?")
         .all(now)) {
         const run = decode<Run>(row)!;
-        this.update(
-          { ...run, state: "unknown", note: run.state === "sending" ? "发送中断，送达待核实" : "执行中断，结果待核实" },
-          run.state,
-        );
+        const stopped: Run = {
+          ...run,
+          state: "unknown",
+          note: run.state === "sending" ? "发送中断，送达待核实" : "执行中断，结果待核实",
+        };
+        if (this.update(stopped, run.state)) terminal.push(stopped);
       }
       for (const row of this.db.prepare("SELECT data FROM jobs WHERE due<=? ORDER BY due LIMIT 100").all(now)) {
         const job = decode<Job>(row)!;
@@ -266,6 +269,7 @@ export class ReminderStore {
         this.db
           .prepare("INSERT INTO runs VALUES(?,?,?,?,?,?,?)")
           .run(run.id, job.id, job.revision, due, run.state, missed ? null : now, JSON.stringify(run));
+        if (missed) terminal.push(run);
         if (job.next !== null && job.next <= now) job.next = nextTime(job.rule, job.zone, now);
         if (job.extra !== undefined && job.extra <= now) delete job.extra;
         if (dueAt(job) === null) job.status = "done";
@@ -278,17 +282,22 @@ export class ReminderStore {
       if (!run) return;
       const state = run.state;
       if (!this.valid(run)) {
-        this.update({ ...run, state: "cancelled" }, state);
+        run.state = "cancelled";
+        if (this.update(run, state)) terminal.push(run);
         return;
       }
       if (state === "queued" && now - run.due > graceMs) {
-        this.update({ ...run, state: "missed", note: "已超过补跑时限" }, state);
+        run.state = "missed";
+        run.note = "已超过补跑时限";
+        if (this.update(run, state)) terminal.push(run);
         return;
       }
       run.state = state === "queued" ? "running" : "sending";
       requireInput(this.update(run, state, now + 120_000), "任务已被其他实例领取。");
       return run;
     });
+    for (const run of terminal) onTerminal?.(run);
+    return claimed;
   }
 
   /** Refresh a live lease. A cancelled or recovered run can never be resurrected. */

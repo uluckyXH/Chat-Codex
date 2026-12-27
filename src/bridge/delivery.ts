@@ -6,7 +6,7 @@ import type { TranscriptSink } from "../logging/transcript.js";
 import type { ChannelRegistry } from "../channels/registry.js";
 import type { CodexEvent } from "../codex/types.js";
 import { panelText } from "./command-panels.js";
-import type { ChannelPanel, ChannelMedia, ChannelQuestion, ChannelTarget, ChannelToolProgress, QuestionCardStatus } from "../protocol/channel.js";
+import type { SendOptions, ChannelPanel, ChannelMedia, ChannelQuestion, ChannelTarget, ChannelToolProgress, QuestionCardStatus } from "../protocol/channel.js";
 import { extractBridgeSendFileRefs } from "./media-extractor.js";
 import { PROGRESS_SEND_FAILURE_COOLDOWN_MS, SEND_FILE_MAX_FILES } from "./bridge-types.js";
 import { sleep } from "./formatters.js";
@@ -179,14 +179,17 @@ export class BridgeDelivery {
     this.channels.get?.(target.channelId)?.closeQuestion?.(ref, status);
   }
 
-  async deliverText(target: ChannelTarget, text: string) {
-    const meta = { channelId: target.channelId, route: target.routeKey, bytes: Buffer.byteLength(text) };
+  async deliverText(target: ChannelTarget, text: string, options?:SendOptions, page?:number) {
+    const meta = { channelId: target.channelId, route: target.routeKey, bytes: Buffer.byteLength(text),page,attempt:options?.scheduled?1:undefined };
     diagnostic("delivery.attempt", meta);
-    const result = await this.channels.sendText(target, text).catch((error) => {
+    // Scheduled pages have already been split and checkpointed individually.
+    const sending=options?.scheduled ? this.channels.require(target.channelId).sendText(target,text,options)
+      : this.channels.sendText(target,text,options);
+    const result = await sending.catch((error) => {
       diagnostic(error instanceof ChannelDeliveryUnknownError ? "delivery.unknown" : "delivery.failed", { ...meta, error });
       throw error;
     });
-    diagnostic("delivery.accepted", meta);
+    diagnostic(options?.scheduled && !result.serverMessageId?"delivery.unknown":"delivery.accepted", meta);
     try {
       this.transcript?.outbound(target, text, result);
     } catch {

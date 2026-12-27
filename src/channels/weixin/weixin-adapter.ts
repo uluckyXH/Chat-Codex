@@ -931,7 +931,7 @@ export class WeixinAdapter implements ChannelAdapter {
       const omit = attempt === retries && contextRejected && previousContext === token;
       const request = body.msg ? { ...body, msg: { ...body.msg, context_token: omit ? undefined : token } } : body;
       try {
-        diagnostic("delivery.attempt", { channelId: this.id, route: target.routeKey, attempt: attempt + 1 });
+        if (!options?.scheduled) diagnostic("delivery.attempt", { channelId: this.id, route: target.routeKey, attempt: attempt + 1 });
         return await this.api.sendMessage({
           token: account.token,
           baseUrl: account.baseUrl,
@@ -947,7 +947,7 @@ export class WeixinAdapter implements ChannelAdapter {
           error instanceof WeixinNetworkError ||
           message.includes("empty response body")
         ) {
-          diagnostic("delivery.unknown", { channelId: this.id, route: target.routeKey, error });
+          if (!options?.scheduled) diagnostic("delivery.unknown", { channelId: this.id, route: target.routeKey, error });
           throw new ChannelDeliveryUnknownError(error);
         }
         if (signal.aborted || attempt >= retries || !isRetryableSendMessageError(error)) throw error;

@@ -11,6 +11,7 @@ import { SearchBar, useSearch } from "./search.js";
 
 const groups = ["全部", "对话", "进度", "异常", "系统"];
 const styles: Record<RuntimeLogKind, { label: string; color: string; group: number }> = {
+  timer: { label: "定时", color: THEME.gold, group: 4 },
   inbound: { label: "收到", color: THEME.inbound, group: 1 },
   quote: { label: "引用", color: THEME.inbound, group: 1 },
   outbound: { label: "发送", color: THEME.outbound, group: 1 },

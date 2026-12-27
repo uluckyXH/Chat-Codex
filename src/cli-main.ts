@@ -480,6 +480,7 @@ function printHelp(): void {
     "    --no-tui                        使用普通 prompt 交互，不进入 Ink TUI",
     "    --no-interactive                 非交互启动；需要已有微信登录态",
     "  chat-codex logs --last             查看最近运行日志（另支持 --path、--tail、--trace）",
+    "  chat-codex logs --timer [编号]      查看定时任务日志或按 T- 编号筛选",
     "  chat-codex weixin status           查看 WeixinAdapter 当前状态",
     "  chat-codex weixin login            显示终端二维码并等待微信扫码登录",
     "  chat-codex feishu status           查看飞书配置和连接状态",

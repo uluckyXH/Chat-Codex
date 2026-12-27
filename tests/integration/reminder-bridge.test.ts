@@ -4,6 +4,9 @@ import path from "node:path";
 import os from "node:os";
 import test, { type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
+import { spawnSync } from "node:child_process";
+import { startDiagnostics, logFiles, withTrace } from "../../src/logging/runtime-events.js";
+import { RuntimeLogStore, RuntimeTuiLogger, RuntimeTuiTranscriptSink } from "../../src/cli/tui/runtime-log.js";
 import { Bridge } from "../../src/bridge/bridge.js";
 import { MockChannelAdapter } from "../../src/channels/mock/mock-channel-adapter.js";
 import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
@@ -19,6 +22,9 @@ const date = new Date(then).toISOString();
 const create = { action: "create", kind: "after", seconds: 180, instruction: "喝水" };
 
 class Channel extends MockChannelAdapter {
+  override getDeliveryPolicy(){
+    return {...super.getDeliveryPolicy(),defaultProgressMode:"silent" as const};
+  }
   generation = "first";
   card?: ReminderCardHandler;
   reject = false;
@@ -67,13 +73,26 @@ class Model extends MockCodexAdapter {
     this.calls.push({ role, input: String(input), sessionId });
     const scope = { sessionId, turnId: "t" + this.calls.length };
     yield { ...scope, type: "turn.started" };
+    if (o.scheduled) {
+      yield { ...scope, type: "assistant.commentary", text: "测试专用旁白" };
+      yield {
+        ...scope,
+        type: "tool.progress",
+        progress: { itemId: "safe", phase: "start", toolName: "private-command" },
+      };
+      yield {
+        ...scope,
+        type: "tool.progress",
+        progress: { itemId: "safe", phase: "end", toolName: "private-command", status: "completed" },
+      };
+    }
     const text = this.step(role, o, String(input));
     yield { ...scope, type: "assistant.completed", text };
     yield { ...scope, type: "turn.completed" };
   }
 }
 
-async function fixture(t: TestContext, ask = false) {
+async function fixture(t: TestContext, ask = false, logs?: RuntimeLogStore) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-codex-timer-test-"));
   const file = path.join(dir, "reminders.sqlite");
   const routeKey = "wx:bot:direct:peer";
@@ -97,6 +116,7 @@ async function fixture(t: TestContext, ask = false) {
   const options = {
     channel,
     codex: model,
+    ...(logs ? { logger: new RuntimeTuiLogger(logs), transcript: new RuntimeTuiTranscriptSink(logs) } : {}),
     state,
     cwd: dir,
     progressMode: "silent" as const,
@@ -568,4 +588,75 @@ test("a legacy read-only project never inherits new write permissions silently",
   assert.equal(f.model.calls.length, 1);
   assert.equal(f.overview()[0].status, "paused");
   assert.match(f.overview()[0].last, /只读范围/);
+});
+
+test("TUI and disk show one durable creation and a separately traced timer run, with no private data on disk", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cc-diag-"));
+  const old = process.env.CHAT_CODEX_LOG_DIR;
+  process.env.CHAT_CODEX_LOG_DIR = dir;
+  const finish = startDiagnostics();
+  t.after(() => {
+    finish();
+    if (old === undefined) delete process.env.CHAT_CODEX_LOG_DIR;
+    else process.env.CHAT_CODEX_LOG_DIR = old;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const ui = new RuntimeLogStore();
+  const f = await fixture(t, false, ui);
+  await withTrace(() => f.send("私有入站", "first"), "aa11223344");
+  await withTrace(() => f.send("私有入站", "first"), "aa11223344");
+  await withTrace(() => f.restart(180000), "bb11223344");
+  const log = ui
+    .snapshot()
+    .map((item) => item.source + " " + item.message)
+    .join("\n");
+  assert.equal(ui.snapshot().filter((x) => x.kind === "timer" && x.message.includes("已设置")).length, 1);
+  assert.match(log, /已设置.*喝水.*09:03/);
+  assert.match(log, /已到点.*排查号/);
+  assert.match(log, /当前会话 .*准备提交/);
+  assert.match(log, /Codex 开始执行/);
+  assert.match(log, /测试专用旁白/);
+  assert.match(log, /工具执行开始/);
+  assert.match(log, /执行完成.*用时/);
+  assert.match(log, /结果已保存/);
+  assert.match(log, /到喝水时间啦/);
+  assert.match(log, /1\/1 页已受理/);
+  assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 1);
+  assert.ok(!f.channel.sentMessages.some((m) => m.text.includes("测试专用旁白")));
+  const disk = logFiles(dir)
+    .map((f) => fs.readFileSync(f.file, "utf8"))
+    .join("");
+  assert.doesNotMatch(disk, /私有入站|喝水|测试专用|private-command|mock-codex|peer|bot|server-mock/);
+  const rows = disk
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+  const saved = rows.filter((x) => x.event === "reminder.saved");
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].traceId, "aa11223344");
+  const due = rows.find((x) => x.event === "reminder.due");
+  assert.equal(due.timerRef, saved[0].timerRef);
+  assert.match(due.traceId, /^[0-9a-f]{10}$/);
+  assert.notEqual(due.traceId, "aa11223344");
+  assert.notEqual(due.traceId, "bb11223344");
+  const chain = rows.filter((x) => x.traceId === due.traceId).map((x) => x.event);
+  for (const event of [
+    "reminder.bound",
+    "turn.started",
+    "reminder.progress",
+    "turn.completed",
+    "reminder.result_saved",
+    "delivery.attempt",
+    "delivery.accepted",
+    "reminder.finished",
+  ])
+    assert.ok(chain.includes(event), event);
+  assert.equal(chain.filter((e) => e === "delivery.accepted").length, 1);
+  assert.ok(chain.indexOf("reminder.result_saved") < chain.indexOf("delivery.attempt"));
+  const cli = (...args: string[]) =>
+    spawnSync(process.execPath, ["dist/src/cli.js", "logs", ...args], { encoding: "utf8" }).stdout;
+  const byTimer = cli("--timer", "T-" + due.timerRef);
+  assert.match(byTimer, /reminder.saved/);
+  assert.match(byTimer, /reminder.finished/);
+  assert.doesNotMatch(cli("--trace", due.traceId), /reminder.saved/);
 });

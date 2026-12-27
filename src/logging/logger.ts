@@ -1,6 +1,7 @@
 import { formatLocalClock } from "../time/display-time.js";
 
 export interface Logger {
+  timer?(subject:string, message:string): void;
   info(message: string, meta?: Record<string, unknown>): void;
   warn(message: string, meta?: Record<string, unknown>): void;
   error(message: string, meta?: Record<string, unknown>): void;

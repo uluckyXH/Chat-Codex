@@ -6,13 +6,15 @@ import { defaultChatCodexHomeDir, resolveConfiguredUserPath } from "../runtime/u
 import { chatCodexVersion } from "../runtime/package-info.js";
 
 export function logDirectory(): string {
-  return resolveConfiguredUserPath(process.env.CHAT_CODEX_LOG_DIR ?? "") || path.join(defaultChatCodexHomeDir(), "logs");
+  return (
+    resolveConfiguredUserPath(process.env.CHAT_CODEX_LOG_DIR ?? "") || path.join(defaultChatCodexHomeDir(), "logs")
+  );
 }
 
-const trace = new AsyncLocalStorage<string>();
-export const currentTrace = () => (active ? trace.getStore() : undefined);
-export function withTrace<T>(action: () => T, id = randomBytes(5).toString("hex")): T {
-  return trace.run(id, action);
+const trace = new AsyncLocalStorage<{ id: string; timerRef?: string }>();
+export const currentTrace = () => (active ? trace.getStore()?.id : undefined);
+export function withTrace<T>(action: () => T, id = randomBytes(5).toString("hex"), timerRef?: string): T {
+  return trace.run({ id, timerRef }, action);
 }
 
 type Stage =
@@ -22,6 +24,21 @@ type Stage =
   | "runtime.fatal"
   | "runtime.failed"
   | "inbound"
+  | "reminder.capability"
+  | "reminder.guide"
+  | "reminder.tool"
+  | "reminder.pending"
+  | "reminder.saved"
+  | "reminder.rejected"
+  | "reminder.due"
+  | "reminder.waiting"
+  | "reminder.bound"
+  | "reminder.progress"
+  | "reminder.result_saved"
+  | "reminder.quiet"
+  | "reminder.finished"
+  | "reminder.recovered"
+  | "reminder.retry"
   | "weixin.context_cache_failed"
   | "queue.start"
   | "queue.failed"
@@ -47,6 +64,14 @@ type Stage =
   | "delivery.unknown"
   | "progress.suppressed";
 type Fields = {
+  timerRef?: string;
+  operation?: string;
+  state?: string;
+  phase?: string;
+  nextAt?: number;
+  dueAt?: number;
+  page?: number;
+  revision?: number;
   channelId?: string;
   route?: string;
   session?: string;
@@ -99,7 +124,8 @@ function failure(error: unknown) {
   if (error === undefined) return undefined;
   if (!(error instanceof Error)) return "unknown";
   const code = (error as NodeJS.ErrnoException).code;
-  if (code && /^(EACCES|ENOENT|EPERM|ECONNRESET|ETIMEDOUT|ENOSPC|EPIPE|ENOTFOUND|ECONNREFUSED)$/.test(code)) return code;
+  if (code && /^(EACCES|ENOENT|EPERM|ECONNRESET|ETIMEDOUT|ENOSPC|EPIPE|ENOTFOUND|ECONNREFUSED)$/.test(code))
+    return code;
   if (/time[ d]*out/i.test(error.message)) return "timeout";
   if (/empty response/i.test(error.message)) return "empty_body";
   if (error instanceof SyntaxError) return "invalid_data";
@@ -178,11 +204,24 @@ export class RuntimeEvents {
     if (this.closed || Date.now() < this.retryAt) return;
     try {
       const numbers: Record<string, number> = {};
-      for (const key of ["elapsedMs", "bytes", "count", "generation", "exitCode", "attempt", "code"] as const) {
+      for (const key of [
+        "elapsedMs",
+        "bytes",
+        "count",
+        "generation",
+        "exitCode",
+        "attempt",
+        "code",
+        "dueAt",
+        "nextAt",
+        "page",
+        "revision",
+      ] as const) {
         const n = data[key];
         if (typeof n === "number" && Number.isFinite(n)) numbers[key] = Math.round(n);
       }
-      const traceId = trace.getStore();
+      const traceId = trace.getStore()?.id;
+      const timerRef = data.timerRef ?? trace.getStore()?.timerRef;
       const line =
         JSON.stringify({
           schemaVersion: 1,
@@ -194,6 +233,28 @@ export class RuntimeEvents {
           ...(event === "runtime.start"
             ? { version: chatCodexVersion(), node: process.version, platform: process.platform }
             : {}),
+          timerRef: typeof timerRef === "string" && /^[0-9a-f]{10}$/.test(timerRef) ? timerRef : undefined,
+          operation:
+            typeof data.operation === "string" &&
+            /^(context|list|create|replace|move_once|snooze|skip|pause|resume|cancel|undo|confirm|discard|retry|acknowledge)$/.test(
+              data.operation,
+            )
+              ? data.operation
+              : undefined,
+          state:
+            typeof data.state === "string" &&
+            /^(native|cli|unknown|unavailable|accepted|rejected|pending|queued|running|ready|sending|sent|failed|cancelled|missed|quiet|storage_error)$/.test(
+              data.state,
+            )
+              ? data.state
+              : undefined,
+          phase:
+            typeof data.phase === "string" &&
+            /^(start|end|commentary|approval|question|retry|model|delivery|binding|expired|overlap|permissions|cancelled|timeout|inbound|authorized|unconfirmed|rate_limit|login|revoked)$/.test(
+              data.phase,
+            )
+              ? data.phase
+              : undefined,
           channel: data.channelId?.match(/^(weixin|feishu|terminal|mock)(?:-|$)/)?.[1],
           route: this.anonymous(data.route),
           session: this.anonymous(data.session),
@@ -212,7 +273,10 @@ export class RuntimeEvents {
             : {}),
         }) + "\n";
       this.buffer.push(line);
-      if (this.buffer.length >= 32 || /^(runtime\.|turn\.|codex\.|queue\.|delivery\.|interaction\.)/.test(event)) {
+      if (
+        this.buffer.length >= 32 ||
+        /^(runtime\.|turn\.|codex\.|queue\.|delivery\.|interaction\.|reminder\.)/.test(event)
+      ) {
         this.flush();
       } else {
         this.timer ??= setTimeout(() => this.flush(), 250).unref();

@@ -6,12 +6,13 @@ export function showLogs(args: string[]): void {
   const dir = logDirectory();
   if (
     args.length > 2 ||
-    (!["--trace", "--tail"].includes(mode) && value !== undefined) ||
+    (!["--trace", "--tail", "--timer"].includes(mode) && value !== undefined) ||
+    (mode === "--timer" && value !== undefined && !/^(?:T-)?[0-9a-f]{4,10}$/i.test(value)) ||
     (mode === "--trace" && !/^[0-9a-f]{4,10}$/i.test(value ?? "")) ||
     (mode === "--tail" && !/^(?:[1-9]\d{0,2}|1000)$/.test(value ?? "100")) ||
-    !["--path", "--last", "--trace", "--tail"].includes(mode)
+    !["--path", "--last", "--trace", "--tail", "--timer"].includes(mode)
   ) {
-    throw new Error("用法 chat-codex logs [--path | --last | --trace 编号 | --tail 1-1000]");
+    throw new Error("用法 chat-codex logs [--path | --last | --timer [任务编号] | --trace 编号 | --tail 1-1000]");
   }
   if (mode === "--path") {
     console.log(dir);
@@ -40,11 +41,26 @@ export function showLogs(args: string[]): void {
       try {
         const row = JSON.parse(line);
         if (row.schemaVersion !== 1 || row.runId !== f.runId || typeof row.event !== "string") continue;
+        if (
+          mode === "--timer" &&
+          (value
+            ? !String(row.timerRef ?? "").startsWith(value.replace(/^T-/i, "").toLowerCase())
+            : !row.timerRef && !row.event.startsWith("reminder."))
+        )
+          continue;
         if (mode === "--trace" && !String(row.traceId ?? "").startsWith(value!.toLowerCase())) continue;
         if (/^runtime\.(stop|fatal|failed)$/.test(row.event)) ended = true;
         const info = Object.entries(row).filter(([k]) => !["ts", "runId", "event", "seq", "schemaVersion"].includes(k));
         rows.push(
-          [new Date(row.ts).toLocaleString(), row.runId.slice(0, 8), row.event, ...info.map(([k, v]) => `${k}=${v}`)]
+          [
+            new Date(row.ts).toLocaleString(),
+            row.runId.slice(0, 8),
+            row.event,
+            ...info.map(
+              ([k, v]) =>
+                `${k}=${(k === "nextAt" || k === "dueAt") && typeof v === "number" ? new Date(v).toLocaleString() : v}`,
+            ),
+          ]
             .join(" ")
             .replace(/[\u0000-\u001f\u007f-\u009f]/g, ""),
         );

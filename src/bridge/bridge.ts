@@ -292,6 +292,7 @@ export class Bridge {
           ...options.reminders,
           codex: this.codex,
           scheduler: this.turnScheduler,
+          delivery:this.delivery,
           state: this.state,
           channels: this.channels,
           logger: this.logger,
@@ -1099,8 +1100,7 @@ export class Bridge {
     return this.compactStateForRoute(routeKey).type === "running";
   }
 
-  private progressModeFor(routeKey: string): ProgressDeliveryMode {
-    const policy = this.deliveryPolicyFor(this.routeMessages.get(routeKey));
+  private progressModeFor(routeKey: string, policy = this.deliveryPolicyFor(this.routeMessages.get(routeKey))): ProgressDeliveryMode {
     const explicit = policy.persistProgressMode ? this.state.getRouteProgressMode(routeKey) : this.routeProgressModes.get(routeKey);
     if (isProgressDeliveryMode(explicit) && isProgressModeAllowedByPolicy(explicit, policy)) return explicit;
     const policyDefault = policy.defaultProgressMode;
@@ -1144,7 +1144,7 @@ export class Bridge {
     kind: CodexProgressKind | undefined,
   ): boolean {
     if (policy.progress === "suppress") return false;
-    const mode = this.progressModeFor(routeKey);
+    const mode = this.progressModeFor(routeKey, policy);
     if (mode === "silent") return false;
     if (mode === "realtime") return policy.realtimeProgress !== "suppress";
     if (mode === "tools") return false;
@@ -1154,12 +1154,12 @@ export class Bridge {
   private isRealtimeProgressWithPolicy(policy: ChannelDeliveryPolicy, routeKey: string): boolean {
     if (policy.progress === "suppress") return false;
     if (policy.realtimeProgress === "suppress") return false;
-    return this.progressModeFor(routeKey) === "realtime";
+    return this.progressModeFor(routeKey, policy) === "realtime";
   }
 
   private shouldDeliverCommentaryWithPolicy(policy: ChannelDeliveryPolicy, routeKey: string): boolean {
     if (policy.progress === "suppress") return false;
-    const mode = this.progressModeFor(routeKey);
+    const mode = this.progressModeFor(routeKey, policy);
     if (this.collaborationModeForRoute(routeKey) === "plan") return true;
     if (mode === "silent") return false;
     if (mode === "realtime") return policy.realtimeProgress !== "suppress";
@@ -1170,12 +1170,12 @@ export class Bridge {
   private isRealtimeCommentaryWithPolicy(policy: ChannelDeliveryPolicy, routeKey: string): boolean {
     if (policy.progress === "suppress") return false;
     if (policy.realtimeProgress === "suppress") return false;
-    return this.progressModeFor(routeKey) === "realtime";
+    return this.progressModeFor(routeKey, policy) === "realtime";
   }
 
   private shouldDeliverToolProgressWithPolicy(policy: ChannelDeliveryPolicy, routeKey: string): boolean {
     if (policy.progress === "commentary" || policy.toolProgress !== "send") return false;
-    const mode = this.progressModeFor(routeKey);
+    const mode = this.progressModeFor(routeKey, policy);
     if (mode === "silent") return false;
     return mode === "tools" || mode === "detailed" || (mode === "realtime" && policy.realtimeProgress !== "suppress");
   }

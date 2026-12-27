@@ -11,7 +11,7 @@ import { inboundContextLines, receiptContextLines, type TranscriptReceipt } from
 import type { CodexCliStatus, CodexRunPolicy } from "../../codex/codex-cli.js";
 export { RuntimeLogView } from "./runtime-view.js";
 
-export type RuntimeLogKind = "system" | "inbound" | "quote" | "outbound" | "progress" | "commentary" | "media" | "warn" | "error";
+export type RuntimeLogKind = "timer" | "system" | "inbound" | "quote" | "outbound" | "progress" | "commentary" | "media" | "warn" | "error";
 
 export interface RuntimeLogEntry {
   id: number;
@@ -117,6 +117,10 @@ export class RuntimeTuiTranscriptSink implements TranscriptSink {
 
 export class RuntimeTuiLogger implements Logger {
   constructor(private readonly store: RuntimeLogStore) {}
+
+  timer(subject:string, message:string) {
+    this.store.add("timer",subject,message);
+  }
 
   info(message: string, meta?: Record<string, unknown>): void {
     this.store.add("system", "INFO", formatLogMessage(message, meta));

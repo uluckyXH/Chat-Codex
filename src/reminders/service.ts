@@ -1,3 +1,6 @@
+import { AsyncResource } from "node:async_hooks";
+import type { BridgeDelivery } from "../bridge/delivery.js";
+import { TimerDiagnostics } from "./diagnostics.js";
 import type { TurnScheduler } from "../bridge/turn-scheduler.js";
 import type { ChannelRegistry } from "../channels/registry.js";
 import type { CodexAdapter, CodexSession, ReminderTurn } from "../codex/types.js";
@@ -41,6 +44,7 @@ interface Options extends ReminderConfig {
   channels: ChannelRegistry;
   state: MemoryStateStore;
   scheduler: TurnScheduler;
+  delivery: BridgeDelivery;
   inChat: RunInChat;
   cwd: string;
   codex: CodexAdapter;
@@ -64,7 +68,8 @@ export class ReminderService {
   private readonly lifetime = new AbortController();
   private readonly actors = new WeakMap<ChannelMessage, Actor>();
   private readonly guide: TimerGuide;
-  private readonly notified = new Set<string>();
+  private readonly notified = new Map<string, string>();
+  readonly logs: TimerDiagnostics;
   private readonly generation = new Map<string, number>();
   readonly engine: ReminderEngine;
 
@@ -72,7 +77,10 @@ export class ReminderService {
     this.now = options.now ?? Date.now;
     this.zone = options.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     this.store = new ReminderStore(options.file);
-    this.manager = new ReminderManager(this.store, this.now);
+    this.logs = new TimerDiagnostics(options.logger, this.now);
+    this.manager = new ReminderManager(this.store, this.now, (job, action, pending) =>
+      this.logs.saved(job, action, pending),
+    );
     this.commands = new ReminderCommands(this.manager);
     this.guide = new TimerGuide(this.store, options.codex.reminderScope?.() ?? "default");
     this.engine = new ReminderEngine({
@@ -86,12 +94,7 @@ export class ReminderService {
       send: (run, guard) => this.deliver(run, guard),
       failureNotice: (run) =>
         ["【Chat-Codex · 定时任务未完成】", run.note, "发 /timer 查看记录，确认后可重新安排。"].join("\n"),
-      report: (state, run) => {
-        const meta = { id: run?.id, channel: run?.job.destination.channelId, state, reason: run?.note };
-        if (state === "storage_error" || state === "unknown" || state === "failed")
-          options.logger.warn("定时任务需要核对", meta);
-        else if (state !== "ready") options.logger.info("定时任务", meta);
-      },
+      report: (stage, run) => this.logs.report(stage, run),
     });
     options.codex.enableReminderTool!({
       enrolled: (id) => this.guide.state(id) === "native",
@@ -191,7 +194,12 @@ export class ReminderService {
         ? { ref: requestKey("card:" + uuid).slice(0, 24), recurring: run.job.rule.kind !== "once" }
         : undefined;
     if (card) this.store.action("card:" + card.ref, run.id, this.now() + 7 * 86400_000);
-    return channel.sendText(targetFor(d), run.pages[run.page], { scheduled: { uuid, card }, beforeSend });
+    return this.options.delivery.deliverText(
+      targetFor(d),
+      run.pages[run.page],
+      { scheduled: { uuid, card }, beforeSend },
+      run.page + 1,
+    );
   }
 
   private card(channel: string, action: Parameters<ReminderCardHandler>[0]) {
@@ -240,7 +248,7 @@ export class ReminderService {
     }
   }
 
-  private exchange(actor: Actor, signal: AbortSignal, valid = () => true): Exchange {
+  private exchange(actor: Actor, signal: AbortSignal, valid: () => boolean, session: string, mode: string): Exchange {
     const d = actor.destination;
     const exchange: Exchange = {
       invoke: (args) => {
@@ -249,6 +257,8 @@ export class ReminderService {
             !signal.aborted && valid() && actor.canManage && this.authorize(d),
             "会话或授权已变化，请在原聊天中重新设置。私人提醒请在已配对私聊中设置。",
           );
+          const requested = (args as { action?: unknown } | null)?.action;
+          this.logs.tool(session, mode, typeof requested === "string" ? requested : "");
           const result = this.manager.manage(actor, args);
           const action = (args as { action: string }).action;
           if (action === "list") exchange.listed = true;
@@ -260,11 +270,14 @@ export class ReminderService {
           exchange.error = undefined;
           return { success: true, text: result.ref || result.confirmation ? JSON.stringify(result) : result.message };
         } catch (e) {
+          this.logs.rejected(session, e);
           exchange.error = safeHint(e);
           return { success: false, text: exchange.error };
         }
       },
     };
+    // RPC events arrive on the connection context, independent of the initiating inbound event.
+    exchange.invoke = AsyncResource.bind(exchange.invoke);
     return exchange;
   }
 
@@ -274,19 +287,17 @@ export class ReminderService {
     const mode =
       this.options.codex.reminderCapability?.(session.id) ??
       (this.options.codex.hasReminderTool?.(session.id) ? "native" : "cli");
-    if (mode === "unavailable" || mode === "unknown") {
-      if (!this.notified.has(session.id)) {
-        this.notified.add(session.id);
-        this.options.logger.warn("旧会话的定时工具暂不可用，普通聊天不受影响。可发 /timer 查看记录。");
-      }
-      return;
+    if (this.notified.get(session.id) !== mode) {
+      this.notified.set(session.id, mode);
+      this.logs.capability(session.id, mode);
     }
+    if (mode === "unavailable" || mode === "unknown") return;
     const generation = this.generation.get(m.routeKey);
     const valid = () =>
       !this.lifetime.signal.aborted &&
       generation === this.generation.get(m.routeKey) &&
       this.options.state.getBinding(m.routeKey)?.sessionId === session.id;
-    const exchange = this.exchange({ ...actor, cwd: session.cwd }, signal, valid);
+    const exchange = this.exchange({ ...actor, cwd: session.cwd }, signal, valid, session.id, mode);
     if (mode === "cli" && !actor.quoted && !m.attachments?.length && !m.text?.trim().startsWith("/")) {
       const update = (fn: () => void) => {
         if (this.lifetime.signal.aborted) return;
@@ -303,8 +314,13 @@ export class ReminderService {
         });
         return guide;
       };
-      exchange.accepted = () => update(() => this.guide.resolve(session.id, actor.requestId, true));
-      exchange.rejected = () => update(() => this.guide.resolve(session.id, actor.requestId, false));
+      const finish = (accepted: boolean) =>
+        update(() => {
+          this.guide.resolve(session.id, actor.requestId, accepted);
+          this.logs.guide(session.id, accepted);
+        });
+      exchange.accepted = () => finish(true);
+      exchange.rejected = () => finish(false);
     }
     return exchange;
   }
@@ -385,6 +401,7 @@ export class ReminderService {
       }
       return "发 /timer 查看任务。" + timerHint;
     } catch (e) {
+      this.logs.rejected(this.options.state.getBinding(m.routeKey)?.sessionId, e);
       return safeHint(e);
     }
   }

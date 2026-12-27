@@ -240,6 +240,7 @@ export class BridgeRouteQueue {
       };
       signal.addEventListener("abort", onAbort, { once: true });
       try {
+        this.reminders?.logs.bound(run,id);
         const text = await this.runTurn(
           scheduledContext(run),
           targetFor(run.job.destination),
@@ -467,6 +468,7 @@ export class BridgeRouteQueue {
     let finalText = "";
     let finalPlanText = "";
     let lastCommentary: CommentaryDeliveryResult | undefined;
+    const started=Date.now();
     let turnFailed = false;
     let currentTurnStartedAt: string | undefined;
     const prepared = !scheduled && this.preparePrompt ? this.preparePrompt(message, prompt, sendFile) : prompt;
@@ -510,6 +512,7 @@ export class BridgeRouteQueue {
         }
         if (!scheduled.run.turn || scheduled.run.turn !== event.turnId) continue;
         scheduled.check();
+        this.reminders?.logs.event(scheduled.run,event,started);
         if (event.type === "turn.completed") complete = true;
       }
       if (

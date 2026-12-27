@@ -1,3 +1,4 @@
+import { withRunTrace } from "./diagnostics.js";
 import type { TurnScheduler } from "../bridge/turn-scheduler.js";
 import { ChannelDeliveryUnknownError, type SendResult } from "../protocol/channel.js";
 import { requireInput, TimerInputError } from "./calendar.js";
@@ -61,12 +62,14 @@ export class ReminderEngine {
         if (!store.valid(run)) controller.abort();
       }
       while (this.active.size < 2) {
-        const run = store.claim(now());
+        const run = store.claim(now(), undefined, (ended) =>
+          withRunTrace(ended, () => report(ended.state === "unknown" ? "recovered" : ended.state, ended)),
+        );
         if (!run) break;
         const controller = new AbortController();
         const lease: Lease = { run, controller, done: Promise.resolve() };
         this.active.add(lease);
-        lease.done = this.process(run, controller)
+        lease.done = withRunTrace(run, () => this.process(run, controller))
           .catch(() => report("storage_error"))
           .finally(() => {
             this.active.delete(lease);
@@ -85,6 +88,7 @@ export class ReminderEngine {
   private async process(run: Run, controller: AbortController) {
     const { store, authorize, now, report } = this.options;
     const from = run.state;
+    if (from === "running" && !run.waiting) report("due", run);
     const { signal } = controller;
     const heartbeat = setInterval(() => {
       try {
@@ -133,6 +137,7 @@ export class ReminderEngine {
       } else {
         while (run.page < run.pages.length) {
           guard();
+          report("sending", run);
           const result = await this.options.send(run, guard);
           if (!result.serverMessageId) {
             run.clientReceipt = result.messageId;
@@ -190,6 +195,8 @@ export class ReminderEngine {
       clearInterval(heartbeat);
     }
     if (store.update(run, from, run.state === "ready" ? now() : null)) report(run.state, run);
+    else if (store.run(run.id)?.state === "cancelled")
+      report("cancelled", { ...run, state: "cancelled", note: "任务已取消或变更" });
   }
 }
 

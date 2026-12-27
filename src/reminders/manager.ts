@@ -232,7 +232,24 @@ export class ReminderManager {
   constructor(
     readonly store: ReminderStore,
     readonly now = Date.now,
+    private readonly onChange?: (job: Job, operation: string, pending: boolean) => void,
   ) {}
+
+  /** Record only durable changes. A duplicate never enters the transaction body. */
+  private write(owner: string, requestId: string, now: number, fn: (set: (change: Change) => void) => Result) {
+    let changed: Change | undefined;
+    const saved = this.store.writeOnce(owner, requestId, now, () =>
+      fn((change) => {
+        changed = change;
+      }),
+    );
+    try {
+      if (changed) this.onChange?.(changed.job, changed.action, !!saved.confirmation);
+    } catch {
+      /* A failed diagnostic cannot invalidate a committed receipt. */
+    }
+    return saved;
+  }
 
   list(actor: Actor) {
     requireInput(actor.canManage, "本群提醒需由管理员操作。私人提醒请在已配对的私聊里创建。");
@@ -278,7 +295,7 @@ export class ReminderManager {
     if (a.action === "list") return { message: JSON.stringify(this.describe(actor)) };
     requireInput(actor.requestId, "消息缺少标识，请重新发送。");
     const now = this.now();
-    return this.store.writeOnce(owner, actor.requestId, now, () => {
+    return this.write(owner, actor.requestId, now, (record) => {
       let change: Change;
       if (a.action === "create") {
         requireInput(!a.id && !a.revision, "创建新任务时请不要指定旧编号。");
@@ -305,6 +322,7 @@ export class ReminderManager {
               (a.kind === "after" && j.rule.kind === "once" && Math.abs((j.next ?? 0) - job.next!) < 5000)),
         );
         if (duplicate && !approved) {
+          record({ job, action: "create" });
           return this.propose(owner, { job, action: "create" }, "已有相似任务。确认再建一条吗？", now);
         }
         change = { job, action: "create" };
@@ -331,6 +349,7 @@ export class ReminderManager {
         job.updated = now;
         change = { job, previous, action: String(a.action) };
       }
+      record(change);
       if (!approved && actor.quoted) return this.propose(owner, change, "这条消息包含引用，请确认操作。", now);
       if (
         !approved &&
@@ -361,11 +380,12 @@ export class ReminderManager {
     const owner = ownerKey(actor.destination);
     const now = this.now();
     requireInput(actor.canManage, "无法管理该任务。");
-    return this.store.writeOnce(owner, actor.requestId, now, () => {
+    return this.write(owner, actor.requestId, now, (record) => {
       const draft = this.store.drafts(owner, now).find((d) => d.id === id);
       requireInput(draft, "操作已失效，发 /timer 查看当前提醒。");
       const { job, previous } = draft.change;
       this.store.removeDraft(owner, id);
+      record(discard ? { ...draft.change, action: "discard" } : draft.change);
       if (discard) return { message: "已放弃，原有任务未变。" };
       const current = this.store.get(job.id);
       requireInput(

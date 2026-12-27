@@ -88,7 +88,7 @@ const server = http.createServer(async (req, res) => {
   res.end(
     [
       { type: "response.created", response: { id } },
-      ...(scenario === "summaries" ? summaries.map((text, index) => ({
+      ...(["summaries","timer-fired"].includes(scenario) ? summaries.map((text, index) => ({
         type: "response.output_item.done",
         item: index === 0
           ? { type: "reasoning", id: "rs_demo", summary: [{ type: "summary_text", text }] }
@@ -375,6 +375,7 @@ async function scheduledWeixin() {
   try {
     await second.start();
     await until(() => sent.length === 2, "scheduled result");
+    assert.equal(sent.length,2,"Weixin stays silent through scheduled commentary after restart");
     assert.equal(sent[1].item_list[0].text_item.text, "done-timer-fired");
     assert.equal(sent[1].to_user_id, "peer");
     assert.equal(sent[1].context_token, "test_weixin_context");
