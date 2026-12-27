@@ -10,6 +10,7 @@ export interface EngineOptions extends Worker {
   authorize(destination: Destination): boolean;
   pages(run: Run, text: string): string[];
   send(run: Run, beforeSend: () => void): Promise<SendResult>;
+  failureNotice?(run: Run): string;
   report(state: string, run?: Run): void;
   finish?(run: Run): void;
 }
@@ -129,7 +130,7 @@ export class ReminderEngine {
           run.page++;
           if (run.page < run.pages.length) checkpoint();
         }
-        if (run.page === run.pages.length) run.state = "sent";
+        if (run.page === run.pages.length) run.state = run.diagnostic ? "failed" : "sent";
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
@@ -139,11 +140,18 @@ export class ReminderEngine {
       else if (error instanceof TimerInputError) run.note = message;
       else if (from === "running") run.note = "Codex 执行失败，未获得最终结果";
       else if (/\bret=-2\b/.test(message)) {
-        run.note = "微信拒绝发送，等待新消息";
-        run.retryOnInbound = true;
+        run.retryOnInbound = !run.retryAttempted;
+        run.note = run.retryOnInbound ? "微信拒绝发送，等待新消息" : "微信再次拒绝，请稍后手动补发";
       } else if (/未登录|登录失效|(?:ret|errcode)=-14\b/.test(message)) run.note = "请重新登录渠道";
       else if (/45009|45011|45047|45048|429/.test(message)) run.note = "渠道限流，稍后可补发";
       else run.note = "渠道发送失败，可核对后补发";
+      if (from === "running" && run.state === "failed" && this.options.failureNotice && store.valid(run) &&
+          authorize(run.job.destination)) {
+        // A separate, explicitly labelled failure notice, never the saved prompt.
+        run.diagnostic = true;
+        run.pages = this.options.pages(run,this.options.failureNotice(run));
+        run.state = "ready";
+      }
     } finally {
       clearTimeout(timeout);
       clearInterval(heartbeat);
@@ -158,6 +166,6 @@ export function resend(store: ReminderStore, run: Run, now: number, confirmed = 
   requireInput(store.valid(run) && run.page < run.pages.length && (run.state === "failed" || run.state === "unknown"),
     "没有可补发的结果，请发 /timer 核对。");
   requireInput(confirmed || run.state !== "unknown","送达情况未知，可能重复。核对后发 /timer retry "+run.id+" confirm 补发。");
-  const next: Run = {...run,state:"ready",note:undefined,retryOnInbound:false};
+  const next: Run = {...run,state:"ready",note:run.diagnostic ? "执行失败" : undefined,retryOnInbound:false,retryAttempted:true};
   requireInput(store.update(next,run.state,now),"记录已变化，请重新查看。");
 }

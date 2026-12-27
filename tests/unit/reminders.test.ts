@@ -325,3 +325,15 @@ test("timed approval and multi-question answers cannot resolve another owner's i
   await ui.resolve(job.destination,"answer",ref,"1，2");
   assert.deepEqual(JSON.parse(JSON.stringify(response)),{answers:{format:{answers:["short"]},style:{answers:["detailed"]}}});
 });
+
+test("quoted changes require confirmation and clarification retains the original trusted clock",()=>{
+  const store=new ReminderStore(":memory:");
+  try{
+    const manager = new ReminderManager(store,()=>anchor+30000);
+    const request={...actor("quoted"),quoted:true,acceptedAt:anchor+30000,priorAt:anchor};
+    const draft=manager.manage(request,{action:"create",kind:"after",seconds:180,anchor:"prior",instruction:"喝水"});
+    assert.equal(store.list().length,0);
+    manager.confirm(actor("ok"),draft.confirmation!);
+    assert.equal(store.list()[0].next,anchor+180000);
+  }finally{store.close();}
+});

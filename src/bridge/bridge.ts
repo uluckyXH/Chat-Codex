@@ -666,7 +666,7 @@ export class Bridge {
       const answer = hasInboundMedia ? "请单独发送 /timer，附件未处理。"
         : this.reminders ? await this.reminders.command(message,command.args)
         : "定时服务未启用。请使用支持 node:sqlite 的 Node.js 和 Codex app-server 启动。";
-      await this.delivery.sendFinal(target,answer);
+      if (!await this.reminders?.offerReceipt(message,answer)) await this.delivery.sendFinal(target,answer);
       return;
     }
     if (command?.name === "retry") {
@@ -762,7 +762,7 @@ export class Bridge {
       const result = await this.reminders.route(message,separate);
       if (this.stopping) return;
       if (result?.text) {
-        await this.delivery.sendFinal(target,result.text);
+        if (!await this.reminders.offerReceipt(message,result.text)) await this.delivery.sendFinal(target,result.text);
         if (!result.remaining) return;
         text = result.remaining;
       }

@@ -14,6 +14,7 @@ export interface Destination {
   actor: string;
   pairing: string;
   login: string;
+  platform?: "weixin" | "feishu";
 }
 
 export function ownerKey(d: Destination): string {
@@ -49,6 +50,8 @@ export interface Run {
   previous?: string;
   clientReceipt?: string;
   retryOnInbound?: boolean;
+  retryAttempted?: boolean;
+  diagnostic?: boolean;
   acknowledged?: boolean;
 }
 
@@ -163,6 +166,15 @@ export class ReminderStore {
   }
 
   run(id: string) { return decode<Run>(this.db.prepare("SELECT data FROM runs WHERE id=?").get(id)); }
+
+  rejected(owner: string, now: number) {
+    const row = this.db.prepare(`SELECT runs.data FROM runs JOIN jobs ON jobs.id = runs.job
+      WHERE jobs.owner=? AND runs.state='failed' AND runs.due>=?
+      AND runs.revision=json_extract(jobs.data,'$.revision')
+      AND json_extract(runs.data,'$.retryOnInbound')=1 ORDER BY runs.due DESC LIMIT 1`)
+      .get(owner,now-86400_000);
+    return decode<Run>(row);
+  }
 
   baseline(job: Job) {
     const row = this.db.prepare("SELECT data FROM runs WHERE job=? AND revision=? AND state='sent' ORDER BY due DESC LIMIT 1")

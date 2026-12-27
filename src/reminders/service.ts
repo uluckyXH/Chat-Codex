@@ -55,6 +55,7 @@ export interface Exchange extends ReminderTurn {
   change?: Result;
   error?: string;
   listed?: boolean;
+  compound?: boolean;
 }
 
 export class ReminderService {
@@ -89,8 +90,8 @@ export class ReminderService {
       send:(run,guard)=>this.deliver(run,guard),
       interact:(run,client,event,signal)=>this.interactions.offer(options.channels.require(run.job.destination.channelId),run,client,event,signal),
       finish:run=>this.interactions.clear(run),
+      failureNotice:run=>["【Chat-Codex · 定时任务未完成】",run.note,"发 /timer 查看记录，确认后可重新安排。"].join("\n"),
       report:(state,run)=>{
-        if (run?.retryOnInbound) this.store.action("rejected:"+ownerKey(run.job.destination),run.id,this.now()+86400_000);
         const meta = {id:run?.id,channel:run?.job.destination.channelId,state,reason:run?.note};
         if (state === "storage_error" || state === "unknown" || state === "failed") options.logger.warn("定时任务需要核对",meta);
         else if (state !== "ready") options.logger.info("定时任务",meta);
@@ -136,22 +137,18 @@ export class ReminderService {
     const login = channels.get(m.channelId)?.reminderIdentity?.(m.accountId);
     if (!pairing || !login) return;
     const destination: Destination = {channelId:m.channelId,accountId:m.accountId,routeKey:m.routeKey,
-      kind:m.conversation.kind,conversationId:m.conversation.id,actor:m.sender.id,pairing,login};
+      kind:m.conversation.kind,conversationId:m.conversation.id,actor:m.sender.id,pairing,login,
+      platform:channels.get(m.channelId)?.groupPolicy === "feishu" ? "feishu":"weixin"};
     const binding = state.getBinding(m.routeKey);
-    const actor = {destination,requestId:requestKey(m.id),zone:this.zone,canManage:this.authorize(destination),
+    const actor = {destination,requestId:requestKey(m.id),zone:this.zone,canManage:this.authorize(destination),quoted:!!m.quotedMessage,
       acceptedAt:this.options.now ? this.now() : this.now()-Math.max(0,Math.round(performance.now()-(m.receivedAt ?? performance.now()))),
       cwd:(binding && state.getSession(binding.sessionId)?.session.cwd) || cwd};
     this.actors.set(m,actor);
     if (!actor.canManage) return;
     // Only explicit rejections qualify. Never automatically replay an uncertain delivery.
-    const rejected = this.store.lookup<string>("rejected:"+ownerKey(destination),this.now());
-    if (rejected) {
-      this.store.atomic(()=>{
-        const run = this.store.run(rejected);
-        if (run?.retryOnInbound && this.store.valid(run) && run.state === "failed" &&
-            ownerKey(run.job.destination) === ownerKey(destination)) resend(this.store,run,this.now());
-        this.store.action("rejected:"+ownerKey(destination),null,0);
-      });
+    const run = this.store.rejected(ownerKey(destination),this.now());
+    if (run && this.store.valid(run)) {
+      resend(this.store,run,this.now());
       this.engine.wake();
     }
   }
@@ -161,7 +158,7 @@ export class ReminderService {
     const channel = this.options.channels.require(d.channelId);
     beforeSend();
     const uuid = requestKey(`page:${run.id}:${run.page}`).slice(0,32);
-    const card = channel.onReminderAction && run.page + 1 === run.pages.length ?
+    const card = !run.diagnostic && channel.onReminderAction && run.page + 1 === run.pages.length ?
       {ref:requestKey("card:"+uuid).slice(0,24),recurring:run.job.rule.kind !== "once"} : undefined;
     if (card) this.store.action("card:"+card.ref,run.id,this.now()+7*86400_000);
     return channel.sendText(targetFor(d),run.pages[run.page],{scheduled:{uuid,card},beforeSend});
@@ -207,6 +204,7 @@ export class ReminderService {
           const result = this.manager.manage(actor,args);
           if ((args as {action:string}).action === "list") exchange.listed = true;
           else {
+            exchange.compound ??= (args as {compound?:boolean}).compound === true;
             exchange.change = result;
             this.engine.wake();
           }
@@ -231,6 +229,39 @@ export class ReminderService {
 
   steering(routeKey: string) {
     this.generation.set(routeKey,(this.generation.get(routeKey) ?? 0)+1);
+  }
+
+  /** Feishu keeps command arguments server-side. The adapter checks operator, message and chat. */
+  async offerReceipt(m: ChannelMessage, text: string) {
+    const actor = this.actors.get(m);
+    const channel = this.options.channels.get(m.channelId);
+    if (!actor || !channel?.sendControls || this.lifetime.signal.aborted) return false;
+    const d = actor.destination;
+    const result = this.store.receipt(ownerKey(d),actor.requestId);
+    if (!result || result.message !== text || (!result.ref && !result.confirmation)) return false;
+    const target = targetFor(d);
+    const beforeSend = ()=>requireInput(this.authorize(d),"聊天授权已变化。");
+    const draft = result.confirmation;
+    try {
+      return await channel.sendControls(target,{
+        title:draft ? "定时任务 · 请确认" : "定时任务",
+        body:text,labels:draft ? ["确认","放弃"] : ["查看我的提醒"],beforeSend,
+        invoke:index=>{
+          try {
+            beforeSend();
+            const binding = this.options.state.getBinding(m.routeKey);
+            const current = {...actor,acceptedAt:this.now(),requestId:"button:"+actor.requestId,
+              cwd:(binding && this.options.state.getSession(binding.sessionId)?.session.cwd) || this.options.cwd};
+            const reply = draft ? this.manager.confirm(current,draft,index===1).message : this.commands.list(current);
+            this.engine.wake();
+            void this.options.channels.sendText(target,reply,{beforeSend}).catch(()=>
+              this.options.logger.warn("定时任务回执未确认，请发 /timer 核对。"));
+          } catch (error) {return safeHint(error);}
+        },
+      });
+    } catch {
+      return false;
+    }
   }
 
   async command(m: ChannelMessage, args: string[]): Promise<string> {
@@ -277,7 +308,7 @@ export class ReminderService {
     const signal = AbortSignal.any([this.lifetime.signal,AbortSignal.timeout(90_000)]);
     const question = "ask:"+owner;
     const prior = this.store.lookup<{message:string;question:string;acceptedAt:number}>(question,this.now());
-    const turn = this.exchange(actor,signal);
+    const turn = this.exchange({...actor,priorAt:prior?.acceptedAt},signal);
     try {
       requireInput(this.authorize(actor.destination),"聊天授权已变化。");
       const output = await isolatedTurn(this.options.codex.reminderClient!("route"),{

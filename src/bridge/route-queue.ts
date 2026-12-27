@@ -450,7 +450,12 @@ export class BridgeRouteQueue {
           await this.progressDelivery.flushRoute(message.routeKey);
           await this.commentaryDelivery.flushRoute(message.routeKey);
           if (reminders?.change || reminders?.error) {
-            if (!signal.aborted) await this.delivery.sendFinal(target,reminders.change?.message ?? reminders.error!);
+            if (!signal.aborted) {
+              const receipt = reminders.change?.message ?? reminders.error!;
+              const answer = !turnFailed && reminders.change && reminders.compound ? composeFinalAnswer(finalPlanText,finalText) : "";
+              const messageText = answer ? receipt+"\n\n"+answer : receipt;
+              if (!await this.reminders?.offerReceipt(message,messageText)) await this.delivery.sendFinal(target,messageText);
+            }
             return;
           }
           const composedFinalText = composeFinalAnswer(finalPlanText, finalText);

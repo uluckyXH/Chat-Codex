@@ -79,7 +79,7 @@ export async function execute(worker: Worker, run: Run, signal: AbortSignal, che
     input:{
       instruction:job.instruction, scheduledFor:new Date(run.due).toISOString(),
       startedAt:new Date(worker.now()).toISOString(), timeZone:job.zone,
-      channel:job.destination.kind, condition:job.condition, previousResult:run.previous,
+      channel:[job.destination.platform,job.destination.kind].filter(Boolean).join(" "), condition:job.condition, previousResult:run.previous,
     },
     async onEvent(event) {
       if (event.type === "turn.started") {

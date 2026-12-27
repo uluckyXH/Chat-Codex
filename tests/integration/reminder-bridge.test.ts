@@ -219,3 +219,107 @@ test("local operator can pause/resume with the same revision checks as chat",asy
   await f.restart(180000);
   assert.deepEqual(f.model.roles,["reminder"]);
 });
+
+import { FeishuAdapter } from "../../src/channels/feishu/feishu-adapter.js";
+import { FakeFeishuTransportFactory, sampleFeishuTextEvent } from "../helpers/feishu-fakes.js";
+
+test("Feishu project confirmation is an owner-bound card, followed by a new scheduled card to the original chat",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"feishu-timer-"));
+  const factory = new FakeFeishuTransportFactory();
+  const channel = new FeishuAdapter({accountId:"work",appId:"cli_1234567890abcdef",appSecret:"fixture",transportFactory:factory});
+  const state = new MemoryStateStore();
+  const routeKey="feishu:work:direct:oc_direct";
+  state.trustRoute({routeKey,accountId:"work",channelId:"feishu",conversationKind:"direct",conversationId:"oc_direct",
+    trustedBySenderId:"ou_user",trustedAt:date,trustMethod:"pairing_code",createdAt:date,updatedAt:date});
+  const model=new Model();
+  const clock={time:then};
+  const options={channel,state,codex:model,cwd:dir,reminders:{file:path.join(dir,"timers.sqlite"),now:()=>clock.time}};
+  let bridge = new Bridge(options);
+  t.after(async()=>{await bridge.stop();fs.rmSync(dir,{recursive:true,force:true});});
+  model.step=(role,o)=>{
+    if(role==="work") return "已检查本次变更";
+    o.reminders!.invoke({...create,mode:"work",instruction:"检查变更"});
+    return "done";
+  };
+  await bridge.start();
+  await factory.dispatcher.emitReceive(sampleFeishuTextEvent());
+  await bridge.waitForIdle();
+  assert.equal(bridge.reminderOverview()?.length,0);
+  const payload=factory.client.createPayloads[0].data;
+  assert.equal(payload.msg_type,"interactive");
+  const button=JSON.parse(payload.content).body.elements[1];
+  assert.equal(button.text.content,"确认");
+  const action={open_chat_id:"oc_direct",open_message_id:"om_create",operator:{open_id:"ou_user"},action:{value:button.behaviors[0].value}};
+  await factory.dispatcher.emitCardAction({...action,operator:{open_id:"other"}});
+  assert.equal(bridge.reminderOverview()?.length,0);
+  await factory.dispatcher.emitCardAction(action);
+  assert.equal(bridge.reminderOverview()?.length,1);
+  await bridge.stop();
+  clock.time+=180000;
+  bridge=new Bridge(options);
+  await bridge.start();
+  for(let i=0;i<80 && !bridge.reminderOverview()?.[0].last.includes("已受理");i++) await wait(5);
+  const last=factory.client.createPayloads.at(-1)!.data;
+  assert.equal(last.receive_id,"oc_direct");
+  assert.equal(last.msg_type,"interactive");
+  assert.match(last.content,/已检查本次变更/);
+  assert.match(last.content,/延后 10 分钟/);
+  assert.deepEqual(model.roles,["work"]);
+});
+
+test("compound input keeps the unrelated answer, and model failure produces only a labeled diagnostic",async t=>{
+  const f=await fixture(t);
+  f.model.step=(role,o)=>{
+    if (role!=="main") throw Error("error with sensitive detail");
+    o.reminders!.invoke({...create,compound:true});
+    return "普通问题的答案";
+  };
+  const text=await f.send("请帮我设置，还要回答问题");
+  assert.match(text,/已设置/);
+  assert.match(text,/普通问题的答案/);
+  await f.restart(180000);
+  const last=f.channel.sentMessages.at(-1)!;
+  assert.match(last.text,/定时任务未完成/);
+  assert.doesNotMatch(last.text,/喝水|sensitive/);
+  assert.equal(last.options?.scheduled?.card,undefined);
+  assert.match(f.overview()[0].last,/失败/);
+});
+
+test("a busy chat can schedule via the isolated client without steering or replaying the foreground task",async t=>{
+  const f=await fixture(t);
+  let started!:()=>void, release!:()=>void;
+  const ready=new Promise<void>(resolve=>{started=resolve;});
+  const hold=new Promise<void>(resolve=>{release=resolve;});
+  f.model.run=async function*(sessionId:string):AsyncIterable<CodexEvent>{
+    yield {type:"turn.started",sessionId,turnId:"busy"};
+    started();
+    await hold;
+    yield {type:"assistant.completed",sessionId,turnId:"busy",text:"原任务完成"};
+    yield {type:"turn.completed",sessionId,turnId:"busy"};
+  };
+  const first=f.send("长任务");
+  await ready;
+  try{
+    await f.channel.emitMessage({senderId:"peer",conversationId:"peer",text:"过一阵提醒我"});
+    assert.equal(f.overview().length,1);
+    assert.deepEqual(f.model.roles,["route"]);
+  }finally{release();await first;}
+});
+
+test("repeated Weixin refusal is shown for manual recovery without re-running or endless sends",async t=>{
+  const f=await fixture(t);
+  await f.send("喝水");
+  f.channel.reject=true;
+  await f.restart(180000);
+  await f.send("/timer");
+  await wait(12);
+  assert.match(f.overview()[0].last,/手动补发/);
+  f.channel.reject=false;
+  const list=await f.send("/timer");
+  assert.ok(!f.channel.sentMessages.some(m=>m.options?.scheduled));
+  const retry=list.match(/\/timer retry (\w+)/)![0];
+  await f.send(retry);
+  await wait(12);
+  assert.equal(f.channel.sentMessages.filter(m=>m.options?.scheduled).length,1);
+  assert.equal(f.model.roles.length,1);
+});
