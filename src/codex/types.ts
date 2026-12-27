@@ -21,6 +21,14 @@ export type CodexCollaborationMode = typeof CODEX_COLLABORATION_MODES[number];
 export interface CodexRunOptions {
   collaborationMode?: CodexCollaborationMode;
   signal?: AbortSignal;
+  reminders?: ReminderTurn;
+  outputSchema?: Record<string, unknown>;
+}
+
+export type ReminderClientRole = "route" | "reminder" | "work";
+export interface ReminderTurn {
+  clock: string;
+  invoke(args: unknown): { success: boolean; text: string };
 }
 
 export const CODEX_GOAL_STATUSES = ["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"] as const;
@@ -328,6 +336,9 @@ export interface CodexCompactResult {
 }
 
 export interface CodexAdapter {
+  enableReminderTool?(): void;
+  hasReminderTool?(sessionId: string): boolean;
+  reminderClient?(role: ReminderClientRole): CodexAdapter;
   warmup?(): Promise<void>;
   getProtocolStatus?(): CodexProtocolStatus;
   getSessionListStatus?(): CodexSessionListStatus | undefined;

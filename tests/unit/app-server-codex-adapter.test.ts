@@ -155,7 +155,7 @@ rl.on("line", (line) => {
     }
     threadId = "thread-app-server-" + threadSequence++;
     loadedThreadId = threadId;
-    send({ id: message.id, result: { thread: thread(message.params.cwd), cwd: message.params.cwd, model: "fake", modelProvider: "openai", serviceTier: null, instructionSources: [], approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: { type: "workspaceWrite", writableRoots: [message.params.cwd], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false }, reasoningEffort: "medium" } });
+    send({ id: message.id, result: { isolatedDynamicTools: message.params.isolatedDynamicTools, thread: {...thread(message.params.cwd),ephemeral:!!message.params.ephemeral}, cwd: message.params.cwd, model: "fake", modelProvider: "openai", serviceTier: null, instructionSources: [], approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: { type: "workspaceWrite", writableRoots: [message.params.cwd], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false }, reasoningEffort: "medium" } });
     return;
   }
   if (message.method === "thread/resume") {
@@ -324,6 +324,14 @@ rl.on("line", (line) => {
     }
     // Consecutive requests can complete within the same millisecond.
     turnId = "turn-app-server-" + message.id;
+    if (prompt === "reminder") {
+      const params = {threadId,turnId,callId:"call-A",namespace:null,tool:"manage_reminder",arguments:{action:"list"}};
+      send({method:"item/tool/call",id:"other",params:{...params,threadId:"wrong-thread",callId:"forged"}});
+      send({method:"item/tool/call",id:"early",params});
+      send({method:"item/tool/call",id:"tool-1",params});
+      send({id:message.id,result:{turn:{id:turnId}}});
+      return;
+    }
     if (prompt === "early turn") {
       send({ method: "turn/started", params: { threadId, turn: { id: turnId } } });
       send({ method: "item/completed", params: { threadId, turnId, item: { type: "agentMessage", id: "early", text: "early reply" } } });
@@ -1703,3 +1711,40 @@ async function waitForUnit(predicate: () => boolean, timeoutMs = 1000): Promise<
   }
   assert.fail("condition not met before timeout");
 }
+
+test("reminder tools are explicitly registered, turn-bound and deduplicated even before turn/start returns", async t => {
+  const root=tempDir();
+  const client=new AppServerCodexAdapter({codexBin:fakeCodexBin(root)});
+  client.enableReminderTool();
+  t.after(()=>client.stop());
+  const thread=await client.startSession({routeKey:"w",cwd:root});
+  const args: unknown[]=[];
+  let final="";
+  for await (const event of client.run(thread.id,"reminder",{
+    reminders:{clock:"2026-12-14",invoke(input){args.push(input);return {success:true,text:"[]"};}},
+  })) if (event.type==="assistant.completed") final=event.text;
+  assert.deepEqual(args,[{action:"list"}]);
+  assert.equal(final,"tool success true");
+  assert.match(JSON.stringify(fakeRequestDetails(root).find(x=>x.method==="thread/start")?.params?.dynamicTools),/manage_reminder/);
+  for await (const event of client.run(thread.id,"reminder")) if(event.type==="assistant.completed") final=event.text;
+  assert.equal(final,"tool success false");
+  assert.equal(args.length,1);
+});
+
+test("scheduled reminder clients have no management tools and only the agreed developer message", async t => {
+  const root=tempDir();
+  const client=new AppServerCodexAdapter({codexBin:fakeCodexBin(root)}).reminderClient("reminder");
+  t.after(()=>client.stop());
+  client.enableReminderTool();
+  const s=await client.startSession({routeKey:"schedule",cwd:root});
+  assert.equal(client.hasReminderTool(s.id),false);
+  for await (const event of client.run(s.id,"early turn")) assert.equal(event.sessionId,s.id);
+  const requests=fakeRequestDetails(root);
+  const start=requests.find(r=>r.method==="thread/start")!.params!;
+  assert.equal(start.developerInstructions,"This is a scheduled task.");
+  assert.deepEqual(start.dynamicTools,[]);
+  assert.equal(start.isolatedDynamicTools,true);
+  assert.equal(start.ephemeral,true);
+  assert.equal(start.sandbox,"read-only");
+  assert.equal(requests.find(r=>r.method==="turn/start")?.params?.turnTrigger,"chat_codex_scheduled");
+});

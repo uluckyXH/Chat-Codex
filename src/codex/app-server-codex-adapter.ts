@@ -26,7 +26,10 @@ import type {
   StartSessionInput,
   CodexPromptInput,
   CodexUserInputResponse,
+  ReminderClientRole,
+  ReminderTurn,
 } from "./types.js";
+import { reminderTool } from "../reminders/manager.js";
 import { displayCodexSessionTitle, findCodexSessionById, type CodexRunPolicy } from "./codex-cli.js";
 import { ensureCodexStatePreviewIfEmpty } from "./codex-state-preview.js";
 import { resolveCodexCommand, type CodexCommandResolution } from "./codex-process.js";
@@ -72,6 +75,7 @@ import { AsyncEventQueue } from "./app-server/turn-store.js";
 import { arrayValue, isoFromSeconds, numberValue, objectValue, objectValueOrNull, stringValue } from "./app-server/value-parsers.js";
 
 export interface AppServerCodexAdapterOptions {
+  reminderRole?: ReminderClientRole;
   codexBin?: string;
   codexCommand?: CodexCommandResolution;
   runPolicy?: CodexRunPolicy;
@@ -90,6 +94,13 @@ interface CompactWaiter {
 }
 
 export class AppServerCodexAdapter implements CodexAdapter {
+  private readonly reminderRole?: ReminderClientRole;
+  private registerReminders = false;
+  private readonly reminderThreads = new Map<string, number>();
+  private readonly reminderTurns = new Map<string, {
+    session: string; handle: ReminderTurn; signal?: AbortSignal;
+    replies: Map<string, {success: boolean; text: string}>;
+  }>();
   private readonly codexCommand: CodexCommandResolution;
   private defaultRunPolicy: CodexRunPolicy;
   private readonly sessionRunPolicies = new Map<string, CodexRunPolicy>();
@@ -120,6 +131,8 @@ export class AppServerCodexAdapter implements CodexAdapter {
   });
 
   constructor(options: AppServerCodexAdapterOptions = {}) {
+    this.reminderRole = options.reminderRole;
+    this.registerReminders = this.reminderRole === "route";
     this.codexCommand = options.codexCommand ?? resolveCodexCommand({ codexBin: options.codexBin });
     this.defaultRunPolicy = cloneRunPolicy(options.runPolicy ?? { permissionMode: "approval", sandbox: "workspace-write" });
     this.codexHome = options.codexHome;
@@ -132,6 +145,22 @@ export class AppServerCodexAdapter implements CodexAdapter {
       onServerRequest: (request) => this.dispatchFrame(request),
       onNotification: (notification) => this.dispatchFrame(notification),
       onFatalError: (error, diagnostic) => this.handleFatalAppServerError(error, diagnostic),
+    });
+  }
+
+  enableReminderTool() {
+    if (!this.reminderRole) this.registerReminders = true;
+  }
+
+  hasReminderTool(sessionId: string) {
+    return this.reminderThreads.get(sessionId) === this.rpc.generation && this.loadedSessionIds.has(sessionId);
+  }
+
+  reminderClient(role: ReminderClientRole) {
+    return new AppServerCodexAdapter({
+      codexCommand: this.codexCommand, codexHome: this.codexHome, reminderRole: role,
+      runPolicy: { permissionMode: "approval", sandbox: "read-only" },
+      requestTimeoutMs: this.requestTimeoutMs,
     });
   }
 
@@ -158,6 +187,8 @@ export class AppServerCodexAdapter implements CodexAdapter {
   }
 
   async stop(): Promise<void> {
+    this.reminderThreads.clear();
+    this.reminderTurns.clear();
     this.starts.clear();
     this.turns.closeAll();
     this.pendingApprovals.clear();
@@ -175,7 +206,16 @@ export class AppServerCodexAdapter implements CodexAdapter {
   async startSession(input: StartSessionInput): Promise<CodexSession> {
     await this.ensureStarted();
     const modelPolicy = cloneModelPolicy(this.defaultModelPolicy);
+    const role = this.reminderRole;
+    const isolated = role === "route" || role === "reminder";
+    const scheduled = role === "work" || role === "reminder";
     const response = await this.request<Record<string, unknown>>("thread/start", {
+      ...(this.registerReminders ? {dynamicTools:[reminderTool]} : {}),
+      ...(role ? {ephemeral:true, developerInstructions:scheduled ? "This is a scheduled task." :
+        "Route this message. Use manage_reminder only for actual scheduling requests. For ordinary chat return pass. Ask for missing details if necessary. Never claim an unsaved change."} : {}),
+      ...(isolated ? {isolatedDynamicTools:true, environments:[], baseInstructions:"",
+        dynamicTools:this.registerReminders ? [reminderTool] : []} : {}),
+      ...(role === "work" ? {config: {mcp_servers:{}, "features.apps":false}} : {}),
       model: modelPolicy.model,
       serviceTier: modelPolicy.serviceTier,
       cwd: input.cwd,
@@ -186,8 +226,12 @@ export class AppServerCodexAdapter implements CodexAdapter {
       sessionStartSource: "startup",
     });
     const thread = objectValue(response.thread);
+    if (role && (thread.ephemeral !== true || (isolated && response.isolatedDynamicTools !== true))) {
+      throw new Error("当前 CLI 未确认定时任务隔离，本次没有发送任务内容。");
+    }
     const threadId = stringValue(thread.id);
     if (!threadId) throw new Error("Codex 未返回新会话 ID，请先核实会话列表。");
+    if (this.registerReminders) this.reminderThreads.set(threadId,this.rpc.generation);
     const cwd = stringValue(response.cwd) ?? stringValue(thread.cwd) ?? input.cwd;
     const session: CodexSession = {
       id: threadId,
@@ -383,6 +427,11 @@ export class AppServerCodexAdapter implements CodexAdapter {
       }
       const startedAt = startedAtFromTurn(turn);
       this.turns.registerTurn(sessionId, turnId, queue, collaborationMode);
+      if (options.reminders && this.hasReminderTool(sessionId)) {
+        this.reminderTurns.set(turnId, {
+          session: sessionId, handle: options.reminders, signal: options.signal, replies: new Map(),
+        });
+      }
       stored.status = withContext(stored, { type: "running", turnId, task: truncatePrompt(promptText), startedAt });
       if (!stored.baseModel) stored.status = withModelPolicy(stored.status, modelPolicy);
       stored.currentTurnId = turnId;
@@ -391,7 +440,13 @@ export class AppServerCodexAdapter implements CodexAdapter {
     };
     const params = {
       threadId: sessionId,
-      input: appServerUserInput(prompt),
+      input: [
+        ...appServerUserInput(prompt),
+        ...(options.reminders && this.hasReminderTool(sessionId)
+          ? [{ type:"text", text:`[Chat-Codex clock] ${options.reminders.clock}`, text_elements:[] }] : []),
+      ],
+      ...(this.reminderRole === "work" || this.reminderRole === "reminder" ? {turnTrigger:"chat_codex_scheduled"} : {}),
+      ...(options.outputSchema ? {outputSchema:options.outputSchema} : {}),
       cwd: stored.session.cwd,
       approvalPolicy: approvalPolicyForRunPolicy(runPolicy),
       approvalsReviewer: approvalsReviewerForRunPolicy(runPolicy),
@@ -416,9 +471,9 @@ export class AppServerCodexAdapter implements CodexAdapter {
     if (options.signal?.aborted && stored.currentTurnId === turnId) await this.cancel(sessionId);
     yield { type: "turn.started", sessionId, turnId, startedAt: runningStartedAt(stored.status) };
 
-    for await (const event of queue) {
-      yield event;
-    }
+    try {
+      for await (const event of queue) yield event;
+    } finally { this.reminderTurns.delete(turnId); }
   }
 
   async steer(sessionId: string, prompt: CodexPromptInput, expectedTurnId?: string): Promise<void> {
@@ -1130,6 +1185,22 @@ export class AppServerCodexAdapter implements CodexAdapter {
     const params = objectValue(request.params);
     const key = this.rpc.serverRequestKey(request.id);
     if (this.pendingApprovals.has(key) || this.pendingUserInputs.has(key)) return;
+    if (request.method === "item/tool/call" && params.tool === reminderTool.name && params.namespace == null) {
+      const turn = stringValue(params.turnId);
+      const call = stringValue(params.callId);
+      const entry = turn && this.reminderTurns.get(turn);
+      if (entry && call && params.threadId === entry.session && this.hasReminderTool(entry.session) &&
+          !entry.signal?.aborted && this.turns.get(turn)?.sessionId === entry.session) {
+        let reply = entry.replies.get(call);
+        if (!reply) {
+          try { reply = entry.handle.invoke(params.arguments); }
+          catch { reply = { success:false,text:"无法确认任务状态，请用 /timer 查看。" }; }
+          entry.replies.set(call, reply);
+        }
+        this.writeMessage({id:request.id, result:{success:reply.success,contentItems:[{type:"inputText",text:reply.text}]}});
+        return;
+      }
+    }
     if (request.method === "currentTime/read") {
       this.writeMessage(stringValue(params.threadId)
         ? { id: request.id, result: { currentTimeAt: Math.floor(Date.now() / 1000) } }
