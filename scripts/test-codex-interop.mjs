@@ -373,6 +373,9 @@ async function scheduledWeixin() {
   assert.ok(bound);
   clock += 180_000;
   reset("timer-fired");
+  const logs = path.join(root, "timer-logs");
+  process.env.CHAT_CODEX_LOG_DIR = logs;
+  const finish = startDiagnostics();
   const second = open();
   try {
     await second.start();
@@ -387,6 +390,16 @@ async function scheduledWeixin() {
     assert.ok(bodies[0].includes("准备开会"));
     assert.doesNotMatch(bodies[0], /test_weixin_context/);
     assert.ok(bodies[0].includes("记得三分钟后叫我开会"), "bound history is available");
+    const submitted = JSON.parse(bodies[0]).input.filter((item) => item.role === "user").at(-1);
+    const prompt = submitted.content.map((part) => part.text).join("");
+    const privateDir = path.join(logs, "timer-messages");
+    const messages = fs.readdirSync(privateDir).flatMap((file) =>
+      fs.readFileSync(path.join(privateDir, file), "utf8").trim().split("\n").map((line) => JSON.parse(line)));
+    assert.deepEqual(messages.map(({ event, text }) => [event, text]), [
+      ["reminder.input", prompt],
+      ["delivery.attempt", sent[1].item_list[0].text_item.text],
+    ]);
+    assert.doesNotMatch(JSON.stringify(messages), /test_weixin_context|记得三分钟后叫我开会|done-timer-create/);
     const db = new ReminderStore(file);
     try {
       const [run] = db.recent(db.list()[0].id);
@@ -405,9 +418,10 @@ async function scheduledWeixin() {
     assert.ok(!bodies.join("").includes(legacyGuide));
     assert.ok(!bodies.join("").includes("[Chat-Codex clock]"));
     assert.equal(sent.at(-1).item_list[0].text_item.text, "done-timer-list");
-    console.log("weixin scheduled ok · tool → restart → same bound thread → captured sendmessage → native list");
+    console.log("weixin scheduled ok · same bound thread, private log matches Codex input and Weixin page, native list");
   } finally {
     await second.stop();
+    finish();
   }
 }
 

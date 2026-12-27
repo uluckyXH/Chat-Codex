@@ -23,7 +23,11 @@
 15:50:21  发送    微信 · 私聊       设置回执 · 平台已受理
 
 15:53:00  定时    任务 T-27C4       已到点 · 3 分钟定时测试 · 排查号 b64e130caf
-15:53:00  会话    当前会话 …81a2    已提交定时消息 · 等待 Codex
+15:53:00  会话    当前会话 …81a2    准备提交
+15:53:01  定时    任务 T-27C4       已提交给 Codex
+          │ This is a scheduled task.
+          │
+          │ 提醒我三分钟定时测试结束了。
 15:53:01  模型    轮次 …230e        开始执行 · 已进入当前会话
 15:53:06  模型    轮次 …230e        执行完成 · 用时 5 秒 · 结果已保存
 15:53:06  发送    微信 · 私聊       三分钟到了，测试结束啦。
@@ -86,11 +90,18 @@
 | `reminder.tool`、`reminder.pending`、`reminder.saved`、`reminder.rejected` | 入口、动作、成功与否、版本、下次时间、候选重复、授权失败类别 |
 | `reminder.due`、`reminder.waiting`、`reminder.bound` | 计划时间、实际触发时间、等待原因、耗时、最终绑定的匿名会话 |
 | `turn.started`、`interaction.open`、`interaction.resolved`、`turn.completed`、`turn.failed` | 复用已有事件，附任务诊断引用与执行排查编号。工具进度只记类别、阶段、耗时和结果枚举 |
+| `reminder.input` | 绑定会话确认开始后，记录实际提交的输入字节数和轮次。等待、撤销或无法确定是否开始时，不记录为已提交 |
 | `reminder.result_saved`、`reminder.quiet` | 是否保存结果、结果字节数、总页数、条件通知判定 |
 | `delivery.attempt`、`delivery.accepted`、`delivery.unknown`、`delivery.failed` | 渠道类型、页序号、尝试次数、已核实业务码和失败类别 |
 | `reminder.finished`、`reminder.recovered` | 本次最终状态、总耗时、剩余未确认页数，明确区分模型和渠道结果 |
 
-**隐私边界。** 磁盘不写任务正文、原文、回复、命令、工具参数与结果、完整路径、账号和接收人、令牌、原始回执或原始异常。工具名来自外部时映射为允许的类别。未知字段丢弃。任务库含执行所需数据，与日志分开维护。日志写入异常不能改变事务、触发重试或阻断消息投递。
+## 定时正文与诊断日志分开保存
+
+- `runtime-*.jsonl` 和 `crash-*.jsonl` 保留脱敏事件。普通聊天消息、模型内部推理、命令、工具参数及原始回执不进入定时正文日志。
+- `timer-messages/messages-*.jsonl` 只接收两个位置的文本。`reminder.input` 取实际交给 Codex 的消息，包括固定标记、任务内容和本轮实际附加的条件或上次结果。`delivery.attempt` 取即将发送的每页正文。重试可出现多次尝试，应对照 `delivery.accepted`、`delivery.failed` 或 `delivery.unknown` 阅读。静默或未开始的任务不会伪造一条发送正文。
+- 正文文件与对应的运行日志一起轮转和清理。读取时匹配进程运行编号、事件序号、排查号、任务编号和事件类型。损坏的尾行跳过，写入不可用时只告警，不阻断任务或把正文降级写入常规日志。
+- 默认路径为 `~/.chat-codex/logs/timer-messages/`，跟随 `CHAT_CODEX_LOG_DIR`。在 POSIX 系统上目录权限为 `0700`、文件为 `0600`。这些文件含明文，常见凭据遮盖无法保证删除所有隐私信息。分享时请只提供脱敏输出。
+- `CHAT_CODEX_TIMER_LOG_TEXT=0` 并重启可关闭新增正文记录。此开关不清除历史文件，不影响终端和任务库。旧记录不从任务库猜测或回填。
 
 沿用现有日志轮转和以下只读命令。优先保证终端显示排查编号，用户无需先查数据库。
 
@@ -98,11 +109,12 @@
 chat-codex logs --last
 chat-codex logs --timer
 chat-codex logs --timer T-1a2b3c4d5e
-chat-codex logs --trace b64e130caf
+chat-codex logs --timer --no-text
+chat-codex logs --trace b64e130caf --text
 chat-codex logs --tail 100
 chat-codex logs --path
 ```
 
-源码启动后可在项目目录运行 `node dist/src/cli.js logs --timer`。任务的 `T-` 编号关联同一计划的多次运行，`--trace` 定位其中一次。编号由随机任务和运行标识分别派生，回执及原始标识不写入诊断日志。
+源码启动后可在项目目录运行 `node dist/src/cli.js logs --timer`。任务的 `T-` 编号关联同一计划的多次运行，`--trace` 定位其中一次。`--timer` 默认显示正文，可用 `--no-text` 隐藏。其他查询默认隐藏，加 `--text` 才显示。编号由随机任务和运行标识分别派生，回执及原始标识不写入诊断日志。
 
 **验收方式**。先在未打开任务面板的终端完成一次创建和到点投递，拿终端显示的排查号查磁盘，确认能从领取跟到受理。再模拟崩溃、缺页和断网，检查上一条完整记录足以定位阶段。没有证据时必须显示待核实。

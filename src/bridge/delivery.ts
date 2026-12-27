@@ -11,7 +11,7 @@ import { extractBridgeSendFileRefs } from "./media-extractor.js";
 import { PROGRESS_SEND_FAILURE_COOLDOWN_MS, SEND_FILE_MAX_FILES } from "./bridge-types.js";
 import { sleep } from "./formatters.js";
 import { interactionHeader } from "./assistant-message.js";
-import { diagnostic } from "../logging/runtime-events.js";
+import { diagnostic, timerMessage } from "../logging/runtime-events.js";
 import { ChannelDeliveryUnknownError } from "../protocol/channel.js";
 import { FailedReplies, type FailedReply } from "./failed-replies.js";
 import fs from "node:fs/promises";
@@ -187,7 +187,8 @@ export class BridgeDelivery {
       page,
       attempt: options?.scheduled ? 1 : undefined,
     };
-    diagnostic("delivery.attempt", meta);
+    if (options?.scheduled) timerMessage("delivery.attempt", text, meta);
+    else diagnostic("delivery.attempt", meta);
     // Scheduled pages have already been split and checkpointed individually.
     const sending = options?.scheduled
       ? this.channels.require(target.channelId).sendText(target, text, options)

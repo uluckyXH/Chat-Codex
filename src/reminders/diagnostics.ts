@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { CodexEvent } from "../codex/types.js";
 import type { Logger } from "../logging/logger.js";
-import { currentTrace, diagnostic, withTrace } from "../logging/runtime-events.js";
+import { currentTrace, diagnostic, timerMessage, withTrace } from "../logging/runtime-events.js";
+import { displayTimerText, maskTimerText } from "../logging/timer-messages.js";
 import { displayTime } from "./calendar.js";
 import { nextLabel, states } from "./manager.js";
 import type { Destination, Job, Run } from "./store.js";
@@ -20,7 +21,7 @@ export function withRunTrace<T>(run: Run, fn: () => T) {
 }
 const channel = (d: Destination) => (d.platform === "feishu" ? "飞书" : "微信");
 const short = (id?: string) => (id ? "…" + id.replace(/[^a-z0-9_-]/gi, "").slice(-8) : "");
-const title = (j: Job) => j.instruction.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, 80);
+const title = (j: Job) => maskTimerText(j.instruction).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, 80);
 const task = (j: Job) => "T-" + timerRef(j);
 const elapsed = (ms: number) => (ms < 1000 ? Math.max(0, ms) + " ms" : (ms / 1000).toFixed(1) + " 秒");
 const operations: Record<string, string> = {
@@ -125,6 +126,20 @@ export class TimerDiagnostics {
       route: run.job.destination.routeKey,
     });
     log(this.logger, task(run.job), "当前会话 " + short(session) + " · 准备提交 · 等待 " + elapsed(delay));
+  }
+
+  submitted(run: Run, text: string) {
+    timerMessage("reminder.input", text, {
+      session: run.thread,
+      turn: run.turn,
+      channelId: run.job.destination.channelId,
+      bytes: Buffer.byteLength(text),
+    });
+    log(
+      this.logger,
+      task(run.job) + " · 已提交给 Codex",
+      "当前会话 " + short(run.thread) + "\n" + displayTimerText(maskTimerText(text)),
+    );
   }
 
   event(run: Run, event: CodexEvent, started: number) {

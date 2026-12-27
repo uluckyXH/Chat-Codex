@@ -176,7 +176,7 @@ Ordinary messages go directly to the bound Codex conversation. New sessions regi
 
 Running `npm run chat-codex` builds the project and makes the matching command available to its Codex child process even with an older global installation. No user Codex config, Skill or MCP installation is required. Local data commands require an active, authorized tool call. A read-only sandbox can prevent local communication.
 
-At each occurrence, the original chat's currently bound session handles the task when idle. Model and permission settings are inherited. Each execution uses model quota. To inspect scheduled runs from source, use `node dist/src/cli.js logs --timer`. Add a displayed `T-` reference to filter by task.
+At each occurrence, the original chat's currently bound session handles the task when idle. Model and permission settings are inherited. Each execution uses model quota. To inspect scheduled runs from source, use `node dist/src/cli.js logs --timer`. Add a displayed `T-` reference to filter by task. The timer view shows the actual scheduled prompt and outgoing message pages. Check the delivery events for acceptance. Use `--no-text` before sharing output.
 
 - Send `/timer` for tasks, pending confirmations and delivery status. Use the latest list numbers with `/timer show 1`, `/timer pause 1`, `/timer resume 1`, `/timer skip 1` and `/timer cancel 1`. Cancellations can be undone for five minutes.
 - Confirm the project and destination before activating a project check. It uses the current session permissions. Legacy project checks pause if those permissions exceed the original read-only scope. A Feishu group reminder requires explicit confirmation by an admin. Use DMs for personal reminders.
@@ -213,7 +213,9 @@ To disable reception for all groups using this bot, send `/group off` in a paire
 
 Run `chat-codex logs --last` to inspect the most recent run. Replace `--last` with `--tail 100` to read recent events, `--trace <id>` to follow a task, or `--path` to find the directory. These local commands do not connect to a chat channel.
 
-Service diagnostics go to `~/.chat-codex/logs/` by default. Set `CHAT_CODEX_LOG_DIR` to choose another directory. Files contain event stages and pseudonymous identifiers. They exclude chat content, commands, tokens and raw error messages. Old logs rotate at 10 MiB per file with a seven-day, 100 MiB retention target. A hard kill or disk failure can leave the final events unwritten.
+Service diagnostics go to `~/.chat-codex/logs/` by default. Set `CHAT_CODEX_LOG_DIR` to choose another directory. Runtime and crash files contain event stages and pseudonymous identifiers. They exclude chat content, commands, tokens and raw error messages. Old logs rotate at 10 MiB per file with a seven-day, 100 MiB retention target. A hard kill or disk failure can leave the final events unwritten.
+
+Scheduled prompts and outgoing pages are saved separately under `timer-messages/` in the log directory. These plaintext files can contain sensitive material even after common credentials have been masked. Ordinary chats are excluded. Set `CHAT_CODEX_TIMER_LOG_TEXT=0` and restart to disable new body records. Existing files, the live terminal and the local scheduling database are unaffected. Use `logs --trace <id> --text` to inspect a single execution.
 
 ## Tech Stack
 

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { defaultChatCodexHomeDir, resolveConfiguredUserPath } from "../runtime/user-data-dir.js";
 import { chatCodexVersion } from "../runtime/package-info.js";
+import { TimerTextWriter, timerTextFiles, type TimerTextEvent } from "./timer-messages.js";
 
 export function logDirectory(): string {
   return (
@@ -33,6 +34,7 @@ type Stage =
   | "reminder.due"
   | "reminder.waiting"
   | "reminder.bound"
+  | "reminder.input"
   | "reminder.progress"
   | "reminder.result_saved"
   | "reminder.quiet"
@@ -135,6 +137,7 @@ function failure(error: unknown) {
 
 const MiB = 1024 * 1024;
 export class RuntimeEvents {
+  private readonly timerTexts = new TimerTextWriter();
   private readonly key = randomBytes(32);
   private readonly runId = randomBytes(8).toString("hex");
   private readonly stamp = new Date().toISOString().slice(0, 10).replaceAll("-", "");
@@ -163,20 +166,39 @@ export class RuntimeEvents {
 
   private prune() {
     const files = logFiles(this.dir);
+    const texts = timerTextFiles(this.dir);
     let bytes = files.reduce((total, f) => total + f.size, 0);
+    for (const text of texts.values()) bytes += text.size;
+    const cutoff = Date.now() - 7 * 86400000;
     for (const f of files) {
-      if (bytes <= 100 * MiB - this.limit && Date.now() - f.modified < 7 * 86400000) break;
+      const text = texts.get(f.file);
+      texts.delete(f.file);
+      if (bytes <= 100 * MiB - this.limit && f.modified >= cutoff) continue;
       if (f.runId !== this.runId && processAlive(f.pid)) continue;
       try {
+        if (text) {
+          fs.unlinkSync(text.file);
+          bytes -= text.size;
+        }
         fs.unlinkSync(f.file);
         bytes -= f.size;
       } catch {
         /* best effort */
       }
     }
+    for (const text of texts.values()) {
+      if (text.modified < cutoff) {
+        try {
+          fs.unlinkSync(text.file);
+        } catch {
+          /* best effort */
+        }
+      }
+    }
   }
 
   private closeFile() {
+    this.timerTexts.close();
     if (this.fd === undefined) return;
     const fd = this.fd;
     this.fd = undefined;
@@ -201,6 +223,14 @@ export class RuntimeEvents {
   }
 
   record(event: Stage, data: Fields = {}) {
+    this.write(event, data);
+  }
+
+  recordTimerText(event: TimerTextEvent, text: string, data: Fields = {}) {
+    this.write(event, data, text);
+  }
+
+  private write(event: Stage, data: Fields, text?: string) {
     if (this.closed || Date.now() < this.retryAt) return;
     try {
       const numbers: Record<string, number> = {};
@@ -222,62 +252,84 @@ export class RuntimeEvents {
       }
       const traceId = trace.getStore()?.id;
       const timerRef = data.timerRef ?? trace.getStore()?.timerRef;
-      const line =
-        JSON.stringify({
-          schemaVersion: 1,
-          ts: new Date().toISOString(),
-          runId: this.runId,
-          seq: ++this.seq,
-          event,
-          traceId: traceId && /^[0-9a-f]{10}$/.test(traceId) ? traceId : undefined,
-          ...(event === "runtime.start"
-            ? { version: chatCodexVersion(), node: process.version, platform: process.platform }
-            : {}),
-          timerRef: typeof timerRef === "string" && /^[0-9a-f]{10}$/.test(timerRef) ? timerRef : undefined,
-          operation:
-            typeof data.operation === "string" &&
-            /^(context|list|create|replace|move_once|snooze|skip|pause|resume|cancel|undo|confirm|discard|retry|acknowledge)$/.test(
-              data.operation,
-            )
-              ? data.operation
-              : undefined,
-          state:
-            typeof data.state === "string" &&
-            /^(native|cli|unknown|unavailable|accepted|rejected|pending|queued|running|ready|sending|sent|failed|cancelled|missed|quiet|storage_error)$/.test(
-              data.state,
-            )
-              ? data.state
-              : undefined,
-          phase:
-            typeof data.phase === "string" &&
-            /^(start|end|commentary|approval|question|retry|model|delivery|binding|expired|overlap|permissions|cancelled|timeout|inbound|authorized|unconfirmed|rate_limit|login|revoked)$/.test(
-              data.phase,
-            )
-              ? data.phase
-              : undefined,
-          channel: data.channelId?.match(/^(weixin|feishu|terminal|mock)(?:-|$)/)?.[1],
-          route: this.anonymous(data.route),
-          session: this.anonymous(data.session),
-          turn: this.anonymous(data.turn),
-          method: data.method && /^[a-zA-Z]+(?:\/[a-zA-Z]+){0,4}$/.test(data.method) ? data.method : undefined,
-          cliVersion: data.cliVersion?.match(/\b\d+\.\d+\.\d+\b/)?.[0],
-          blocking: typeof data.blocking === "boolean" ? data.blocking : undefined,
-          reason: failure(data.error),
-          ...numbers,
-          ...((event === "runtime.failed" || event === "runtime.fatal") && data.error instanceof Error
-            ? {
-                frames: [...(data.error.stack ?? "").matchAll(/[/\\]dist[/\\]src[/\\]([a-z0-9/\\-]+\.js:\d+:\d+)/gi)]
-                  .slice(0, 5)
-                  .map((match) => match[1]),
-              }
-            : {}),
-        }) + "\n";
+      const row = {
+        schemaVersion: 1,
+        ts: new Date().toISOString(),
+        runId: this.runId,
+        seq: ++this.seq,
+        event,
+        traceId: traceId && /^[0-9a-f]{10}$/.test(traceId) ? traceId : undefined,
+        ...(event === "runtime.start"
+          ? { version: chatCodexVersion(), node: process.version, platform: process.platform }
+          : {}),
+        timerRef: typeof timerRef === "string" && /^[0-9a-f]{10}$/.test(timerRef) ? timerRef : undefined,
+        operation:
+          typeof data.operation === "string" &&
+          /^(context|list|create|replace|move_once|snooze|skip|pause|resume|cancel|undo|confirm|discard|retry|acknowledge)$/.test(
+            data.operation,
+          )
+            ? data.operation
+            : undefined,
+        state:
+          typeof data.state === "string" &&
+          /^(native|cli|unknown|unavailable|accepted|rejected|pending|queued|running|ready|sending|sent|failed|cancelled|missed|quiet|storage_error)$/.test(
+            data.state,
+          )
+            ? data.state
+            : undefined,
+        phase:
+          typeof data.phase === "string" &&
+          /^(start|end|commentary|approval|question|retry|model|delivery|binding|expired|overlap|permissions|cancelled|timeout|inbound|authorized|unconfirmed|rate_limit|login|revoked)$/.test(
+            data.phase,
+          )
+            ? data.phase
+            : undefined,
+        channel: data.channelId?.match(/^(weixin|feishu|terminal|mock)(?:-|$)/)?.[1],
+        route: this.anonymous(data.route),
+        session: this.anonymous(data.session),
+        turn: this.anonymous(data.turn),
+        method: data.method && /^[a-zA-Z]+(?:\/[a-zA-Z]+){0,4}$/.test(data.method) ? data.method : undefined,
+        cliVersion: data.cliVersion?.match(/\b\d+\.\d+\.\d+\b/)?.[0],
+        blocking: typeof data.blocking === "boolean" ? data.blocking : undefined,
+        reason: failure(data.error),
+        ...numbers,
+        ...((event === "runtime.failed" || event === "runtime.fatal") && data.error instanceof Error
+          ? {
+              frames: [...(data.error.stack ?? "").matchAll(/[/\\]dist[/\\]src[/\\]([a-z0-9/\\-]+\.js:\d+:\d+)/gi)]
+                .slice(0, 5)
+                .map((match) => match[1]),
+            }
+          : {}),
+      };
+      const line = JSON.stringify(row) + "\n";
       this.buffer.push(line);
+      // Keep the two records in the same rotation part with the same sequence number.
+      let privateLine: string | undefined;
       if (
+        text &&
+        row.traceId &&
+        row.timerRef &&
+        trace.getStore()?.timerRef === row.timerRef &&
+        (event === "reminder.input" || event === "delivery.attempt")
+      ) {
+        privateLine = this.timerTexts.prepare({
+          ts: row.ts,
+          runId: row.runId,
+          seq: row.seq,
+          traceId: row.traceId,
+          timerRef: row.timerRef,
+          event,
+          channel: row.channel,
+          page: numbers.page,
+          text,
+        });
+      }
+      if (
+        privateLine ||
         this.buffer.length >= 32 ||
         /^(runtime\.|turn\.|codex\.|queue\.|delivery\.|interaction\.|reminder\.)/.test(event)
       ) {
-        this.flush();
+        this.flush(privateLine);
       } else {
         this.timer ??= setTimeout(() => this.flush(), 250).unref();
       }
@@ -287,14 +339,14 @@ export class RuntimeEvents {
     }
   }
 
-  private flush() {
+  private flush(privateLine?: string) {
     clearTimeout(this.timer);
     this.timer = undefined;
     if (!this.buffer.length) return;
     const batch = this.buffer.join("");
     this.buffer = [];
     try {
-      const bytes = Buffer.byteLength(batch);
+      const bytes = Buffer.byteLength(batch) + (privateLine ? Buffer.byteLength(privateLine) : 0);
       if (this.fd === undefined || this.size + bytes > this.limit) {
         this.closeFile();
         fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
@@ -305,6 +357,7 @@ export class RuntimeEvents {
         this.size = 0;
       }
       fs.writeFileSync(this.fd, batch);
+      if (privateLine) this.timerTexts.write(this.filename("runtime"), privateLine);
       this.size += bytes;
     } catch {
       this.degrade();
@@ -321,6 +374,10 @@ export class RuntimeEvents {
 let active: RuntimeEvents | undefined;
 export function diagnostic(event: Stage, fields?: Fields) {
   active?.record(event, fields);
+}
+
+export function timerMessage(event: TimerTextEvent, text: string, fields: Fields) {
+  active?.recordTimerText(event, text, fields);
 }
 
 export function startDiagnostics() {

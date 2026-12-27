@@ -640,7 +640,7 @@ test("a legacy read-only project never inherits new write permissions silently",
   assert.match(f.overview()[0].last, /只读范围/);
 });
 
-test("TUI and disk show one durable creation and a separately traced timer run, with no private data on disk", async (t) => {
+test("TUI and timer logs show actual messages while ordinary diagnostics stay redacted", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cc-diag-"));
   const old = process.env.CHAT_CODEX_LOG_DIR;
   process.env.CHAT_CODEX_LOG_DIR = dir;
@@ -664,6 +664,9 @@ test("TUI and disk show one durable creation and a separately traced timer run, 
   assert.match(log, /已设置.*喝水.*09:03/);
   assert.match(log, /已到点.*排查号/);
   assert.match(log, /当前会话 .*准备提交/);
+  const submitted = ui.snapshot().filter((x) => x.kind === "timer" && x.source.includes("已提交给 Codex"));
+  assert.equal(submitted.length, 1);
+  assert.match(submitted[0].message, /This is a scheduled task\.\n    │ \n    │ 喝水/);
   assert.match(log, /Codex 开始执行/);
   assert.match(log, /测试专用旁白/);
   assert.match(log, /工具执行开始/);
@@ -708,6 +711,29 @@ test("TUI and disk show one durable creation and a separately traced timer run, 
   const byTimer = cli("--timer", "T-" + due.timerRef);
   assert.match(byTimer, /reminder.saved/);
   assert.match(byTimer, /reminder.finished/);
+  assert.match(byTimer, /已提交给 Codex[\s\S]*This is a scheduled task\.[\s\S]*喝水/);
+  assert.match(byTimer, /尝试发送到[\s\S]*到喝水时间啦[\s\S]*delivery.accepted/);
+  assert.doesNotMatch(byTimer, /私有入站|测试专用|private-command|mock-codex|peer|server-mock/);
+  assert.doesNotMatch(cli("--timer", "--no-text"), /喝水|This is a scheduled task/);
+  assert.doesNotMatch(cli("--last"), /喝水/);
+  assert.doesNotMatch(cli("--trace", due.traceId), /喝水/);
+  assert.match(cli("--trace", due.traceId, "--text"), /到喝水时间啦/);
+  const privateDir = path.join(dir, "timer-messages");
+  const entries = fs.readdirSync(privateDir).flatMap((name) =>
+    fs
+      .readFileSync(path.join(privateDir, name), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line)),
+  );
+  assert.deepEqual(
+    entries.map((r) => [r.event, r.text]),
+    [
+      ["reminder.input", f.model.calls.find((c) => c.role === "reminder")!.input],
+      ["delivery.attempt", f.channel.sentMessages.find((m) => m.options?.scheduled)!.text],
+    ],
+  );
+  assert.ok(entries.every((r) => r.timerRef === due.timerRef && r.traceId === due.traceId));
   assert.doesNotMatch(cli("--trace", due.traceId), /reminder.saved/);
 });
 

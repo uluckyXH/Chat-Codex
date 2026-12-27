@@ -1,18 +1,26 @@
 import fs from "node:fs";
 import { logDirectory, logFiles, processAlive } from "../logging/runtime-events.js";
+import { formatTimerText, readTimerTexts } from "../logging/timer-messages.js";
 
 export function showLogs(args: string[]): void {
-  const [mode = "--last", value] = args;
+  const bodyFlag = args.find((arg) => arg === "--text" || arg === "--no-text");
+  const params = args.filter((arg) => arg !== "--text" && arg !== "--no-text");
+  const [mode = "--last", value] = params;
+  const showText = bodyFlag ? bodyFlag === "--text" : mode === "--timer";
   const dir = logDirectory();
   if (
-    args.length > 2 ||
+    params.length > 2 ||
+    args.length - params.length > 1 ||
+    (bodyFlag && !["--timer", "--trace", "--tail", "--last"].includes(mode)) ||
     (!["--trace", "--tail", "--timer"].includes(mode) && value !== undefined) ||
     (mode === "--timer" && value !== undefined && !/^(?:T-)?[0-9a-f]{4,10}$/i.test(value)) ||
     (mode === "--trace" && !/^[0-9a-f]{4,10}$/i.test(value ?? "")) ||
     (mode === "--tail" && !/^(?:[1-9]\d{0,2}|1000)$/.test(value ?? "100")) ||
     !["--path", "--last", "--trace", "--tail", "--timer"].includes(mode)
   ) {
-    throw new Error("用法 chat-codex logs [--path | --last | --timer [任务编号] | --trace 编号 | --tail 1-1000]");
+    throw new Error(
+      "用法 chat-codex logs [--path | --last | --timer [任务编号] | --trace 编号 | --tail 1-1000] [--text | --no-text]",
+    );
   }
   if (mode === "--path") {
     console.log(dir);
@@ -36,6 +44,7 @@ export function showLogs(args: string[]): void {
     } catch {
       continue;
     }
+    let messages: ReturnType<typeof readTimerTexts> | undefined;
     for (const line of contents.split("\n")) {
       if (!line || line.length > 16384) continue;
       try {
@@ -50,6 +59,11 @@ export function showLogs(args: string[]): void {
           continue;
         if (mode === "--trace" && !String(row.traceId ?? "").startsWith(value!.toLowerCase())) continue;
         if (/^runtime\.(stop|fatal|failed)$/.test(row.event)) ended = true;
+        let body = "";
+        if (showText && row.timerRef && (row.event === "reminder.input" || row.event === "delivery.attempt")) {
+          messages ??= readTimerTexts(f.file);
+          body = formatTimerText(row, messages);
+        }
         const info = Object.entries(row).filter(([k]) => !["ts", "runId", "event", "seq", "schemaVersion"].includes(k));
         rows.push(
           [
@@ -62,7 +76,7 @@ export function showLogs(args: string[]): void {
             ),
           ]
             .join(" ")
-            .replace(/[\u0000-\u001f\u007f-\u009f]/g, ""),
+            .replace(/[\u0000-\u001f\u007f-\u009f]/g, "") + body,
         );
         if (rows.length > limit) rows.shift();
       } catch {

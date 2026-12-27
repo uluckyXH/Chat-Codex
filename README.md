@@ -195,13 +195,15 @@ Chat-Codex 对真实微信/飞书聊天默认启用配对保护。第一次从�
 
 **请保持电脑唤醒、服务运行、渠道在线。** 到点开始执行，实际收到消息还需等待模型和网络。停机后只在 30 分钟内补跑尚未开始的任务。间隔型循环至少 15 分钟。微信使用普通文字主动发送，静默模式也会收到最终结果。飞书支持「知道了」「延后 10 分钟」和循环任务的「暂停」卡片操作。平台受理不代表手机已收到通知。
 
-终端会显示设置成功、到点、当前会话、模型进度、完成和渠道回执。源码用户可在项目目录另开终端检查本机记录，全局安装的旧版命令不影响下列查询。
+到点后，终端会显示提交给当前 Codex 会话的实际输入，以及发往原聊天的答复。`logs --timer` 默认也能看到这些正文。渠道按页记录发送尝试，是否受理要看后面的回执。源码用户可在项目目录另开终端查询。
 
 ```bash
 node dist/src/cli.js logs --timer
 # 将示例任务编号或排查号换成终端显示的值
 node dist/src/cli.js logs --timer T-1a2b3c4d5e
-node dist/src/cli.js logs --trace b64e130caf
+node dist/src/cli.js logs --trace b64e130caf --text
+# 分享排查信息时隐藏正文
+node dist/src/cli.js logs --timer --no-text
 ```
 
 详见[定时任务的设计和限制](docs/reminders/README.md)与[验证记录](reports/tests/bound-reminder-session.zh-CN.md)。
@@ -239,7 +241,9 @@ node dist/src/cli.js logs --trace b64e130caf
 | 定时任务 | `~/.chat-codex/state/bridge/reminders.sqlite` | 本地保存任务指令、原聊天标识、运行状态、最终结果与分段回执。运行记录默认保留 30 天。请妥善保护该文件。 |
 | 上传目录 | `~/.chat-codex/uploads/` | 保存微信/飞书收到的图片和文件，再以本地路径投递给 Codex。 |
 | 运行日志 | `~/.chat-codex/logs/` | 记录启动、任务、渠道回执及异常退出。默认按 7 天、100 MiB 清理旧日志。 |
-| `CHAT_CODEX_LOG_DIR` | 未设置 | 单独覆盖日志目录。 |
+| 定时正文 | `~/.chat-codex/logs/timer-messages/` | 默认单独保存实际定时输入和渠道发送页。文件含明文，请勿直接分享。 |
+| `CHAT_CODEX_TIMER_LOG_TEXT` | 默认开启 | 设为 `0` 并重启可停止新增正文日志。已有文件、终端显示和执行所需的任务库不受影响。 |
+| `CHAT_CODEX_LOG_DIR` | 未设置 | 覆盖诊断日志和定时正文日志的根目录。 |
 | `CHAT_CODEX_FEISHU_QUESTION_CARDS` | 未设置 | 设为 `0` 并重启可关闭飞书问答和操作卡片，保留审批卡片和文字命令。 |
 | `CHAT_CODEX_BIN` | 未设置 | 覆盖 Codex CLI 可执行文件路径；主要用于 Windows Codex CLI 路径排障。 |
 | `CHAT_CODEX_STATE_DIR` | 未设置 | 覆盖状态根目录；相对路径按启动 `chat-codex` 时的工作目录解析。 |
@@ -260,7 +264,7 @@ chat-codex logs --tail 100
 chat-codex logs --trace c0de89a012
 ```
 
-文件记录事件阶段和匿名标识，不保存聊天正文、令牌、命令、原始错误消息或完整路径。强制结束、断电或磁盘不可写时可能缺少最后几条记录。没有正常结束记录时请结合最后一条事件排查。
+常规运行与崩溃日志只记录诊断信息，不保存聊天正文。定时正文文件会遮盖部分常见凭据，但内容仍可能敏感。`--last`、`--tail` 和 `--trace` 默认隐藏正文，需要时加 `--text`。旧版本没有记录的正文不会回填。强制结束、断电或磁盘不可写时可能缺少最后几条记录。没有正常结束记录时请结合最后一条事件排查。
 
 ## 技术栈
 

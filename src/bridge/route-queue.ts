@@ -516,6 +516,7 @@ export class BridgeRouteQueue {
           scheduled.run.thread = session.id;
           scheduled.run.turn = event.turnId;
           scheduled.checkpoint();
+          this.reminders?.logs.submitted(scheduled.run, codexInputText(codexPrompt));
         }
         if (!scheduled.run.turn || scheduled.run.turn !== event.turnId) continue;
         scheduled.check();
