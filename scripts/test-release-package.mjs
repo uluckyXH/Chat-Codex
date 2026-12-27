@@ -189,6 +189,30 @@ try {
   `], temp);
   checks.push("installed auto-review success stays local while rejection and final text are delivered");
 
+  run(process.execPath, ["--input-type=module", "-e", `
+    import assert from 'node:assert/strict';
+    import { pathToFileURL } from 'node:url';
+    const root = ${JSON.stringify(path.join(installed, "dist/src"))};
+    const load = (file) => import(pathToFileURL(root + '/' + file).href);
+    const { ReminderStore } = await load('reminders/store.js');
+    const { ReminderManager, reminderTool } = await load('reminders/manager.js');
+    assert.equal(reminderTool.name, "manage_reminder");
+    const store = new ReminderStore(":memory:");
+    try {
+      const now = Date.now();
+      const manager = new ReminderManager(store, () => now);
+      const destination = {channelId:"mock",accountId:"bot",kind:"direct",actor:"user",conversationId:"user",
+        routeKey:"mock:bot:direct:user",pairing:"fixture",login:"fixture"};
+      const actor = {destination,canManage:true,acceptedAt:now,requestId:"in",zone:"Asia/Shanghai",cwd:process.cwd()};
+      const saved = manager.manage(actor,{action:"create",kind:"after",seconds:180,instruction:"fixture"});
+      assert.ok(saved.ref);
+      assert.equal(store.claim(now+179999),undefined);
+      assert.equal(store.claim(now+180000)?.job.id,saved.ref);
+      assert.equal(store.claim(now+180000),undefined);
+    } finally {store.close();}
+  `], temp);
+  checks.push("installed reminder tool and SQLite scheduler claim a single occurrence");
+
   const result = { name: packed.name, version: packed.version, checks, dependencies, size: packed.size, unpackedSize: packed.unpackedSize, entryCount: packed.entryCount, runtimeModules: expectedModules.length, integrity, shasum: packed.shasum, ...(keep ? { tarball, installPrefix: prefix } : {}) };
   fs.writeFileSync(path.join(temp, "result.json"), `${JSON.stringify(result, null, 2)}\n`);
   console.log(JSON.stringify(result, null, 2));
