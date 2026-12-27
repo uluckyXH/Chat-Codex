@@ -100,7 +100,14 @@ node scripts/experiments/reminder-lab.mjs --live
 
 ### 与本项目的关键差异
 
-Chat-Codex [按可信入站维护内存上下文](../../src/channels/weixin/weixin-adapter.ts#L333-L352)，在停止时清空。现有[发送重试](../../src/channels/weixin/weixin-adapter.ts#L878-L922)使用即时上下文或原消息快照。[业务码校验](../../src/channels/weixin/weixin-api.ts#L397-L403)同时检查 `ret` 与 `errcode`。接入定时提醒应增加账号隔离的持久化恢复和明确路由，保留已有的严格校验和客户端、服务端 ID 区分。不能为了显示成功而放宽判定。
+初查时 Chat-Codex 仅在内存保存微信回复令牌。后续提交 [bcfffa8](https://github.com/uluckyXH/Chat-Codex/commit/bcfffa8363c9e5f4fb712970e9d91f84abc66d3b) 加入[持久化缓存](../../src/channels/weixin/weixin-context-store.ts)。可信私聊在配对成功或收到新令牌时写入，发送前按原账号、收件人和配对代次恢复。[业务码校验](../../src/channels/weixin/weixin-api.ts#L397-L403)仍同时检查 `ret` 与 `errcode`。
+
+### 微信回复令牌持久化验证
+
+- 初次扫码登录保存机器人凭据。私聊配对保存聊天路由和收件人。微信后续下发的 `context_token` 单独存入该账号的 `accounts/<账号>/context-tokens/`，使用登录凭据与配对范围派生的密钥加密。目录权限为 `0700`，文件权限为 `0600`。此缓存没有聊天正文，登录凭据所在的整个状态目录仍需保护。
+- [六项新增集成测试](../../tests/integration/weixin-context.test.ts)覆盖不等新入站就恢复、最新令牌与过期输入、权限与撤销配对、复制文件和账号隔离、登录轮换、损坏与写入失败、已运行的发送端读取更新。模拟 HTTP 检查的是请求中带了哪个令牌，没有使用真实账号投递。
+- 定向回归 111 项通过，全量 918 项通过、零跳过。独立安装包 11 组检查通过。已发布的 npm 版本未变。
+- 上面的计时实验只把到期记录写到本地收件箱。新的产品要求是每次触发都用存储的执行指令启动 Codex 轮次，再发送其最终回复。该完整流程仍待实现。
 
 ### 真机验证需要回答的问题
 
