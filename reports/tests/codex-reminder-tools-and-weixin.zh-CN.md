@@ -68,6 +68,18 @@ node scripts/experiments/reminder-lab.mjs --live
 
 在该配置中，工具说明出现在 Code Mode 的输入声明里，只看请求顶层 `tools` 会误判。恢复响应没有显式返回授权清单。声明可见不证明旧回调依然可用，正式接入须验证连接上的真实工具回写。不能为添加工具而重写用户旧线程或偷换工作目录。
 
+### 执行引导传输核验
+
+另用本机 Codex CLI `0.180.0`、项目 [AppServerRpcClient](../../src/codex/app-server/rpc-client.ts) 和仅监听回环地址的模拟 Responses 服务，检查[拟定的到点执行引导](../../docs/codex-reminder-tools.zh-CN.md#codex-到点执行引导)能否抵达模型请求。实验在空临时目录中启动隔离线程，未注册工具，只发起一个测试轮次。
+
+| 发给 CLI 的内容 | 在本次模型请求中的实际位置 |
+| --- | --- |
+| `thread/start.developerInstructions` 中的简短执行引导 | `input` 中的 `developer` 消息 |
+| `turn/start.input` 中的任务目标、原定时间、实际时间、时区和渠道显示名 | `input` 中的 `user` 消息 |
+| `turn/start.turnTrigger = chat_codex_scheduled` | 仅在 `client_metadata` 观察到，未出现在模型消息正文里 |
+
+此次只核对角色和字段传输。没有调用线上模型、创建真实计划或发送微信和飞书消息，也没有验证模型一定遵守指令。正式实现仍需在宿主侧控制工具、权限、去重和投递归属。
+
 ## 三、OpenClaw 到底怎样把消息发到微信
 
 核对 [OpenClaw 自动化说明](https://docs.openclaw.ai/automation/cron-jobs)、[投递说明](https://docs.openclaw.ai/automation/cron-jobs/delivery)及宿主源码 `0afc1c84`。腾讯插件固定为 [npm 2.4.10](https://registry.npmjs.org/@tencent-weixin/openclaw-weixin/2.4.10)。核对 tarball 完整性后，另把 [v2.4.10 发布标签](https://github.com/Tencent/openclaw-weixin/tree/v2.4.10)中的五个关键文件与 npm 解包文件逐一比较。`channel.ts`、`api/api.ts`、`messaging/inbound.ts`、`messaging/process-message.ts`、`messaging/send.ts` 五份均相同。
