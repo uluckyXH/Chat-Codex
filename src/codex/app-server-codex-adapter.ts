@@ -30,7 +30,6 @@ import type {
   ReminderRegistration,
   ReminderTurn,
 } from "./types.js";
-import { ReminderBusyError } from "../reminders/execute.js";
 import { TimerHost } from "../reminders/timer-host.js";
 import { savedTool } from "../reminders/legacy.js";
 import { resolveCodexHome } from "./session-context-fingerprint.js";
@@ -476,10 +475,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
         ? collaborationModePayload(collaborationMode, modelPolicy, stored)
         : undefined,
     };
-    if (scheduled) {
-      if (stored.currentTurnId) throw new ReminderBusyError("等待绑定会话空闲");
-      scheduled.beforeStart();
-    }
+    scheduled?.beforeStart();
     const guide =
       !scheduled &&
       typeof prompt === "string" &&
@@ -514,7 +510,11 @@ export class AppServerCodexAdapter implements CodexAdapter {
     }
   }
 
-  async steer(sessionId: string, prompt: CodexPromptInput, expectedTurnId?: string): Promise<void> {
+  activeTurnId(sessionId: string) {
+    return this.sessionStore.get(sessionId)?.currentTurnId;
+  }
+
+  async steer(sessionId: string, prompt: CodexPromptInput, expectedTurnId?: string): Promise<string> {
     let stored = this.sessionStore.get(sessionId);
     if (!stored) throw new Error(`app-server session not found locally: ${sessionId}`);
     const turnId = stored.currentTurnId;
@@ -532,6 +532,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
     if (acceptedTurnId && acceptedTurnId !== turnId) {
       stored.currentTurnId = acceptedTurnId;
     }
+    return acceptedTurnId ?? turnId;
   }
 
   async cancel(sessionId: string): Promise<void> {

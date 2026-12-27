@@ -1,15 +1,14 @@
 import { withRunTrace } from "./diagnostics.js";
-import type { TurnScheduler } from "../bridge/turn-scheduler.js";
 import { ChannelDeliveryUnknownError, type SendResult } from "../protocol/channel.js";
 import { requireInput, TimerInputError } from "./calendar.js";
-import { scheduledResult, LegacyWorkError, ReminderInterrupted, ReminderBusyError, type RunInChat } from "./execute.js";
+import { scheduledResult, missedNotice, LegacyWorkError, ReminderInterrupted, type RunInChat } from "./execute.js";
 import type { Destination, ReminderStore, Run } from "./store.js";
 
 export interface EngineOptions {
   now(): number;
   inChat: RunInChat;
   store: ReminderStore;
-  scheduler: TurnScheduler;
+  monotonicNow?(): number;
   authorize(destination: Destination): boolean;
   pages(run: Run, text: string): string[];
   send(run: Run, beforeSend: () => void): Promise<SendResult>;
@@ -28,8 +27,29 @@ export class ReminderEngine {
   private timer?: NodeJS.Timeout;
   private readonly active = new Set<Lease>();
   private pruned = -Infinity;
+  private sample?: { wall: number; monotonic: number };
+  private nextPoll?: number;
+  private readonly monotonic: () => number;
 
-  constructor(private readonly options: EngineOptions) {}
+  constructor(private readonly options: EngineOptions) {
+    this.monotonic = options.monotonicNow ?? (options.now === Date.now ? () => performance.now() : options.now);
+  }
+
+  private observeClock() {
+    const wall = this.options.now();
+    const monotonic = this.monotonic();
+    const previous = this.sample;
+    // Detect clocks that pause on suspend. On hosts whose clock includes sleep,
+    // also detect a prolonged loss of the service heartbeat. Ordinary timer jitter
+    // and a long model call don't stop the polling loop.
+    const elapsed = previous ? wall - previous.wall : 0;
+    const gap = previous && elapsed - (monotonic - previous.monotonic) > 1000;
+    const lostHeartbeat = this.nextPoll !== undefined && Date.now() - this.nextPoll > 15_000;
+    if (!previous) this.options.store.skipOffline(wall, "restart");
+    else if (gap || lostHeartbeat) this.options.store.skipOffline(wall, "resume");
+    this.sample = { wall, monotonic };
+    return elapsed;
+  }
 
   start() {
     this.running = true;
@@ -38,6 +58,7 @@ export class ReminderEngine {
 
   async stop() {
     this.running = false;
+    this.sample = undefined;
     clearTimeout(this.timer);
     for (const lease of this.active) lease.controller.abort();
     await this.drain();
@@ -47,22 +68,24 @@ export class ReminderEngine {
     while (this.active.size) await Promise.allSettled(Array.from(this.active, (l) => l.done));
   }
 
-  /** Also called after mutations, on channel recovery and when a slot becomes free. */
+  /** Also called after mutations, on channel recovery and after each state transition. */
   wake() {
     if (!this.running) return;
     clearTimeout(this.timer);
     const { store, now, report } = this.options;
-    let delay = 30_000;
+    let delay = 5_000;
     try {
+      const elapsed = this.observeClock();
       if (now() - this.pruned >= 86400_000) {
         store.prune(now());
         this.pruned = now();
       }
       for (const { run, controller } of this.active) {
-        if (!store.valid(run)) controller.abort();
+        if (!store.valid(run) || (elapsed > 20_000 && !store.renew(run, now()))) controller.abort();
       }
-      while (this.active.size < 2) {
-        const run = store.claim(now(), undefined, (ended) =>
+      // Yield to the event loop on a large backlog, never wait for an earlier model reply.
+      for (let count = 0; count < 64; count++) {
+        const run = store.claim(now(), (ended) =>
           withRunTrace(ended, () => report(ended.state === "unknown" ? "recovered" : ended.state, ended)),
         );
         if (!run) break;
@@ -77,10 +100,12 @@ export class ReminderEngine {
           });
       }
       const next = store.nextWake();
-      if (next !== undefined && this.active.size < 2) delay = Math.max(10, Math.min(delay, next - now()));
+      if (next !== undefined) delay = Math.max(10, Math.min(delay, next - now()));
     } catch {
       report("storage_error");
     }
+    // Measure the timer itself independently of an injected scheduling clock.
+    this.nextPoll = Date.now() + delay;
     this.timer = setTimeout(() => this.wake(), delay);
     this.timer.unref();
   }
@@ -88,7 +113,7 @@ export class ReminderEngine {
   private async process(run: Run, controller: AbortController) {
     const { store, authorize, now, report } = this.options;
     const from = run.state;
-    if (from === "running" && !run.waiting) report("due", run);
+    if (from === "running") report("due", run);
     const { signal } = controller;
     const heartbeat = setInterval(() => {
       try {
@@ -97,7 +122,6 @@ export class ReminderEngine {
         controller.abort();
       }
     }, 20_000);
-    const timeout = setTimeout(() => controller.abort(), 15 * 60_000);
     const guard = () => {
       signal.throwIfAborted();
       requireInput(
@@ -112,29 +136,29 @@ export class ReminderEngine {
     try {
       guard();
       if (from === "running") {
-        const text = await this.options.scheduler.run(
-          {
-            routeKey: run.job.destination.routeKey,
-            enqueuedAt: new Date(now()).toISOString(),
-            background: true,
-          },
-          async () => {
-            guard();
-            requireInput(now() - run.due <= 30 * 60_000, "已超过补跑时限。");
-            if (run.job.condition) run.previous = store.baseline(run.job);
-            return scheduledResult(run, await this.options.inChat(run, signal, checkpoint));
-          },
-          { signal },
-        );
+        if (run.job.condition) run.previous = store.baseline(run.job);
+        run.dispatchedAt = now();
+        const output = await this.options.inChat(run, signal, checkpoint);
         guard();
         delete run.previous;
-        delete run.note;
-        if (text !== undefined) {
-          run.pages = this.options.pages(run, text);
-          requireInput(run.pages.length && run.pages.every((p) => p.trim()), "没有可发送的内容。");
-          run.state = "ready";
-        } else run.state = "quiet";
+        if (output === null) {
+          run.state = "submitted";
+          run.note = "由当前轮次统一回复";
+        } else {
+          const text = scheduledResult(run, output);
+          if (text !== undefined) {
+            run.pages = this.options.pages(run, text);
+            requireInput(run.pages.length && run.pages.every((p) => p.trim()), "没有可发送的内容。");
+            run.state = "ready";
+          } else run.state = "quiet";
+        }
       } else {
+        if (run.missed && !run.pages.length) {
+          run.pages = this.options.pages(run, missedNotice(run));
+          requireInput(run.pages.length, "没有可发送的错过提示。");
+          checkpoint();
+          report("missed_notice", run);
+        }
         while (run.page < run.pages.length) {
           guard();
           report("sending", run);
@@ -149,17 +173,10 @@ export class ReminderEngine {
           run.page++;
           if (run.page < run.pages.length) checkpoint();
         }
-        if (run.page === run.pages.length) run.state = run.diagnostic ? "failed" : "sent";
+        if (run.page === run.pages.length)
+          run.state = run.missed ? "missed" : run.unconfirmed ? "unknown" : run.diagnostic ? "failed" : "sent";
       }
     } catch (error) {
-      if (error instanceof ReminderBusyError && from === "running" && !run.turn && !signal.aborted) {
-        const first = !run.waiting;
-        run.waiting = true;
-        run.note = error.message || "等待当前会话空闲";
-        run.state = "queued";
-        if (store.update(run, from, now() + 1500) && first) report("queued", run);
-        return;
-      }
       const message = error instanceof Error ? error.message : "";
       const uncertain = signal.aborted || error instanceof ChannelDeliveryUnknownError || !!run.submitting;
       run.state = uncertain ? "unknown" : "failed";
@@ -175,6 +192,7 @@ export class ReminderEngine {
               : "执行中断，结果待核实";
       else if (error instanceof LegacyWorkError) {
         run.note = "旧项目任务已暂停，当前会话权限超出原只读范围。请重新确认任务。";
+        run.pauseNotice = true;
         store.atomic(() => {
           const job = store.get(run.job.id);
           if (job && store.valid(run)) store.save({ ...job, status: "paused", next: run.due, updated: now() });
@@ -189,18 +207,18 @@ export class ReminderEngine {
       else run.note = "渠道发送失败，可核对后补发";
       if (
         from === "running" &&
-        run.state === "failed" &&
+        (run.state === "failed" || (run.state === "unknown" && !signal.aborted)) &&
         this.options.failureNotice &&
         store.valid(run) &&
         authorize(run.job.destination)
       ) {
         // A separate, explicitly labelled failure notice, never the saved prompt.
+        run.unconfirmed = run.state === "unknown";
         run.diagnostic = true;
         run.pages = this.options.pages(run, this.options.failureNotice(run));
         run.state = "ready";
       }
     } finally {
-      clearTimeout(timeout);
       clearInterval(heartbeat);
     }
     if (store.update(run, from, run.state === "ready" ? now() : null)) report(run.state, run);
@@ -222,7 +240,7 @@ export function resend(store: ReminderStore, run: Run, now: number, confirmed = 
   const next: Run = {
     ...run,
     state: "ready",
-    note: run.diagnostic ? "执行失败" : undefined,
+    note: run.missed ? "服务中断或休眠，未执行" : run.diagnostic ? "执行失败" : undefined,
     retryOnInbound: false,
     retryAttempted: true,
   };

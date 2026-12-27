@@ -1,8 +1,7 @@
 import { AsyncResource } from "node:async_hooks";
 import type { QueuedSteer } from "../bridge/bridge-types.js";
 import type { BridgeDelivery } from "../bridge/delivery.js";
-import { TimerDiagnostics } from "./diagnostics.js";
-import type { TurnScheduler } from "../bridge/turn-scheduler.js";
+import { TimerDiagnostics, timerRef } from "./diagnostics.js";
 import type { ChannelRegistry } from "../channels/registry.js";
 import type { CodexAdapter, CodexSession, ReminderTurn } from "../codex/types.js";
 import type { Logger } from "../logging/logger.js";
@@ -43,13 +42,13 @@ export interface ReminderConfig {
   file: string;
   zone?: string;
   now?(): number;
+  monotonicNow?(): number;
   enabled?(destination: Destination): boolean;
 }
 
 interface Options extends ReminderConfig {
   channels: ChannelRegistry;
   state: MemoryStateStore;
-  scheduler: TurnScheduler;
   delivery: BridgeDelivery;
   inChat: RunInChat;
   cwd: string;
@@ -62,6 +61,7 @@ export interface Exchange extends ReminderTurn {
   delivery?: Promise<void>;
   echoes: Set<string>;
   prepareSteer(batch: QueuedSteer[]): () => void;
+  beginScheduledInput(): () => void;
 }
 
 export class ReminderService {
@@ -90,14 +90,19 @@ export class ReminderService {
     this.engine = new ReminderEngine({
       now: this.now,
       store: this.store,
-      scheduler: options.scheduler,
+      monotonicNow: options.monotonicNow,
       inChat: options.inChat,
       authorize: (d) => this.authorize(d),
       pages: ({ job: { destination: d } }, text) =>
         options.channels.require(d.channelId).textPages?.(targetFor(d), text) ?? [text],
       send: (run, guard) => this.deliver(run, guard),
       failureNotice: (run) =>
-        ["【Chat-Codex · 定时任务未完成】", run.note, "发 /timer 查看记录，确认后可重新安排。"].join("\n"),
+        [
+          run.unconfirmed ? "【Chat-Codex · 定时任务待核实】" : "【Chat-Codex · 定时任务未完成】",
+          "任务 T-" + timerRef(run.job),
+          run.note,
+          run.unconfirmed ? "请先核对原会话，避免重复执行。" : "发 /timer 查看记录，确认后可重新安排。",
+        ].join("\n"),
       report: (stage, run) => this.logs.report(stage, run),
     });
     options.codex.enableReminderTool!({
@@ -112,6 +117,11 @@ export class ReminderService {
 
   canContinue(run: Run) {
     return this.authorize(run.job.destination) && this.store.valid(run) && this.store.run(run.id)?.state === "running";
+  }
+
+  stamp(run: Run, session: string) {
+    run.dispatchedAt = this.now();
+    this.logs.bound(run, session);
   }
 
   start() {
@@ -314,6 +324,16 @@ export class ReminderService {
     const exchange: Exchange = {
       echoes: new Set(),
       invoke: bind(initial, message, target),
+      beginScheduledInput: () => {
+        // A scheduled input is not a fresh user request. Commands already
+        // started keep their original binding. The next human steer binds anew.
+        const previous = exchange.invoke;
+        const scheduled = () => ({ success: false, text: "定时消息不能代替用户管理定时任务。" });
+        exchange.invoke = scheduled;
+        return () => {
+          if (exchange.invoke === scheduled) exchange.invoke = previous;
+        };
+      },
       prepareSteer: (batch) => {
         const actors = batch.map((item) => this.actors.get(item.message));
         const latest = batch.at(-1);

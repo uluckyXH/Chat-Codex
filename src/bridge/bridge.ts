@@ -78,7 +78,6 @@ import { handleGroupReceiveCommand } from "./commands/group-receive-command.js";
 import { handleModelCommand, type DisplayedModels } from "./commands/model-command.js";
 import { handleNewSessionCommand } from "./commands/new-command.js";
 import { handlePermissionCommand } from "./commands/permission-command.js";
-import { ReminderBusyError } from "../reminders/execute.js";
 import { ReminderService } from "../reminders/service.js";
 import { handleProgressModeCommand } from "./commands/progress-command.js";
 import { handleSendFileCommand } from "./commands/sendfile-command.js";
@@ -291,23 +290,12 @@ export class Bridge {
         this.reminders = new ReminderService({
           ...options.reminders,
           codex: this.codex,
-          scheduler: this.turnScheduler,
           delivery:this.delivery,
           state: this.state,
           channels: this.channels,
           logger: this.logger,
           cwd: this.cwd,
-          inChat: (run, signal, task) => {
-            const key = run.job.destination.routeKey;
-            if (
-              this.isCompactRunning(key) ||
-              this.pendingInput.has(key) ||
-              this.approvals.open(key).length ||
-              this.routeSteering.hasPendingWorkForRoute(key)
-            )
-              throw new ReminderBusyError();
-            return this.routeQueue.runScheduled(run, signal, task);
-          },
+          inChat: (run, signal, checkpoint) => this.routeQueue.runScheduled(run, signal, checkpoint),
           admin: (route, actor) =>
             !this.stopping && !this.groupAccess.error() && this.groupAccess.canManage(route, actor).allowed,
         });

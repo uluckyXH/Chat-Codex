@@ -76,6 +76,14 @@ const server = http.createServer(async (req, res) => {
     item = {type:"function_call",call_id:"create-real",name:"manage_reminder",
       arguments:JSON.stringify({action:"create",kind:"after",seconds:180,instruction:"准备开会"})};
   }
+  if (scenario === "timer-before-pause" && n === 1) {
+    item = {
+      type: "function_call",
+      call_id: "before-pause",
+      name: "manage_reminder",
+      arguments: JSON.stringify({ action: "create", kind: "after", seconds: 30, instruction: "检查烤箱" }),
+    };
+  }
   if(n===1 && ["legacy-create","legacy-list"].includes(scenario)){
     const cmd=scenario==="legacy-list" ? "chat-codex timer list" :
       'chat-codex timer create --stdin <<\'JSON\'\n{"kind":"after","seconds":180,"instruction":"喝水测试"}\nJSON';
@@ -83,6 +91,24 @@ const server = http.createServer(async (req, res) => {
   }
   if (n === 1 && scenario==="timer-list") {
     item = {type:"function_call",call_id:"scheduler",name:"manage_reminder",arguments:JSON.stringify({action:"list"})};
+  }
+  if ((scenario === "live-create" || scenario === "live-due") && n === 1) {
+    // Codex's in-turn wait only. Never request any change to system power or the host clock.
+    item = {
+      type: "function_call",
+      namespace: "clock",
+      name: "sleep",
+      call_id: "wait-" + scenario,
+      arguments: JSON.stringify({ duration_ms: 8000 }),
+    };
+  }
+  if (scenario === "live-create" && n === 2) {
+    item = {
+      type: "function_call",
+      name: "manage_reminder",
+      call_id: "supplement-create",
+      arguments: JSON.stringify({ action: "create", kind: "after", seconds: 900, instruction: "模拟取件" }),
+    };
   }
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   res.end(
@@ -304,6 +330,94 @@ async function legacyConversation() {
   console.log("legacy ok · one guide, local create/list, restart, bound turn and follow-up");
 }
 
+async function liveSteering() {
+  const dir = path.join(root, "live");
+  const state = new FileStateStore({ rootDir: dir });
+  const channel = new MockChannelAdapter({ id: "mock", accountId: "bot" });
+  channel.reminderIdentity = () => "fixture";
+  const key = "mock:bot:direct:peer";
+  const at = new Date().toISOString();
+  state.trustRoute({
+    routeKey: key,
+    channelId: "mock",
+    accountId: "bot",
+    conversationKind: "direct",
+    conversationId: "peer",
+    trustedAt: at,
+    trustedBySenderId: "peer",
+    trustMethod: "pairing_code",
+    createdAt: at,
+    updatedAt: at,
+  });
+  const file = path.join(dir, "timers.sqlite");
+  let now = Date.parse("2026-12-15T19:42:44+08:00");
+  const codex = adapter();
+  const run = codex.run.bind(codex);
+  let waits = 0;
+  const turns = [];
+  codex.run = async function* (...args) {
+    for await (const event of run(...args)) {
+      if (event.type === "assistant.progress" && event.text.includes("Codex 正在等待")) waits++;
+      if (event.type === "turn.started") turns.push(event.turnId);
+      yield event;
+    }
+  };
+  const bridge = new Bridge({
+    state,
+    channel,
+    codex,
+    cwd,
+    steerDebounceMs: 5,
+    reminders: { file, now: () => now, zone: "Asia/Shanghai" },
+  });
+  const send = (text) => channel.emitText(text, { senderId: "peer", conversationId: "peer" });
+  try {
+    await bridge.start();
+    reset("live-create");
+    await send("先处理第一件事情");
+    await until(() => waits === 1 || counter > 1, "foreground Codex clock tool");
+    assert.equal(waits, 1, "Codex must actually enter its clock tool");
+    now += 6000;
+    await send("15分钟后提醒我取件");
+    await until(() => channel.sentMessages.some((m) => m.text === "done-live-create"), "steered timer create");
+    await bridge.waitForIdle();
+    assert.equal(turns.length, 1);
+    assert.ok(bodies[1].includes("Sleep interrupted by new input"));
+    assert.ok(bodies[1].includes("15分钟后提醒我取件"));
+    assert.match(bridge.reminderOverview()[0].next, /19:57:50/);
+    assert.equal(channel.sentMessages.filter((m) => m.text.startsWith("【Chat-Codex · 已设置】")).length, 1);
+    reset("live-due");
+    await send("继续处理另一件事");
+    await until(() => waits === 2 || counter > 1, "second Codex clock tool");
+    assert.equal(waits, 2);
+    now += 901000;
+    await send("/timer");
+    await until(
+      () => channel.sentMessages.some((m) => m.text === "done-live-due"),
+      "scheduled input interrupts Codex clock",
+    );
+    await bridge.waitForIdle();
+    assert.ok(bodies[1].includes("Sleep interrupted by new input"));
+    assert.match(bodies[1], /Scheduled for: 2026-12-15 19:57:50 Tuesday/);
+    assert.match(bodies[1], /Dispatched at: 2026-12-15 19:57:51 Tuesday/);
+    assert.equal(turns.length, 2);
+    const db = new ReminderStore(file);
+    try {
+      const [entry] = db.recent(db.list()[0].id);
+      assert.equal(entry.turn, turns[1]);
+      assert.equal(entry.state, "submitted");
+    } finally {
+      db.close();
+    }
+    assert.equal(channel.sentMessages.filter((m) => m.text === "done-live-due").length, 1);
+    console.log(
+      "live steering ok · original turn + 6s supplement → anchored timer → Codex clock interrupted by due input",
+    );
+  } finally {
+    await bridge.stop();
+  }
+}
+
 async function scheduledWeixin() {
   const file = path.join(root, "reminders.sqlite");
   const stateDir = path.join(root, "weixin");
@@ -354,7 +468,7 @@ async function scheduledWeixin() {
       channel,
       cwd,
       routeTrustMode: "real_channels",
-      reminders: { file, now: () => clock, zone: "Asia/Shanghai" },
+      reminders: { file, now: () => clock, monotonicNow: () => 0, zone: "Asia/Shanghai" },
     });
   }
   reset("timer-create");
@@ -425,6 +539,25 @@ async function scheduledWeixin() {
     assert.ok(!bodies.join("").includes("[Chat-Codex clock]"));
     assert.equal(sent.at(-1).item_list[0].text_item.text, "done-timer-list");
     console.log("weixin scheduled ok · same bound thread, private log matches Codex input and Weixin page, native list");
+    reset("timer-before-pause");
+    await second.handleMessage({ ...inbound, id: "102", text: "30 秒后提醒我检查烤箱" });
+    await second.waitForIdle();
+    assert.match(sent.at(-2).item_list[0].text_item.text, /已设置/);
+    sent.length = 0;
+    reset("timer-after-pause");
+    // Advance only the injected wall clock. Let the service poll without an inbound message.
+    clock += 95_000;
+    await until(() => sent.length > 0, "automatic missed notice via Weixin sendmessage");
+    await second.waitForIdle();
+    assert.equal(counter, 0);
+    assert.equal(sent.length, 1);
+    const [warning] = sent;
+    assert.equal(warning.to_user_id, "peer");
+    assert.equal(warning.context_token, "test_weixin_context");
+    assert.equal(warning.item_list[0].type, 1);
+    assert.match(warning.item_list[0].text_item.text, /错过执行[\s\S]*检查烤箱[\s\S]*未投递给 Codex/);
+    assert.doesNotMatch(warning.item_list[0].text_item.text, /test_weixin_context|This is a scheduled task/);
+    console.log("weixin wake ok · one missed notice with the trusted token, no inbound or model request");
   } finally {
     await second.stop();
     finish();
@@ -547,6 +680,13 @@ stream_max_retries = 0
   );
   const originalConfig=fs.readFileSync(path.join(home,"config.toml"));
   await legacyConversation();
+  const fixtureConfig = path.join(home, "config.toml");
+  try {
+    fs.appendFileSync(fixtureConfig, "\n[features.current_time_reminder]\nenabled = true\nsleep_tool = true\n");
+    await liveSteering();
+  } finally {
+    fs.writeFileSync(fixtureConfig, originalConfig);
+  }
   await scheduledWeixin();
   assert.deepEqual(fs.readFileSync(path.join(home,"config.toml")),originalConfig);
   let session;

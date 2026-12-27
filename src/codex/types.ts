@@ -362,7 +362,8 @@ export interface CodexAdapter {
   resumeSession(sessionId: string, onFreshResume?: (session: CodexSession) => void): Promise<CodexSession>;
   reloadSession?(sessionId: string, freshlyResumed?: CodexSession): Promise<CodexSessionReloadResult>;
   run(sessionId: string, prompt: CodexPromptInput, options?: CodexRunOptions): AsyncIterable<CodexEvent>;
-  steer?(sessionId: string, prompt: CodexPromptInput, expectedTurnId?: string): Promise<void>;
+  activeTurnId?(sessionId: string): string | undefined;
+  steer?(sessionId: string, prompt: CodexPromptInput, expectedTurnId?: string): Promise<void | string>;
   cancel?(sessionId: string): Promise<void>;
   getStatus(sessionId: string): Promise<CodexSessionStatus>;
   getCwdDiagnostic?(sessionId?: string): CodexCwdDiagnostic | undefined;

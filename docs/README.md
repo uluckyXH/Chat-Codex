@@ -4,7 +4,7 @@
 
 ## 2026-12-14 · 定时任务回到当前会话
 
-[设计首页](reminders/README.md) · [消息直达、旧会话一次引导与 CLI](reminders/01-conversation-and-tools.zh-CN.md) · [到点投递](reminders/02-delivery.zh-CN.md) · [终端与磁盘日志](reminders/03-logs.zh-CN.md) · [开发与验收](reminders/04-implementation-and-tests.zh-CN.md)
+[设计首页](reminders/README.md) · [消息直达、旧会话一次引导与 CLI](reminders/01-conversation-and-tools.zh-CN.md) · [到点投递](reminders/02-delivery.zh-CN.md) · [终端与磁盘日志](reminders/03-logs.zh-CN.md) · [开发与验收](reminders/04-implementation-and-tests.zh-CN.md) · [忙时提交、补充消息和休眠告警](reminders/05-live-dispatch.zh-CN.md)
 
 用户原话直接进入当前绑定的 Codex 会话。旧会话只在首次合适的普通消息末尾附加一段简短英文引导。到点后复用原聊天当前的主会话，设置、执行、投递在终端和诊断日志中都可核对。[实现与复验结果](../reports/tests/bound-reminder-session.zh-CN.md)记录新旧会话、源码启动、实际 CLI、回环模型与渠道模拟测试。
 
@@ -12,7 +12,7 @@
 
 [上一版接入方案](codex-reminder-tools.zh-CN.md) · [真实模型实验与 OpenClaw 微信投递核验](../reports/tests/codex-reminder-tools-and-weixin.zh-CN.md) · [自由输入实验脚本](../scripts/experiments/reminder-lab.mjs)
 
-主分支已接入[定时服务](../src/reminders/service.ts)和[调度器](../src/reminders/engine.ts)。创建时 Codex 理解需求并调用工具，Chat-Codex 保存执行指令和原聊天。每次到点都按[Codex 到点执行引导](codex-reminder-tools.zh-CN.md#codex-到点执行引导)重新调用模型，把本轮最终回复推回原微信或飞书。[定时结果识别与路由](codex-reminder-tools.zh-CN.md#定时结果识别与路由)说明怎样核对原目标并复用普通消息接口。[微信令牌缓存](../src/channels/weixin/weixin-context-store.ts)已实现。本机 CLI 配合模拟模型与渠道已跑通创建、重启、到点再次执行和投递。真机到达率待验。使用方法见[定时任务](../README.md#定时任务)。
+主分支已接入[定时服务](../src/reminders/service.ts)和[调度器](../src/reminders/engine.ts)。创建时 Codex 理解需求并调用工具，Chat-Codex 保存执行指令和原聊天。在线到点按[当前投递规则](reminders/02-delivery.zh-CN.md)提交到绑定会话，回复回到原微信或飞书。错过的任务仅发送系统提示。[定时结果识别与路由](codex-reminder-tools.zh-CN.md#定时结果识别与路由)说明怎样核对原目标并复用普通消息接口。[微信令牌缓存](../src/channels/weixin/weixin-context-store.ts)已实现。本机 CLI 配合模拟模型与渠道已跑通创建、重启、到点再次执行和投递。真机到达率待验。使用方法见[定时任务](../README.md#定时任务)。
 
 ## 2026-12-14 · 渠道适配与交互改进
 

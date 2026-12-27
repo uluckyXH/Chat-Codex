@@ -32,7 +32,7 @@ type Stage =
   | "reminder.saved"
   | "reminder.rejected"
   | "reminder.due"
-  | "reminder.waiting"
+  | "reminder.missed"
   | "reminder.bound"
   | "reminder.input"
   | "reminder.progress"
@@ -272,7 +272,7 @@ export class RuntimeEvents {
             : undefined,
         state:
           typeof data.state === "string" &&
-          /^(native|cli|unknown|unavailable|accepted|rejected|pending|queued|running|ready|sending|sent|failed|cancelled|missed|quiet|storage_error)$/.test(
+          /^(native|cli|unknown|unavailable|accepted|rejected|pending|queued|running|ready|sending|submitted|sent|failed|cancelled|missed|quiet|storage_error)$/.test(
             data.state,
           )
             ? data.state

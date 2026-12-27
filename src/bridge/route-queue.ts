@@ -2,14 +2,14 @@ import { scheduledContext, targetFor } from "../reminders/interactions.js";
 import type { Exchange } from "../reminders/service.js";
 import {
   LegacyWorkError,
-  ReminderBusyError,
   ReminderInterrupted,
   type RunInChat,
   type ScheduledTurn,
   scheduledPrompt,
   conditionSchema,
 } from "../reminders/execute.js";
-import { requireInput } from "../reminders/calendar.js";
+import { AppServerRequestError } from "../codex/app-server/rpc-client.js";
+import { requireInput, TimerInputError } from "../reminders/calendar.js";
 import type { ApprovalManager } from "../approvals/approval-manager.js";
 import { randomUUID } from "node:crypto";
 import { currentTrace, diagnostic, withTrace } from "../logging/runtime-events.js";
@@ -94,7 +94,9 @@ export class BridgeRouteQueue {
   private readonly pendingInput?: BridgePendingInputManager;
   private readonly queues = new Map<string, QueuedPrompt[]>();
   private readonly workers = new Map<string, Promise<void>>();
-  private readonly scheduled = new Set<string>();
+  private readonly scheduled = new Map<string, Promise<void>>();
+  private readonly submissions = new Map<string, Promise<void>>();
+  private readonly active = new Map<string, { session: string; turn: string }>();
   private readonly reminderTurns = new Map<string, { sessionId: string; turnId: string; exchange: Exchange }>();
   private readonly abortControllers = new Map<string, AbortController>();
 
@@ -164,7 +166,7 @@ export class BridgeRouteQueue {
     if (pendingAhead > 0) {
       await this.delivery.sendText(target, `已加入队列，前面还有 ${pendingAhead} 条消息。`);
     }
-    if (!this.workers.has(message.routeKey) && !this.hasBackgroundTurnForRoute(message.routeKey)) {
+    if (!this.isRouteBusy(message.routeKey)) {
       this.startRouteWorker(message.routeKey);
     }
   }
@@ -203,108 +205,169 @@ export class BridgeRouteQueue {
     };
   }
 
-  /** Reserve the same lane as foreground prompts. Never steer either turn into the other. */
-  runScheduled: RunInChat = async (run, signal, checkpoint) => {
-    const key = run.job.destination.routeKey;
-    if (this.isRouteBusy(key) || this.queueLength(key)) throw new ReminderBusyError();
-    const id = this.state.getBinding(key)?.sessionId;
-    if (!id) throw new ReminderBusyError("当前聊天未绑定会话，请用 /new 或 /resume 绑定。");
-    const check = () => {
-      signal.throwIfAborted();
-      if (!run.thread && this.state.getBinding(key)?.sessionId !== id) throw new ReminderBusyError();
-      requireInput(
-        this.state.getBinding(key)?.sessionId === id && this.state.getSessionOwner(id)?.ownerRouteKey === key,
-        "聊天绑定已变化，已停止执行。",
-      );
+  /** Serialize submissions to a single chat, never the time the model spends answering. */
+  private async submit<T>(key: string, start: (accepted: () => void) => Promise<T>): Promise<T> {
+    const prior = this.submissions.get(key);
+    let release!: () => void;
+    const fence = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.submissions.set(key, fence);
+    const accepted = () => {
+      release();
+      if (this.submissions.get(key) === fence) this.submissions.delete(key);
     };
-    check();
-    this.scheduled.add(key);
-    const work = Promise.resolve().then(async () => {
+    try {
+      if (prior) await prior;
+      return await start(accepted);
+    } finally {
+      accepted();
+    }
+  }
+
+  runScheduled: RunInChat = (run, signal, checkpoint) => {
+    const key = run.job.destination.routeKey;
+    return this.submit(key, async (accepted) => {
+      const id = this.state.getBinding(key)?.sessionId;
+      requireInput(id, "当前聊天未绑定会话，请先用 /new 或 /resume 绑定。");
+      const check = () => {
+        signal.throwIfAborted();
+        requireInput(
+          this.state.getBinding(key)?.sessionId === id && this.state.getSessionOwner(id)?.ownerRouteKey === key,
+          "聊天绑定已变化，本次未继续执行。",
+        );
+      };
       check();
       let fresh: CodexSession | undefined;
-      const session = await this.codex
-        .resumeSession(id, (loaded) => {
-          fresh = loaded;
-        })
-        .catch((error) => {
-          if (error instanceof Error && error.message.includes("仍被另一个 Codex 进程占用"))
-            throw new ReminderBusyError("等待其他 Codex 进程释放绑定会话");
-          throw error;
-        });
+      const session = await this.codex.resumeSession(id, (loaded) => {
+        fresh = loaded;
+      });
       check();
       requireInput(session.id === id, "恢复的会话与当前绑定不一致。");
-      const status = await this.codex.getStatus(id);
-      if (["running", "waiting_input", "waiting_approval"].includes(status.type)) throw new ReminderBusyError();
-      const refresh = await this.contextRefresh?.beforeRun({ routeKey: key, sessionId: id, freshlyResumed: fresh });
-      requireInput(refresh?.type !== "reload_failed", "绑定会话刷新失败，已停止执行。");
-      check();
-      const current = refresh?.type === "reloaded" ? await this.codex.resumeSession(id) : session;
-      check();
-      requireInput(current.id === id, "当前会话已变化。");
       if (!this.state.getSession(id)) {
-        requireInput(this.state.activateOwnedSession(key, current).ok, "当前会话归属已变化。");
+        requireInput(this.state.activateOwnedSession(key, session).ok, "当前会话归属已变化。");
         const policy = this.state.getSessionRunPolicy(id);
         if (policy) this.codex.setRunPolicy?.(policy, id);
       }
-      requireInput(!run.job.cwd || run.job.cwd === current.cwd, "当前绑定项目已改变，请重新确认项目。");
-      const policy = this.codex.getRunPolicy?.(id);
-      if (run.job.cwd && !run.job.boundWork && (policy?.sandbox !== "read-only" || policy.permissionMode === "full"))
-        throw new LegacyWorkError();
+      const scope = (current: CodexSession) => {
+        check();
+        requireInput(current.id === id, "当前会话已变化。");
+        requireInput(!run.job.cwd || run.job.cwd === current.cwd, "当前绑定项目已改变，请重新确认项目。");
+        const policy = this.codex.getRunPolicy?.(id);
+        if (run.job.cwd && !run.job.boundWork && (policy?.sandbox !== "read-only" || policy.permissionMode === "full"))
+          throw new LegacyWorkError();
+      };
+      scope(session);
+      // During an active turn use its input path directly, including questions,
+      // approvals and sleep. Never open a second stream for the same turn.
+      const steerActive = async (resolved: CodexSession) => {
+        const active = this.active.get(key);
+        let turn = this.codex.activeTurnId
+          ? this.codex.activeTurnId(id)
+          : active?.session === id
+            ? active.turn
+            : undefined;
+        if (!turn) {
+          const status = await this.codex.getStatus(id);
+          if (status.type === "running") turn = status.turnId;
+          else if (status.type !== "waiting_input" && status.type !== "waiting_approval") return false;
+        }
+        const steer = this.codex.steer?.bind(this.codex);
+        requireInput(steer, "当前 Codex 不支持向运行中的会话提交消息。");
+        scope(resolved);
+        this.reminders?.stamp(run, id);
+        const text = scheduledPrompt(run);
+        run.submitting = true;
+        checkpoint();
+        const current = this.reminderTurns.get(key);
+        const restore =
+          current?.sessionId === id && current.turnId === turn ? current.exchange.beginScheduledInput() : undefined;
+        try {
+          const actual = await steer(id, text, turn);
+          run.thread = id;
+          run.turn = actual || turn;
+          delete run.submitting;
+          checkpoint();
+          this.reminders?.logs.submitted(run, text);
+          return true;
+        } catch (error) {
+          if (
+            error instanceof AppServerRequestError ||
+            (error instanceof Error &&
+              /^(no active turn to steer|question turn is no longer active)$/.test(error.message))
+          ) {
+            restore?.();
+            delete run.submitting;
+            // An acknowledged rejection after the previous turn finished can be retried as a new turn.
+            if (/^no active turn to steer/.test(error.message) && (await this.codex.getStatus(id)).type === "idle") {
+              check();
+              return false;
+            }
+            throw new TimerInputError("Codex 未接收本次补充消息，请在原会话核对。");
+          }
+          throw error;
+        }
+      };
+      if (await steerActive(session)) return null;
+      const refresh = await this.contextRefresh?.beforeRun({ routeKey: key, sessionId: id, freshlyResumed: fresh });
+      requireInput(refresh?.type !== "reload_failed", "绑定会话刷新失败，已停止执行。");
+      const current = refresh?.type === "reloaded" ? await this.codex.resumeSession(id) : session;
+      scope(current);
+      if (this.codex.activeTurnId?.(id) && (await steerActive(current))) return null;
       const onAbort = () => {
-        if (run.turn) void this.codex.cancel?.(id).catch(() => {});
+        if (run.turn && this.active.get(key)?.turn === run.turn) void this.codex.cancel?.(id).catch(() => {});
       };
       signal.addEventListener("abort", onAbort, { once: true });
+      this.reminders?.stamp(run, id);
+      const work = this.runTurn(
+        scheduledContext(run),
+        targetFor(run.job.destination),
+        scheduledPrompt(run),
+        current,
+        false,
+        this.currentCollaborationMode(key),
+        signal,
+        accepted,
+        { run, check, checkpoint },
+      );
+      let finish!: () => void;
+      const worker = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      this.scheduled.set(key, worker);
       try {
-        this.reminders?.logs.bound(run, id);
-        const text = await this.runTurn(
-          scheduledContext(run),
-          targetFor(run.job.destination),
-          scheduledPrompt(run),
-          current,
-          false,
-          this.currentCollaborationMode(key),
-          signal,
-          { run, check, checkpoint },
-        );
+        const text = await work;
         requireInput(text, "Codex 没有生成最终答复。");
         return text;
       } finally {
         signal.removeEventListener("abort", onAbort);
         if (run.turn) {
+          if (this.active.get(key)?.turn === run.turn) this.active.delete(key);
           this.pendingInput?.clearTurn(key, id, run.turn);
           this.approvals.cancelTurn(key, id, run.turn, "本轮任务已结束。");
           await this.contextRefresh?.recordAfterRun(id).catch(() => this.logger.warn("记录定时执行的会话快照失败。"));
         }
-        this.progressDelivery.clearRoute(key);
-        this.commentaryDelivery.clearRoute(key);
+        finish();
+        if (this.scheduled.get(key) === worker) {
+          this.progressDelivery.clearRoute(key);
+          this.commentaryDelivery.clearRoute(key);
+          this.scheduled.delete(key);
+          if (this.queueLength(key) && !this.isRouteBusy(key)) this.startRouteWorker(key);
+        }
       }
     });
-    this.workers.set(
-      key,
-      work.then(
-        () => {},
-        () => {},
-      ),
-    );
-    try {
-      return await work;
-    } finally {
-      this.scheduled.delete(key);
-      this.workers.delete(key);
-      if (this.queueLength(key) && !this.hasBackgroundTurnForRoute(key)) this.startRouteWorker(key);
-    }
   };
 
   isRouteBusy(routeKey: string): boolean {
-    return this.workers.has(routeKey) || this.hasBackgroundTurnForRoute(routeKey);
+    return this.hasWorker(routeKey) || this.hasBackgroundTurnForRoute(routeKey);
   }
 
   hasWorker(routeKey: string): boolean {
-    return this.workers.has(routeKey);
+    return this.workers.has(routeKey) || this.scheduled.has(routeKey);
   }
 
   workerCount(): number {
-    return this.workers.size;
+    return this.workers.size + this.scheduled.size;
   }
 
   queueLength(routeKey: string): number {
@@ -328,8 +391,8 @@ export class BridgeRouteQueue {
   }
 
   async waitForWorkers(): Promise<void> {
-    if (this.workers.size > 0) {
-      await Promise.all([...this.workers.values()]);
+    if (this.workerCount() > 0) {
+      await Promise.all([...this.workers.values(), ...this.scheduled.values()]);
     }
   }
 
@@ -453,13 +516,23 @@ export class BridgeRouteQueue {
             );
           }
           await this.delivery.withTyping(target, async () => {
-            await this.runTurn(message, target, prompt, session, sendFile, collaborationMode, signal);
+            // Don't hold the submission fence while waiting for an earlier scheduled response.
+            while (!signal.aborted) {
+              const done = await this.submit(message.routeKey, async (accepted) => {
+                if (this.isScheduled(message.routeKey)) return false;
+                await this.runTurn(message, target, prompt, session, sendFile, collaborationMode, signal, accepted);
+                return true;
+              });
+              if (done) return;
+              await this.scheduled.get(message.routeKey);
+            }
           });
         },
         { signal },
       );
     } finally {
       this.reminderTurns.delete(message.routeKey);
+      if (!this.isScheduled(message.routeKey)) this.active.delete(message.routeKey);
       await this.contextRefresh?.recordAfterRun(session.id);
       await this.progressDelivery.flushRoute(message.routeKey);
       await this.commentaryDelivery.flushRoute(message.routeKey);
@@ -477,6 +550,7 @@ export class BridgeRouteQueue {
     sendFile: boolean,
     collaborationMode: CodexCollaborationMode | undefined,
     signal: AbortSignal,
+    accepted: () => void,
     scheduled?: ScheduledTurn,
   ): Promise<string | undefined> {
     const deliveryPolicy = this.deliveryPolicyFor(message);
@@ -557,6 +631,8 @@ export class BridgeRouteQueue {
         diagnostic(event.type, { turn: event.turnId, session: event.sessionId });
       }
       if (event.type === "turn.started") {
+        this.active.set(message.routeKey, { session: session.id, turn: event.turnId });
+        accepted();
         if (reminders && event.sessionId === session.id) {
           this.reminderTurns.set(message.routeKey, {
             sessionId: session.id,
@@ -672,6 +748,7 @@ export class BridgeRouteQueue {
             startedAt: currentTurnStartedAt,
           });
       } else if (event.type === "turn.completed") {
+        this.active.delete(message.routeKey);
         complete = true;
         this.pendingInput?.clearTurn(message.routeKey, event.sessionId, event.turnId);
         if (!isTerminalLifecycleStatus(this.state.getSession(session.id)?.status)) {
@@ -687,6 +764,7 @@ export class BridgeRouteQueue {
         });
       } else if (event.type === "turn.interrupted") {
         turnFailed = true;
+        this.active.delete(message.routeKey);
         this.approvals.cancelTurn(message.routeKey, event.sessionId, event.turnId, "Codex 当前任务已中断。");
         await this.delivery.advanceApprovals(message.routeKey);
         this.pendingInput?.clearTurn(message.routeKey, event.sessionId, event.turnId);
@@ -695,6 +773,7 @@ export class BridgeRouteQueue {
         await this.delivery.sendText(target, "Codex 当前任务已中断。");
       } else if (event.type === "turn.failed") {
         turnFailed = true;
+        this.active.delete(message.routeKey);
         this.approvals.cancelTurn(
           message.routeKey,
           event.sessionId,

@@ -7,6 +7,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { spawnSync } from "node:child_process";
 import { startDiagnostics, logFiles, withTrace } from "../../src/logging/runtime-events.js";
 import { RuntimeLogStore, RuntimeTuiLogger, RuntimeTuiTranscriptSink } from "../../src/cli/tui/runtime-log.js";
+import { AppServerRequestError } from "../../src/codex/app-server/rpc-client.js";
 import { Bridge } from "../../src/bridge/bridge.js";
 import { MockChannelAdapter } from "../../src/channels/mock/mock-channel-adapter.js";
 import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
@@ -112,6 +113,7 @@ async function fixture(t: TestContext, ask = false, logs?: RuntimeLogStore) {
   const channel = new Channel({ id: "wx", accountId: "bot" });
   const model = new Model();
   let now = then;
+  let awake = 0;
   let seq = 0;
   const options = {
     channel,
@@ -121,7 +123,7 @@ async function fixture(t: TestContext, ask = false, logs?: RuntimeLogStore) {
     cwd: dir,
     progressMode: "silent" as const,
     steerDebounceMs: 2,
-    reminders: { file, now: () => now, zone: "Asia/Shanghai" },
+    reminders: { file, now: () => now, monotonicNow: () => awake, zone: "Asia/Shanghai" },
     ...(ask ? { unboundRoutePolicy: "ask" as const } : {}),
   };
   let bridge = new Bridge(options);
@@ -154,6 +156,13 @@ async function fixture(t: TestContext, ask = false, logs?: RuntimeLogStore) {
     routeKey,
     advance(ms: number) {
       now += ms;
+      awake += ms;
+    },
+    suspend(ms: number) {
+      now += ms;
+    },
+    async pulse() {
+      await channel.emitText("/timer", { senderId: "peer", conversationId: "peer" });
     },
     overview: () => bridge.reminderOverview()!,
     async idle() {
@@ -573,7 +582,10 @@ test("switching the binding before firing always uses the current owned session"
   assert.notEqual(original, current);
   await f.restart(180000);
   assert.equal(f.model.calls.at(-1)!.sessionId, current);
-  assert.equal(f.model.calls.at(-1)!.input, "This is a scheduled task.\n\n喝水");
+  assert.equal(
+    f.model.calls.at(-1)!.input,
+    "This is a scheduled task.\n\nScheduled for: 2026-12-14 09:03:00 Monday\nDispatched at: 2026-12-14 09:03:00 Monday\nTimezone: Asia/Shanghai\n\n喝水",
+  );
   f.model.step = () => "看到了";
   assert.equal(await f.send("刚才提醒我什么"), "看到了");
   assert.equal(f.model.calls.at(-1)!.sessionId, current);
@@ -660,14 +672,14 @@ test("scheduled questions and approvals use the ordinary bound session controls"
   }
 });
 
-test("unbound triggers wait for a binding, without a hidden session or delivery", async (t) => {
+test("unbound triggers notify the chat without launching a hidden session", async (t) => {
   const f = await fixture(t);
   await f.send("设置");
   f.state.unbindSession(f.routeKey);
   await f.restart(180000);
   assert.equal(f.model.calls.length, 1);
-  assert.match(f.overview()[0].last, /等待执行/);
-  assert.ok(!f.channel.sentMessages.some((m) => m.options?.scheduled));
+  assert.match(f.overview()[0].last, /未绑定会话/);
+  assert.match(f.channel.sentMessages.at(-1)!.text, /未绑定会话/);
 });
 
 test("a legacy read-only project never inherits new write permissions silently", async (t) => {
@@ -713,7 +725,10 @@ test("TUI and timer logs show actual messages while ordinary diagnostics stay re
   assert.match(log, /当前会话 .*准备提交/);
   const submitted = ui.snapshot().filter((x) => x.kind === "timer" && x.source.includes("已提交给 Codex"));
   assert.equal(submitted.length, 1);
-  assert.match(submitted[0].message, /This is a scheduled task\.\n    │ \n    │ 喝水/);
+  assert.match(
+    submitted[0].message,
+    /This is a scheduled task\.[\s\S]*Scheduled for:[\s\S]*Dispatched at:[\s\S]*│ 喝水/,
+  );
   assert.match(log, /Codex 开始执行/);
   assert.match(log, /测试专用旁白/);
   assert.match(log, /工具执行开始/);
@@ -784,60 +799,52 @@ test("TUI and timer logs show actual messages while ordinary diagnostics stay re
   assert.doesNotMatch(cli("--trace", due.traceId), /reminder.saved/);
 });
 
-test("a due trigger waits for the busy foreground, then submits once without steering", async (t) => {
-  const f = await fixture(t);
-  await f.send("设置");
-  const regular = f.model.run.bind(f.model);
-  let started!: () => void, release!: () => void;
-  const ready = new Promise<void>((resolve) => {
-    started = resolve;
-  });
-  const hold = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let steers = 0;
-  Object.assign(f.model, {
-    async steer() {
-      steers++;
-    },
-  });
-  f.model.run = async function* (sessionId, prompt, options): AsyncIterable<CodexEvent> {
-    if (options?.scheduled) {
-      yield* regular(sessionId, prompt, options);
-      return;
+for (const status of ["running", "waiting_input", "waiting_approval"] as const) {
+  test(`a due trigger goes directly to an active ${status} turn and never sends the answer twice`, async (t) => {
+    const f = await fixture(t);
+    await f.send("设置");
+    let release!: () => void;
+    const hold = new Promise<void>((r) => {
+      release = r;
+    });
+    const steers: string[] = [];
+    let active = false;
+    Object.assign(f.model, {
+      async getStatus() {
+        return { type: status };
+      },
+      async steer(id: string, input: string, turn: string) {
+        assert.equal(id, f.model.calls[0].sessionId);
+        assert.equal(turn, "foreground");
+        steers.push(input);
+      },
+    });
+    f.model.run = async function* (sessionId, _prompt, opts): AsyncIterable<CodexEvent> {
+      assert.equal(opts?.scheduled, undefined);
+      const scope = { sessionId, turnId: "foreground" };
+      yield { ...scope, type: "turn.started" };
+      active = true;
+      await hold;
+      yield { ...scope, type: "assistant.completed", text: "已收到任务" };
+      yield { ...scope, type: "turn.completed" };
+    };
+    const foreground = f.send("正在执行");
+    try {
+      await eventually(() => active);
+      f.advance(181000);
+      await f.channel.emitText("/timer", { senderId: "peer", conversationId: "peer" });
+      await eventually(() => steers.length === 1);
+      assert.match(steers[0], /Scheduled for: .*09:03:00 Monday/);
+      assert.match(steers[0], /Dispatched at: .*09:03:01 Monday/);
+      await eventually(() => f.overview()[0].last.includes("已投递"));
+    } finally {
+      release();
+      await foreground;
     }
-    const scope = { sessionId, turnId: "foreground" };
-    yield { ...scope, type: "turn.started" };
-    started();
-    await hold;
-    yield { ...scope, type: "assistant.completed", text: "工作完成" };
-    yield { ...scope, type: "turn.completed" };
-  };
-  const foreground = f.send("进行一个长任务");
-  const wake = () => f.channel.emitText("/timer", { senderId: "peer", conversationId: "peer" });
-  await ready;
-  try {
-    f.advance(180000);
-    await wake();
-    for (let i = 0; i < 50 && !f.overview()[0].last.includes("等待执行"); i++) await wait(5);
-    assert.match(f.overview()[0].last, /等待执行/);
-    assert.equal(f.model.calls.length, 1);
-    assert.equal(steers, 0);
-  } finally {
-    release();
-    await foreground;
-  }
-  f.advance(2000);
-  await wake();
-  for (let i = 0; i < 50 && !f.overview()[0].last.includes("已受理"); i++) await wait(5);
-  assert.deepEqual(
-    f.model.calls.map((c) => c.role),
-    ["main", "reminder"],
-  );
-  assert.equal(f.model.calls[0].sessionId, f.model.calls[1].sessionId);
-  assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 1);
-  assert.equal(steers, 0);
-});
+    assert.equal(f.channel.sentMessages.filter((m) => m.text === "已收到任务").length, 1);
+    assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 0);
+  });
+}
 
 test("scheduled stream ignores foreign turns and never promotes partial output after failure", async (t) => {
   const f = await fixture(t);
@@ -875,7 +882,9 @@ test("an ambiguous scheduled turn/start or an explicit interruption never sends 
     await f.restart();
     assert.equal(attempts, 1);
     assert.match(f.overview()[0].last, timeout ? /提交结果待核实/ : /已中止/);
-    assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 0);
+    const notices = f.channel.sentMessages.filter((m) => m.options?.scheduled);
+    assert.equal(notices.length, timeout ? 1 : 0);
+    if (timeout) assert.match(notices[0].text, /定时任务待核实/);
   }
 });
 
@@ -932,6 +941,20 @@ for (const native of [true, false]) {
       assert.equal(f.channel.sentMessages.filter((m) => m.text.includes("已设置")).length, 1);
       assert.equal(f.overview().length, 1);
       assert.match(f.overview()[0].next, /09:15:06/);
+      const userInvoke = handle!.invoke;
+      f.advance(900000);
+      await f.pulse();
+      await eventually(() => f.overview()[0].last.includes("已投递"));
+      // The automatic input must not inherit a human's timer management authority.
+      assert.equal(handle!.invoke({ action: "list" }).success, false);
+      assert.equal(handle!.invoke(create).success, false);
+      const autoInvoke = handle!.invoke;
+      assert.notEqual(autoInvoke, userInvoke);
+      f.advance(2000);
+      await f.channel.emitMessage({ senderId: "peer", conversationId: "peer", text: "再提醒我喝水" });
+      await eventually(() => handle!.invoke !== autoInvoke);
+      assert.equal(handle!.invoke(create).success, true);
+      assert.ok(f.overview().some((j) => j.next.includes("09:18:08")));
       assert.equal(turns, 1);
     } finally {
       release();
@@ -968,4 +991,217 @@ test("repeated tool failures alert immediately even in silent mode, without bloc
   assert.equal(texts.filter((m) => m.includes("定时提示")).length, 1);
   assert.match(texts.at(-2)!, /已设置/);
   assert.equal(texts.at(-1), "已纠正时间。");
+});
+
+for (const recovery of ["restart", "suspend"] as const) {
+  test(`Weixin ${recovery}: a missed one-shot issues a single warning, never a delayed Codex call`, async (t) => {
+    const f = await fixture(t);
+    await f.send("设置");
+    if (recovery === "restart") await f.restart(180001);
+    else {
+      f.suspend(5 * 60_000);
+      await f.pulse();
+    }
+    await eventually(() => f.overview()[0].last.includes("已错过"));
+    await f.restart();
+    assert.equal(f.model.calls.length, 1);
+    const warnings = f.channel.sentMessages.filter((m) => m.options?.scheduled);
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0].target.conversation.id, "peer");
+    assert.match(warnings[0].text, /定时任务错过执行[\s\S]*09:03:00[\s\S]*未投递给 Codex/);
+    assert.doesNotMatch(warnings[0].text, /This is a scheduled task/);
+  });
+}
+test("simultaneous reminders are individually submitted in order, not limited by two model completions", async (t) => {
+  const f = await fixture(t);
+  const titles = ["甲", "乙", "丙", "丁"];
+  let i = 0;
+  f.model.step = (_, opts) => {
+    assert.ok(opts.reminders!.invoke({ ...create, instruction: titles[i++] }).success);
+    return "好了";
+  };
+  for (const title of titles) await f.send(title);
+  const inputs: string[] = [];
+  let resume!: () => void;
+  const working = new Promise<void>((r) => {
+    resume = r;
+  });
+  const turnId = "first-scheduled";
+  f.model.run = async function* (sessionId, input, o): AsyncIterable<CodexEvent> {
+    o!.scheduled!.beforeStart();
+    inputs.push(String(input));
+    yield { type: "turn.started", sessionId, turnId };
+    await working;
+    yield { type: "assistant.completed", sessionId, turnId, text: "四项统一回答" };
+    yield { type: "turn.completed", sessionId, turnId };
+  };
+  Object.assign(f.model, {
+    async steer(_id: string, prompt: string, expected: string) {
+      assert.equal(expected, turnId);
+      inputs.push(prompt);
+    },
+  });
+  try {
+    f.advance(180000);
+    await f.pulse();
+    await eventually(() => inputs.length === 4);
+    assert.deepEqual(
+      inputs.map((i) => i.slice(-1)),
+      titles,
+    );
+    assert.ok(inputs.every((i) => i.startsWith("This is a scheduled task.\n\nScheduled for: ")));
+    await eventually(() => f.overview().filter((j) => j.last.includes("已投递")).length === 3);
+  } finally {
+    resume();
+    await f.idle();
+  }
+  await eventually(() => f.channel.sentMessages.some((m) => m.text === "四项统一回答"));
+  assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 1);
+});
+
+test("a rejected busy input emits a system diagnostic without interrupting or replaying the running turn", async (t) => {
+  const f = await fixture(t);
+  await f.send("设置");
+  let resume!: () => void;
+  const task = new Promise<void>((r) => {
+    resume = r;
+  });
+  let started = false,
+    attempts = 0;
+  f.model.run = async function* (sessionId): AsyncIterable<CodexEvent> {
+    const turnId = "current";
+    yield { type: "turn.started", sessionId, turnId };
+    started = true;
+    await task;
+    yield { type: "turn.completed", sessionId, turnId };
+  };
+  Object.assign(f.model, {
+    async steer() {
+      attempts++;
+      throw new AppServerRequestError(-32600, "cannot steer a compact turn");
+    },
+  });
+  const current = f.send("检查");
+  try {
+    await eventually(() => started);
+    f.advance(180000);
+    await f.pulse();
+    await eventually(() => f.channel.sentMessages.some((m) => m.text.includes("定时任务未完成")));
+    assert.equal(attempts, 1);
+  } finally {
+    resume();
+    await current;
+  }
+});
+
+for (const recovery of ["restart", "suspend"] as const) {
+  test(`Feishu ${recovery}: overdue intervals notify the original chat once and continue on the original cadence`, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-clock-"));
+    const state = new MemoryStateStore();
+    const routeKey = "feishu:work:direct:oc_direct";
+    state.trustRoute({
+      routeKey,
+      accountId: "work",
+      channelId: "feishu",
+      conversationKind: "direct",
+      conversationId: "oc_direct",
+      trustedBySenderId: "ou_user",
+      trustedAt: date,
+      trustMethod: "pairing_code",
+      createdAt: date,
+      updatedAt: date,
+    });
+    const factory = new FakeFeishuTransportFactory();
+    const channel = new FeishuAdapter({
+      accountId: "work",
+      appId: "cli_1234567890abcdef",
+      appSecret: "fixture",
+      transportFactory: factory,
+    });
+    const model = new Model();
+    let now = then,
+      awake = 0;
+    const options = {
+      state,
+      codex: model,
+      cwd: dir,
+      channel,
+      reminders: {
+        zone: "Asia/Shanghai",
+        file: path.join(dir, "test.sqlite"),
+        now: () => now,
+        monotonicNow: () => awake,
+      },
+    };
+    let bridge = new Bridge(options);
+    t.after(async () => {
+      await bridge.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+    model.step = (role, o) => {
+      if (role !== "main") return "本次检查完成";
+      assert.ok(o.reminders!.invoke({ ...create, kind: "interval", seconds: 30 }).success);
+      return "设置成功。";
+    };
+    await bridge.start();
+    await factory.dispatcher.emitReceive(sampleFeishuTextEvent());
+    await bridge.waitForIdle();
+    const emit = (n: number) =>
+      factory.dispatcher.emitReceive(
+        sampleFeishuTextEvent({
+          event_id: "tick" + n,
+          message: { message_id: "om_tick" + n, content: JSON.stringify({ text: "/timer" }) },
+        }),
+      );
+    if (recovery === "restart") await bridge.stop();
+    now += 95000;
+    if (recovery === "restart") {
+      bridge = new Bridge(options);
+      await bridge.start();
+    } else await emit(1);
+    const alerts = () => factory.client.createPayloads.filter((p) => p.data.content.includes("错过执行"));
+    await eventually(() => alerts().length === 1);
+    assert.equal(model.calls.length, 1);
+    const [notice] = alerts();
+    assert.equal(notice.data.receive_id, "oc_direct");
+    assert.match(notice.data.content, /错过 3 次/);
+    assert.match(notice.data.content, /09:02:00/);
+    assert.equal(notice.data.msg_type, "post");
+    now += 25000;
+    awake += 25000;
+    await emit(2);
+    await eventually(() => factory.client.createPayloads.some((p) => p.data.content.includes("本次检查完成")));
+    assert.equal(alerts().length, 1);
+    assert.equal(model.calls.length, 2);
+    assert.equal(model.calls[0].sessionId, model.calls[1].sessionId);
+    assert.match(model.calls[1].input, /Scheduled for: 2026-12-14 09:02:00 Monday/);
+  });
+}
+
+test("missed notices cannot cross a revoked pairing or a replaced Weixin login", async (t) => {
+  for (const opt of ["pair", "login"]) {
+    const f = await fixture(t);
+    await f.send("设置");
+    if (opt === "pair") f.state.revokeRouteTrust(f.routeKey);
+    else f.channel.generation = "other";
+    await f.restart(900000);
+    assert.equal(f.model.calls.length, 1);
+    assert.ok(!f.channel.sentMessages.some((m) => m.options?.scheduled));
+  }
+});
+
+test("Weixin rejecting a missed alert recovers the notice on a trusted inbound without replaying the task", async (t) => {
+  const f = await fixture(t);
+  await f.send("设置");
+  f.channel.reject = true;
+  await f.restart(181000);
+  await eventually(() => f.overview()[0].last.includes("拒绝"));
+  f.channel.reject = false;
+  await f.pulse();
+  await eventually(() => f.overview()[0].last.includes("已错过"));
+  await f.pulse();
+  const alerts = f.channel.sentMessages.filter((m) => m.options?.scheduled);
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0].text, /错过执行/);
+  assert.equal(f.model.calls.length, 1);
 });

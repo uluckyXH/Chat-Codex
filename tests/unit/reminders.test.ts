@@ -7,7 +7,6 @@ import { nextTime, readRule, localTime } from "../../src/reminders/calendar.js";
 import { ReminderStore, type Job } from "../../src/reminders/store.js";
 import { ReminderManager, type Actor } from "../../src/reminders/manager.js";
 import { ReminderEngine, resend, type EngineOptions } from "../../src/reminders/engine.js";
-import { LimitedTurnScheduler } from "../../src/bridge/turn-scheduler.js";
 import { scheduledPrompt } from "../../src/reminders/execute.js";
 import { TimerGuide } from "../../src/reminders/legacy.js";
 import { ChannelDeliveryUnknownError } from "../../src/protocol/channel.js";
@@ -47,7 +46,9 @@ test("timer math uses elapsed time and calendar days in the creator's time zone"
   assert.equal(localTime(nextTime(last, zone, Date.parse("2027-02-01T00:00Z"))!, zone), "2027-02-28T09:00:00");
   assert.throws(() => when({ kind: "weekly", days: [0], time: "10:00" }));
   assert.throws(() => when({ kind: "once", date: "2027-02-29", time: "10:00" }));
-  assert.throws(() => when({ kind: "interval", seconds: 10 }));
+  assert.equal(when({ kind: "interval", seconds: 1 }), "2026-12-14T14:20:01");
+  assert.equal(when({ kind: "interval", seconds: 30 }), "2026-12-14T14:20:30");
+  assert.throws(() => when({ kind: "interval", seconds: 0 }));
   assert.throws(() => when({ kind: "monthly", day: 31, time: "09:00" }));
 });
 
@@ -106,19 +107,23 @@ test("cancellation, confirmed pages and restart are independent of execution", (
   }
 });
 
-test("recurrence skips missed slots, stays anchored and records a non-overlap", () => {
+test("offline recurrence collapses missed slots but live occurrences can overlap", () => {
   const db = new ReminderStore(":memory:");
   try {
     db.save({ ...task(), rule: { kind: "interval", first: anchor, period: 3600000 } });
-    const when = anchor + 3 * 3600000;
-    assert.equal(db.claim(when), undefined);
-    assert.equal(db.recent("job")[0]?.state, "missed");
-    assert.equal(db.get("job")?.next, when + 3600000);
-    const r = db.claim(when + 3600000)!;
-    db.renew(r, when + 2 * 3600000 - 1);
-    assert.equal(db.claim(when + 2 * 3600000), undefined);
-    assert.match(db.recent("job")[0]!.note!, /上次/);
-    assert.equal(db.get("job")?.next, when + 3 * 3600000);
+    const now = anchor + 3 * 3600000 + 200;
+    db.skipOffline(now, "resume");
+    const missed = db.claim(now)!;
+    assert.equal(missed.state, "sending");
+    assert.equal(missed.missed?.count, 4);
+    assert.equal(db.get("job")!.next, anchor + 4 * 3600000);
+    db.update({ ...missed, state: "missed" }, "sending");
+    const first = db.claim(anchor + 4 * 3600000)!;
+    db.renew(first, anchor + 5 * 3600000);
+    const second = db.claim(anchor + 5 * 3600000)!;
+    assert.equal(first.state, "running");
+    assert.equal(second.state, "running");
+    assert.notEqual(first.id, second.id);
   } finally {
     db.close();
   }
@@ -212,7 +217,6 @@ function clockTest(t: test.TestContext, patch: Partial<EngineOptions> = {}) {
   const engine = new ReminderEngine({
     store,
     now: () => now,
-    scheduler: new LimitedTurnScheduler(1),
     authorize: () => true,
     async inChat(run, signal, checkpoint) {
       signal.throwIfAborted();
@@ -259,7 +263,18 @@ test("every due time starts a separate Codex turn and delivers only its final re
   await tick(900000);
   assert.deepEqual(pages, ["answer", "1", "answer", "2"]);
   assert.equal(calls.length, 2);
-  assert.equal(calls[0], "This is a scheduled task.\n\n" + job.instruction);
+  assert.equal(
+    calls[0],
+    [
+      "This is a scheduled task.",
+      "",
+      "Scheduled for: 2026-12-14 14:20:00 Monday",
+      "Dispatched at: 2026-12-14 14:20:00 Monday",
+      "Timezone: Asia/Shanghai",
+      "",
+      job.instruction,
+    ].join("\n"),
+  );
   assert.doesNotMatch(calls.join(""), /peer|bot|wx/);
   assert.deepEqual(
     store.recent("job").map((r) => [r.state, r.turn, r.receipts.length]),
@@ -315,7 +330,7 @@ test("a missing server ID does not confirm delivery, failed execution never echo
   assert.doesNotMatch(b.store.recent("job")[0].note!, /secret/);
 });
 
-test("recheck pairing inside a delayed send and abort a queued task on stop", async (t) => {
+test("recheck pairing inside a delayed send", async (t) => {
   let trusted = true;
   let posted = false;
   const a = clockTest(t, {
@@ -330,23 +345,6 @@ test("recheck pairing inside a delayed send and abort a queued task on stop", as
   a.store.save(task());
   await a.tick();
   assert.equal(posted, false);
-  const scheduler = new LimitedTurnScheduler(1);
-  const b = clockTest(t, { scheduler });
-  let release!: () => void;
-  const blocker = scheduler.run(
-    { routeKey: "chat", enqueuedAt: "" },
-    () =>
-      new Promise<void>((r) => {
-        release = r;
-      }),
-  );
-  b.store.save(task());
-  b.engine.start();
-  await b.engine.stop();
-  assert.equal(b.calls.length, 0);
-  assert.equal(scheduler.getStatus().queued, 0);
-  release();
-  await blocker;
 });
 
 test("conditional work carries a successful baseline and only verified no-change stays quiet", async (t) => {
@@ -410,7 +408,6 @@ test("the live timer wakes for a newly added task with no new inbound event", as
   });
   const engine = new ReminderEngine({
     store,
-    scheduler: new LimitedTurnScheduler(1),
     now: Date.now,
     authorize: () => true,
     inChat: async () => "reminder from model",
@@ -437,4 +434,224 @@ test("the live timer wakes for a newly added task with no new inbound event", as
   assert.ok(Date.now() >= at);
   assert.equal(store.recent(job.id).length, 1);
   assert.equal(store.recent(job.id)[0].state, "sent");
+});
+
+test("suspend skips even a short overdue occurrence, summarizes a long outage and stays anchored", async (t) => {
+  let mono = 0;
+  const f = clockTest(t, { monotonicNow: () => mono, pages: (_, text) => [text] });
+  const first = anchor + 30000;
+  f.store.save({ ...task(), next: first, rule: { kind: "interval", first, period: 30000 } });
+  await f.tick();
+  await f.tick(3_600_005);
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.pages.length, 1);
+  assert.match(f.pages[0], /错过 120 次/);
+  assert.match(f.pages[0], /下次执行  2026-12-14 15:20:30/);
+  assert.equal(f.store.recent("job")[0].state, "missed");
+  assert.equal(f.store.get("job")!.next, anchor + 3_630_000);
+  await f.tick();
+  assert.equal(f.pages.length, 1);
+  mono += 29995;
+  await f.tick(29995);
+  assert.equal(f.calls.length, 1);
+  assert.match(f.calls[0], /Scheduled for: 2026-12-14 15:20:30 Monday/);
+});
+
+test("clock rollback never duplicates an occurrence, small live drift still submits with the actual time", async (t) => {
+  const f = clockTest(t);
+  f.store.save({ ...task(), next: anchor + 5000, rule: { kind: "once", at: anchor + 5000 } });
+  await f.tick();
+  await f.tick(8000);
+  await f.tick(-8000);
+  await f.tick(8000);
+  assert.equal(f.calls.length, 1);
+  assert.match(f.calls[0], /Scheduled for: .*14:20:05 Monday\nDispatched at: .*14:20:08 Monday/);
+});
+
+test("the same task can fire again while an earlier 20-minute operation remains active", async (t) => {
+  let now = anchor;
+  const signals: AbortSignal[] = [];
+  let release!: () => void;
+  const paused = new Promise<void>((r) => {
+    release = r;
+  });
+  const f = clockTest(t, {
+    now: () => now,
+    async inChat(run, signal, checkpoint) {
+      signals.push(signal);
+      run.thread = "one";
+      run.turn = "busy";
+      checkpoint();
+      if (run.due !== anchor) return null;
+      await paused;
+      return "done";
+    },
+  });
+  f.store.save({ ...task(), rule: { kind: "interval", first: anchor, period: 600000 } });
+  try {
+    f.engine.start();
+    now += 20 * 60000;
+    f.engine.wake();
+    assert.equal(signals.length, 3);
+    assert.ok(signals.every((signal) => !signal.aborted));
+  } finally {
+    release();
+    await f.engine.drain();
+  }
+  assert.deepEqual(
+    f.store.recent("job").map((r) => r.state),
+    ["submitted", "submitted", "sent"],
+  );
+  assert.deepEqual(f.pages, ["done"]);
+});
+
+test("a cold start never replaces a saved result with a missed notice", async (t) => {
+  const f = clockTest(t);
+  f.store.save(task());
+  const run = f.store.claim(anchor)!;
+  f.store.update({ ...run, state: "ready", pages: ["saved answer"] }, "running", anchor);
+  await f.tick(18000000);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.pages, ["saved answer"]);
+  assert.equal(f.store.run(run.id)?.state, "sent");
+});
+
+test("calendar recovery keeps weekday and timezone, including daylight saving", () => {
+  const db = new ReminderStore(":memory:");
+  try {
+    const zone = "America/New_York";
+    const due = Date.parse("2027-03-07T14:00:00Z");
+    db.save({ ...task(), zone, next: due, rule: { kind: "calendar", time: "09:00", days: [7] } });
+    db.skipOffline(due + 60000, "resume");
+    const next = db.get("job")!.next!;
+    assert.equal(new Date(next).toISOString(), "2027-03-14T13:00:00.000Z");
+    const r = db.claim(due + 60000)!;
+    assert.equal(r.missed?.next, next);
+    assert.match(
+      scheduledPrompt({ ...r, due: next }, next + 2000),
+      /Scheduled for: 2027-03-14 09:00:00 Sunday\nDispatched at: 2027-03-14 09:00:02 Sunday/,
+    );
+  } finally {
+    db.close();
+  }
+});
+
+for (const includesPause of [true, false]) {
+  test(`automatic wake detects a pause when monotonic time ${includesPause ? "includes" : "excludes"} it`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: anchor });
+    const f = clockTest(t, {
+      now: Date.now,
+      monotonicNow: includesPause ? Date.now : () => 0,
+      pages: (_, text) => [text],
+    });
+    const first = anchor + 30_000;
+    f.store.save({ ...task(), next: first, rule: { kind: "interval", first, period: 30_000 } });
+    f.engine.start();
+    // Only this isolated test's clock moves. No inbound message or explicit wake.
+    t.mock.timers.tick(95_000);
+    await f.engine.drain();
+    assert.deepEqual(f.calls, []);
+    assert.equal(f.pages.length, 1);
+    assert.match(f.pages[0], /错过 3 次/);
+    assert.equal(f.store.get("job")!.next, anchor + 120_000);
+  });
+}
+
+test("on waking exactly on a boundary only earlier slots are skipped", async (t) => {
+  const f = clockTest(t, { monotonicNow: () => 0, pages: (_, text) => [text] });
+  const first = anchor + 1000;
+  f.store.save({ ...task(), next: first, rule: { kind: "interval", first, period: 1000 } });
+  await f.tick();
+  await f.tick(4000);
+  assert.equal(f.calls.length, 1);
+  assert.match(f.calls[0], /Scheduled for: .*14:20:04 Monday/);
+  assert.equal(f.pages.length, 2);
+  assert.match(f.pages[0], /错过 3 次/);
+  assert.equal(f.store.get("job")!.next, anchor + 5000);
+});
+
+test("previously queued slots and a later outage produce one missed notice per task", async (t) => {
+  const f = clockTest(t, { pages: (_, text) => [text] });
+  f.store.save({ ...task(), rule: { kind: "interval", first: anchor, period: 1000 } });
+  for (let i = 0; i < 2; i++) {
+    const run = f.store.claim(anchor + i * 1000)!;
+    assert.equal(run.due, anchor + i * 1000);
+    assert.ok(f.store.update({ ...run, state: "queued" }, "running", anchor + 9000));
+  }
+  await f.tick(4500);
+  await f.tick();
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.pages.length, 1);
+  assert.match(f.pages[0], /错过 5 次/);
+  assert.equal(f.store.get("job")!.next, anchor + 5000);
+  assert.ok(f.store.recent("job").every((r) => r.state === "missed"));
+});
+
+test("an unconfirmed missed alert retries only after confirmation and never starts Codex", async (t) => {
+  const attempts: string[] = [];
+  const f = clockTest(t, {
+    pages: (_, text) => [text],
+    async send(run, check) {
+      check();
+      attempts.push(run.pages[run.page]);
+      if (attempts.length === 1) throw new ChannelDeliveryUnknownError("timeout");
+      return { channelId: "wx", messageId: "client", serverMessageId: "server", deliveredAt: "" };
+    },
+  });
+  f.store.save(task());
+  await f.tick(500);
+  await f.tick(500);
+  const run = f.store.recent("job")[0];
+  assert.equal(run.state, "unknown");
+  assert.equal(attempts.length, 1);
+  assert.throws(() => resend(f.store, run, anchor + 1000));
+  resend(f.store, run, anchor + 1000, true);
+  await f.tick();
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[0], attempts[1]);
+  assert.match(attempts[1], /错过执行/);
+  assert.equal(f.store.run(run.id)?.state, "missed");
+  assert.deepEqual(f.calls, []);
+});
+
+test("a pause during a live request keeps its lease and warns only for later missed slots", async (t) => {
+  let now = anchor;
+  let liveSignal: AbortSignal | undefined;
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const f = clockTest(t, {
+    now: () => now,
+    monotonicNow: () => 0,
+    pages: (_, text) => [text],
+    async inChat(run, signal, checkpoint) {
+      assert.equal(run.due, anchor);
+      liveSignal = signal;
+      run.thread = "main";
+      run.turn = "busy";
+      checkpoint();
+      await held;
+      return "原任务的结果";
+    },
+  });
+  f.store.save({ ...task(), rule: { kind: "interval", first: anchor, period: 60_000 } });
+  try {
+    f.engine.start();
+    now += 185_000;
+    f.engine.wake();
+    assert.equal(liveSignal?.aborted, false);
+    assert.equal(f.store.recent("job")[1].state, "running");
+    assert.equal(f.pages.length, 1);
+    assert.match(f.pages[0], /错过 3 次/);
+  } finally {
+    finish();
+    await f.engine.drain();
+  }
+  assert.equal(f.pages.length, 2);
+  assert.equal(f.pages[1], "原任务的结果");
+  assert.deepEqual(
+    f.store.recent("job").map((run) => run.state),
+    ["missed", "sent"],
+  );
 });

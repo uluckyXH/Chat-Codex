@@ -21,7 +21,10 @@ export function withRunTrace<T>(run: Run, fn: () => T) {
 }
 const channel = (d: Destination) => (d.platform === "feishu" ? "飞书" : "微信");
 const short = (id?: string) => (id ? "…" + id.replace(/[^a-z0-9_-]/gi, "").slice(-8) : "");
-const title = (j: Job) => maskTimerText(j.instruction).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, 80);
+const title = (j: Job) =>
+  maskTimerText(j.instruction)
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+    .slice(0, 80);
 const task = (j: Job) => "T-" + timerRef(j);
 const elapsed = (ms: number) => (ms < 1000 ? Math.max(0, ms) + " ms" : (ms / 1000).toFixed(1) + " 秒");
 const operations: Record<string, string> = {
@@ -225,9 +228,9 @@ export class TimerDiagnostics {
         diagnostic("reminder.due", common);
         log(this.logger, subject, "已到点 · " + displayTime(run.due, j.zone) + " · " + title(j) + " · " + trace);
         return;
-      case "queued":
-        diagnostic("reminder.waiting", { ...common, phase: "binding" });
-        log(this.logger, subject, (run.note ?? "等待会话空闲") + " · " + trace);
+      case "missed_notice":
+        diagnostic("reminder.missed", { ...common, state: "missed" });
+        log(this.logger, subject, "服务中断或休眠 · 未投递给 Codex · 发送错过提示 · " + trace, true);
         return;
       case "ready":
         diagnostic("reminder.result_saved", {
@@ -272,7 +275,9 @@ export class TimerDiagnostics {
                 : "model",
     });
     const result = run.state === "quiet" ? "无变化，按设置不通知" : states[run.state];
-    const pages = run.pages.length ? `${run.page}/${run.pages.length} 页已受理` : undefined;
+    const pages = run.pages.length
+      ? `${run.diagnostic ? "系统提示 " : ""}${run.page}/${run.pages.length} 页已受理`
+      : undefined;
     log(this.logger, subject, [result, run.note, pages, trace].filter(Boolean).join(" · "), warn);
   }
 }

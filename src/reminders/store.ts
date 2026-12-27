@@ -43,9 +43,21 @@ export interface Run {
   due: number;
   pages: string[];
   page: number;
-  state: "queued" | "running" | "ready" | "sending" | "sent" | "failed" | "unknown" | "cancelled" | "missed" | "quiet";
-  waiting?: boolean;
-  /** Durable boundary before turn/start. The response can be lost. */
+  state:
+    | "queued"
+    | "running"
+    | "ready"
+    | "sending"
+    | "sent"
+    | "failed"
+    | "unknown"
+    | "cancelled"
+    | "missed"
+    | "quiet"
+    | "submitted";
+  dispatchedAt?: number;
+  missed?: { reason: "restart" | "resume"; next: number | null; count?: number };
+  /** Durable boundary before turn/start or turn/steer. The response can be lost. */
   submitting?: boolean;
   thread?: string;
   turn?: string;
@@ -56,6 +68,8 @@ export interface Run {
   retryOnInbound?: boolean;
   retryAttempted?: boolean;
   diagnostic?: boolean;
+  unconfirmed?: boolean;
+  pauseNotice?: boolean;
   acknowledged?: boolean;
 }
 
@@ -224,7 +238,9 @@ export class ReminderStore {
 
   valid(run: Run): boolean {
     const job = this.get(run.job.id);
-    return job?.revision === run.job.revision && job.status !== "cancelled" && job.status !== "paused";
+    return (
+      job?.revision === run.job.revision && job.status !== "cancelled" && (job.status !== "paused" || !!run.pauseNotice)
+    );
   }
 
   cancelOpen(job: string) {
@@ -236,8 +252,79 @@ export class ReminderStore {
     }
   }
 
-  /** Only unstarted work can be recovered automatically. An expired in-flight lease is ambiguous. */
-  claim(now: number, graceMs = 30 * 60_000, onTerminal?: (run: Run) => void): Run | undefined {
+  /** For each affected job, persist one notification and advance the original rule atomically.
+   * Results already generated or in flight are never reclassified as missed. */
+  skipOffline(before: number, reason: "restart" | "resume") {
+    this.atomic(() => {
+      // Older versions could leave one or more unsubmitted occurrences in the
+      // queue. Include those in the same notice as any later missed slots.
+      const pending = new Map<string, Run[]>();
+      for (const row of this.db
+        .prepare("SELECT data FROM runs WHERE state='queued' AND due<? ORDER BY due,rowid")
+        .all(before)) {
+        const run = decode<Run>(row)!;
+        if (!this.valid(run)) {
+          this.update({ ...run, state: "cancelled" }, "queued");
+          continue;
+        }
+        const entries = pending.get(run.job.id) ?? [];
+        entries.push(run);
+        pending.set(run.job.id, entries);
+      }
+      const jobs = new Map<string, Job>();
+      for (const row of this.db.prepare("SELECT data FROM jobs WHERE due<? ORDER BY due,rowid").all(before)) {
+        const job = decode<Job>(row)!;
+        jobs.set(job.id, job);
+      }
+      for (const id of pending.keys()) if (!jobs.has(id)) jobs.set(id, this.get(id)!);
+
+      for (const job of jobs.values()) {
+        const queued = pending.get(job.id) ?? [];
+        const run: Run = queued[0] ?? {
+          id: reference(),
+          job: structuredClone(job),
+          due: dueAt(job)!,
+          state: "queued",
+          pages: [],
+          page: 0,
+          receipts: [],
+        };
+        let count: number | undefined = queued.length;
+        if (job.next !== null && job.next < before) {
+          if (job.rule.kind === "interval") {
+            count += 1 + Math.floor((before - 1 - job.next) / job.rule.period);
+          } else if (job.rule.kind === "once") count++;
+          else count = undefined;
+          if (job.extra === job.next) delete job.extra;
+          job.next = nextTime(job.rule, job.zone, before - 1);
+        }
+        if (job.extra !== undefined && job.extra < before) {
+          if (count !== undefined) count++;
+          delete job.extra;
+        }
+        const next = dueAt(job);
+        if (next === null) job.status = "done";
+        this.save(job);
+        run.missed = { reason, next, count };
+        run.note = "服务中断或休眠，未执行";
+        run.state = "ready";
+        run.diagnostic = true;
+        if (queued.length) {
+          this.update(run, "queued", before);
+          for (const other of queued.slice(1)) {
+            this.update({ ...other, state: "missed", note: "已汇总错过提示" }, "queued");
+          }
+        } else {
+          this.db
+            .prepare("INSERT INTO runs VALUES(?,?,?,?,?,?,?)")
+            .run(run.id, job.id, job.revision, run.due, run.state, before, JSON.stringify(run));
+        }
+      }
+    });
+  }
+
+  /** An expired in-flight lease is ambiguous. Never infer a missed slot just from lateness. */
+  claim(now: number, onTerminal?: (run: Run) => void): Run | undefined {
     const terminal: Run[] = [];
     const claimed = this.atomic(() => {
       for (const row of this.db
@@ -251,46 +338,28 @@ export class ReminderStore {
         };
         if (this.update(stopped, run.state)) terminal.push(stopped);
       }
-      for (const row of this.db.prepare("SELECT data FROM jobs WHERE due<=? ORDER BY due LIMIT 100").all(now)) {
+      for (const row of this.db.prepare("SELECT data FROM jobs WHERE due<=? ORDER BY due,rowid LIMIT 1").all(now)) {
         const job = decode<Job>(row)!;
         const due = dueAt(job)!;
-        const prior = this.db
-          .prepare("SELECT 1 FROM runs WHERE job=? AND state IN ('queued','running','ready','sending')")
-          .get(job.id);
-        const missed = !!prior || now - due > graceMs;
-        const run: Run = {
-          id: reference(),
-          job,
-          due,
-          state: missed ? "missed" : "queued",
-          pages: [],
-          page: 0,
-          receipts: [],
-          ...(missed ? { note: prior ? "上次尚未完成" : "已超过补跑时限" } : {}),
-        };
+        const run: Run = { id: reference(), job, due, state: "queued", pages: [], page: 0, receipts: [] };
         this.db
           .prepare("INSERT INTO runs VALUES(?,?,?,?,?,?,?)")
-          .run(run.id, job.id, job.revision, due, run.state, missed ? null : now, JSON.stringify(run));
-        if (missed) terminal.push(run);
-        if (job.next !== null && job.next <= now) job.next = nextTime(job.rule, job.zone, now);
-        if (job.extra !== undefined && job.extra <= now) delete job.extra;
+          .run(run.id, job.id, job.revision, due, run.state, now, JSON.stringify(run));
+        if (job.next !== null && job.next <= due) job.next = nextTime(job.rule, job.zone, due);
+        if (job.extra !== undefined && job.extra <= due) delete job.extra;
         if (dueAt(job) === null) job.status = "done";
         this.save(job);
       }
       const row = this.db
-        .prepare("SELECT data FROM runs WHERE state IN ('ready','queued') AND lease<=? ORDER BY state DESC,due LIMIT 1")
+        .prepare(
+          "SELECT data FROM runs WHERE state IN ('ready','queued') AND lease<=? ORDER BY state DESC,due,rowid LIMIT 1",
+        )
         .get(now);
       const run = decode<Run>(row);
       if (!run) return;
       const state = run.state;
       if (!this.valid(run)) {
         run.state = "cancelled";
-        if (this.update(run, state)) terminal.push(run);
-        return;
-      }
-      if (state === "queued" && now - run.due > graceMs) {
-        run.state = "missed";
-        run.note = "已超过补跑时限";
         if (this.update(run, state)) terminal.push(run);
         return;
       }

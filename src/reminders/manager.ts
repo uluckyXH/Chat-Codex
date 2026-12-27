@@ -33,6 +33,7 @@ export function clockContext(at: number, zone: string): string {
 }
 
 export const states: Record<Run["state"], string> = {
+  submitted: "已投递到当前轮次",
   queued: "等待执行",
   running: "正在执行",
   ready: "结果待发送",
@@ -45,7 +46,7 @@ export const states: Record<Run["state"], string> = {
   quiet: "无变化",
 };
 
-export const statuses = { active: "已启用", paused: "已暂停", done: "已触发", cancelled: "已取消" };
+export const statuses = { active: "已启用", paused: "已暂停", done: "已结束", cancelled: "已取消" };
 
 export function nextLabel(j: Job) {
   const next = Math.min(j.next ?? Infinity, j.extra ?? Infinity);

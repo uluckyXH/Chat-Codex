@@ -100,7 +100,6 @@ export function readRule(a: Record<string, unknown>, anchor: number, zone: strin
       "相对时长不能同时指定日历时间。",
     );
     if (a.kind === "after") return { kind: "once", at: anchor + seconds * 1000 };
-    requireInput(seconds >= 900, "循环提醒的间隔请设为至少 15 分钟。单次提醒不受此限制。");
     return { kind: "interval", first: anchor + seconds * 1000, period: seconds * 1000 };
   }
   const time = a.time;
@@ -160,7 +159,9 @@ export function readRule(a: Record<string, unknown>, anchor: number, zone: strin
 
 export function ruleLabel(rule: Rule) {
   if (rule.kind === "once") return "单次";
-  if (rule.kind === "interval") return `每 ${rule.period / minute} 分钟`;
+  if (rule.kind === "interval") {
+    return rule.period % minute === 0 ? `每 ${rule.period / minute} 分钟` : `每 ${rule.period / 1000} 秒`;
+  }
   const frequency = rule.days
     ? "每周" + rule.days.map((d) => "一二三四五六日"[d - 1]).join("、")
     : rule.day
