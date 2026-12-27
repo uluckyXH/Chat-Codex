@@ -54,7 +54,11 @@ const routingSchema = {
   additionalProperties: false,
   properties: {
     disposition: { type: "string", enum: ["pass", "clarify", "handled"] },
-    text: { type: "string", description: "A clarification question or answer about listed tasks. Empty for pass." },
+    text: {
+      type: "string",
+      description:
+        "For queries, answer the user's question naturally from the list result. Distinguish upcoming from paused or past tasks. No menu, internal IDs or command list. Empty for pass.",
+    },
     remaining: {
       type: "string",
       description:
@@ -448,7 +452,10 @@ export class ReminderService {
         );
         return { text: route.text };
       }
-      if (turn.listed && !turn.error) return { text: this.commands.list(actor) };
+      if (turn.listed && !turn.error && route.disposition === "handled") {
+        const answer = typeof route.text === "string" ? route.text.trim() : "";
+        return { text: answer || "Codex 没有返回查询说明，发 /timer 可查看任务列表。" };
+      }
       return { text: turn.error ?? "未收到定时任务的保存凭据。发 /timer 查看或重新说明。" };
     } catch {
       if (turn.change) return { text: turn.change.message };

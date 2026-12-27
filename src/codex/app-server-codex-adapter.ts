@@ -224,7 +224,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
     const response = await this.request<Record<string, unknown>>("thread/start", {
       ...(this.registerReminders ? {dynamicTools:[reminderTool]} : {}),
       ...(role ? {ephemeral:true, developerInstructions:scheduled ? "This is a scheduled task." :
-        "Route this message. Use manage_reminder only for actual scheduling requests. For ordinary chat return pass. Ask for missing details if necessary. Never claim an unsaved change."} : {}),
+        "Route this message. Use manage_reminder for actual scheduling requests, including list for questions about saved tasks. For ordinary chat return pass. Ask for missing details if necessary. Never claim an unsaved change."} : {}),
       ...(isolated ? {isolatedDynamicTools:true, environments:[], baseInstructions:"",
         dynamicTools:this.registerReminders ? [reminderTool] : []} : {}),
       ...(role === "work" ? {config:await this.reminderWorkConfig(input.cwd)} : {}),

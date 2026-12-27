@@ -429,3 +429,48 @@ test("repeated Weixin refusal is shown for manual recovery without re-running or
   assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 1);
   assert.equal(f.model.roles.length, 1);
 });
+
+test("a natural query uses the list tool and Codex's own answer, only /timer opens a numbered menu", async (t) => {
+  const f = await fixture(t);
+  await f.send("三分钟后叫我喝水");
+  const answer = "还有一条，早上九点零三分叫你喝水。";
+  f.model.step = (role, o) => {
+    const result = o.reminders!.invoke({ action: "list" });
+    assert.equal(result.success, true);
+    assert.deepEqual(
+      JSON.parse(result.text).map((j: { instruction: string }) => j.instruction),
+      ["喝水"],
+    );
+    return role === "main" ? answer : reply("handled", answer);
+  };
+  assert.equal(await f.send("我目前有哪些定时任务？"), answer);
+  f.model.native = false;
+  assert.equal(await f.send("刚才设置了什么？"), answer);
+  assert.deepEqual(
+    f.model.calls.map((c) => c.role),
+    ["main", "main", "route"],
+  );
+  assert.match(await f.send("/timer pause 1"), /序号过期/);
+  assert.match(await f.send("/timer"), /我的定时任务/);
+  assert.equal(f.model.calls.length, 3);
+  assert.equal(f.overview()[0].status, "active");
+});
+
+test("isolated queries require a real lookup, with a short hint if Codex returns empty text", async (t) => {
+  const f = await fixture(t, true);
+  f.model.step = () => reply("handled", "伪造的列表");
+  assert.doesNotMatch(await f.send("我的提醒"), /伪造的列表/);
+  f.model.step = (_, o) => {
+    assert.equal(o.reminders!.invoke({ action: "list" }).text, "[]");
+    return reply("handled", "   ");
+  };
+  const answer = await f.send("我的提醒");
+  assert.match(answer, /没有返回查询说明/);
+  assert.doesNotMatch(answer, /我的定时任务|三分钟后/);
+  f.model.step = (_, o) => {
+    o.reminders!.invoke({ action: "list" });
+    o.reminders!.invoke(create);
+    return reply("handled", "已改动");
+  };
+  assert.match(await f.send("查一下，没建过就加一个"), /【Chat-Codex · 已设置】/);
+});
