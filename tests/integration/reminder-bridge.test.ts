@@ -22,8 +22,8 @@ const date = new Date(then).toISOString();
 const create = { action: "create", kind: "after", seconds: 180, instruction: "喝水" };
 
 class Channel extends MockChannelAdapter {
-  override getDeliveryPolicy(){
-    return {...super.getDeliveryPolicy(),defaultProgressMode:"silent" as const};
+  override getDeliveryPolicy() {
+    return { ...super.getDeliveryPolicy(), defaultProgressMode: "silent" as const };
   }
   generation = "first";
   card?: ReminderCardHandler;
@@ -151,6 +151,9 @@ async function fixture(t: TestContext, ask = false, logs?: RuntimeLogStore) {
     state,
     file,
     routeKey,
+    advance(ms: number) {
+      now += ms;
+    },
     overview: () => bridge.reminderOverview()!,
     async idle() {
       await bridge.waitForIdle();
@@ -659,4 +662,78 @@ test("TUI and disk show one durable creation and a separately traced timer run, 
   assert.match(byTimer, /reminder.saved/);
   assert.match(byTimer, /reminder.finished/);
   assert.doesNotMatch(cli("--trace", due.traceId), /reminder.saved/);
+});
+
+test("a due trigger waits for the busy foreground, then submits once without steering", async (t) => {
+  const f = await fixture(t);
+  await f.send("设置");
+  const regular = f.model.run.bind(f.model);
+  let started!: () => void, release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let steers = 0;
+  Object.assign(f.model, {
+    async steer() {
+      steers++;
+    },
+  });
+  f.model.run = async function* (sessionId, prompt, options): AsyncIterable<CodexEvent> {
+    if (options?.scheduled) {
+      yield* regular(sessionId, prompt, options);
+      return;
+    }
+    const scope = { sessionId, turnId: "foreground" };
+    yield { ...scope, type: "turn.started" };
+    started();
+    await hold;
+    yield { ...scope, type: "assistant.completed", text: "工作完成" };
+    yield { ...scope, type: "turn.completed" };
+  };
+  const foreground = f.send("进行一个长任务");
+  const wake = () => f.channel.emitText("/timer", { senderId: "peer", conversationId: "peer" });
+  await ready;
+  try {
+    f.advance(180000);
+    await wake();
+    for (let i = 0; i < 50 && !f.overview()[0].last.includes("等待执行"); i++) await wait(5);
+    assert.match(f.overview()[0].last, /等待执行/);
+    assert.equal(f.model.calls.length, 1);
+    assert.equal(steers, 0);
+  } finally {
+    release();
+    await foreground;
+  }
+  f.advance(2000);
+  await wake();
+  for (let i = 0; i < 50 && !f.overview()[0].last.includes("已受理"); i++) await wait(5);
+  assert.deepEqual(
+    f.model.calls.map((c) => c.role),
+    ["main", "reminder"],
+  );
+  assert.equal(f.model.calls[0].sessionId, f.model.calls[1].sessionId);
+  assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 1);
+  assert.equal(steers, 0);
+});
+
+test("scheduled stream ignores foreign turns and never promotes partial output after failure", async (t) => {
+  const f = await fixture(t);
+  await f.send("设置");
+  f.model.run = async function* (sessionId, input, options): AsyncIterable<CodexEvent> {
+    options!.scheduled!.beforeStart();
+    const scope = { sessionId, turnId: "correct" };
+    yield { ...scope, type: "turn.started" };
+    yield { ...scope, type: "assistant.completed", text: "partial-result" };
+    yield { ...scope, turnId: "other", type: "assistant.completed", text: "foreign-message" };
+    yield { ...scope, turnId: "other", type: "turn.completed" };
+    yield { ...scope, type: "turn.failed", error: "private failure detail" };
+  };
+  await f.restart(180000);
+  const sent = f.channel.sentMessages.map((m) => m.text).join("");
+  assert.doesNotMatch(sent, /partial-result|foreign-message|private failure detail/);
+  assert.match(sent, /定时任务未完成/);
+  assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 1);
 });

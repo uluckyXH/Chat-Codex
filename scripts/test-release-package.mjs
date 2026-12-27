@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -69,6 +69,14 @@ try {
     assert.equal(run(path.join(prefix, "bin", packageJson.name), ["--version"], temp).trim(), packageJson.version);
   }
   checks.push("installed CLI version, version summary, help and executable entry work");
+  assert.match(run(process.execPath, [cli, "timer", "--help"], temp), /chat-codex timer create --stdin/);
+  const standalone=spawnSync(process.execPath,[cli,"timer","list"],{
+    cwd:temp,encoding:"utf8",timeout:10000,env:{...process.env,CHAT_CODEX_TIMER_PIPE:""},
+  });
+  assert.equal(standalone.status,1);
+  assert.match(standalone.stderr,/无法连接/);
+  assert.doesNotMatch(standalone.stdout,/instruction|threadId/);
+  checks.push("installed timer CLI provides help and rejects unbound data access");
 
   const requireInstalled = createRequire(path.join(installed, "package.json"));
   const sdk = requireInstalled("@larksuiteoapi/node-sdk");

@@ -276,7 +276,9 @@ async function legacyConversation() {
         assert.match(receipt, /已设置/);
         assert.equal(bridge.reminderOverview().length, 1);
         assert.equal(await send("legacy-list", "我目前有哪些定时任务？"), "done-legacy-list");
-        assert.ok(bodies[1].includes("喝水测试"));
+        const output = JSON.parse(bodies[1]).input.filter(i=>i.type==="function_call_output").at(-1);
+        assert.match(JSON.stringify(output),/喝水测试/);
+        assert.match(JSON.stringify(output),/revision/);
       } else {
         await until(() => channel.sentMessages.length > 0, "legacy timer");
         assert.equal(channel.sentMessages.at(-1).text, "done-legacy-fired");
@@ -397,7 +399,9 @@ async function scheduledWeixin() {
     await second.handleMessage({ ...inbound, id: "101", text: "我目前有哪些定时任务？" });
     await second.waitForIdle();
     assert.equal(counter, 2);
-    assert.ok(bodies[1].includes("准备开会"));
+    const nativeResult=JSON.parse(bodies[1]).input.filter(i=>i.type==="function_call_output").at(-1);
+    assert.match(JSON.stringify(nativeResult),/准备开会/);
+    assert.match(JSON.stringify(nativeResult),/lastOccurrence/);
     assert.ok(!bodies.join("").includes(legacyGuide));
     assert.ok(!bodies.join("").includes("[Chat-Codex clock]"));
     assert.equal(sent.at(-1).item_list[0].text_item.text, "done-timer-list");
@@ -521,8 +525,10 @@ request_max_retries = 0
 stream_max_retries = 0
 `,
   );
+  const originalConfig=fs.readFileSync(path.join(home,"config.toml"));
   await legacyConversation();
   await scheduledWeixin();
+  assert.deepEqual(fs.readFileSync(path.join(home,"config.toml")),originalConfig);
   let session;
   for (const name of ["cold", "resume"]) {
     reset(name);
