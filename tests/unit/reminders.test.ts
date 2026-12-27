@@ -90,3 +90,70 @@ test("recurrence skips missed slots, stays anchored and records a non-overlap", 
     assert.equal(db.get("job")?.next,when+3*3600000);
   } finally {db.close();}
 });
+
+import { ReminderManager, type Actor } from "../../src/reminders/manager.js";
+const actor = (requestId: string): Actor => ({requestId,destination:task().destination,acceptedAt:anchor,zone,cwd:"/project",canManage:true});
+const create = {action:"create",instruction:"填工时",kind:"weekly",time:"17:45",days:[2]};
+
+test("the tool changes only the calling user's task and replays an inbound event just once", () => {
+  const db=new ReminderStore(":memory:");
+  const m=new ReminderManager(db,()=>anchor);
+  try {
+    const first=m.manage(actor("a"),create);
+    assert.match(first.message,/2026-12-15 17:45/);
+    assert.ok(m.manage(actor("a"),create).duplicate);
+    assert.equal(db.list().length,1);
+    assert.throws(()=>m.manage(actor("b"),{...create, to:"other"}));
+    const change={...create,action:"replace",id:first.ref,revision:1,time:"13:40"};
+    const foreign = actor("c");
+    foreign.destination.actor = "other";
+    assert.throws(()=>m.manage(foreign,change));
+    assert.equal(m.describe(foreign).length,0);
+    const updated=m.manage(actor("d"),change);
+    assert.equal(updated.version,2);
+    assert.match(updated.message,/13:40/);
+    assert.throws(()=>m.manage(actor("e"),change));
+    assert.equal(db.list().length,1);
+    m.manage(actor("f"),{action:"cancel",id:first.ref,revision:2});
+    assert.equal(m.list(actor("g")).length,0);
+    m.manage(actor("h"),{action:"undo",id:first.ref,revision:3});
+    assert.equal(db.list()[0]?.status,"active");
+  } finally {db.close();}
+});
+
+test("group or project activation requires a scoped unexpired confirmation", () => {
+  const db=new ReminderStore(":memory:");
+  let now=anchor;
+  const m=new ReminderManager(db,()=>now);
+  try {
+    const proposal=m.manage(actor("a"),{...create,mode:"work",condition:"仅失败时"});
+    assert.ok(proposal.confirmation);
+    assert.equal(db.list().length,0);
+    assert.throws(()=>m.confirm({...actor("b"),cwd:"/other"},proposal.confirmation!));
+    m.confirm(actor("b"),proposal.confirmation!);
+    assert.equal(db.list()[0]?.cwd,"/project");
+    const group=actor("g");group.destination.kind="group";
+    assert.throws(()=>m.manage({...group,canManage:false},create));
+    const draft=m.manage(group,create);
+    assert.ok(draft.confirmation);
+    now+=601_000;
+    assert.throws(()=>m.confirm({...group,requestId:"h"},draft.confirmation!));
+    assert.equal(db.list().length,1);
+  } finally {db.close();}
+});
+
+test("moving one occurrence earlier and snoozing do not move the weekly schedule",()=>{
+  const db=new ReminderStore(":memory:");
+  const m=new ReminderManager(db,()=>anchor);
+  try {
+    const {ref}=m.manage(actor("a"),create);
+    m.manage(actor("b"),{action:"move_once",id:ref,revision:1,kind:"after",seconds:60});
+    const first=db.claim(anchor+60000)!;
+    assert.ok(first);
+    assert.equal(localTime(db.get(ref!)!.next!,zone),"2026-12-22T17:45:00");
+    db.update({...first,state:"sent"},"running");
+    m.manage({...actor("c"),acceptedAt:anchor+60000},{action:"snooze",id:ref,revision:2,seconds:600});
+    assert.ok(db.claim(anchor+660000));
+    assert.equal(localTime(db.get(ref!)!.next!,zone),"2026-12-22T17:45:00");
+  }finally{db.close()}
+});
