@@ -10,6 +10,10 @@
 - `openclaw-weixin-npm/` 和 `openclaw-lark-npm/` 被 Git 忽略。
 - 不下载完整 OpenClaw 源码；只下载需要参考的通讯渠道插件源码或插件 npm 包。
 
+## 2026-12-14 · 定时任务实装核对
+
+本地 Codex 参考源码从 `57b4f222` 快进 37 个提交至 [`f17d7446`](https://github.com/openai/codex/commit/f17d7446c4b821ac149463cef4e1b4029bb2705a)。两次提交间 `codex-rs/app-server-protocol/src/protocol` 无差异。使用本机 CLI 0.180.0 与回环模拟模型核验动态工具、隔离环境、重启与定时轮次。见[验证记录](../reports/tests/codex-reminder-tools-and-weixin.zh-CN.md)。
+
 ## 2026-12-14 · Codex 工具与微信投递
 
 本地 Codex 参考源码从 `a75f23f4` 再快进 4 个提交至 [`57b4f222`](https://github.com/openai/codex/commit/57b4f222c3bfeef192c998d28e20a769d102f86e)。本机 CLI `0.180.0` 用于真实工具调用和线程恢复检查。按需对照 OpenClaw [`0afc1c84`](https://github.com/openclaw/openclaw/commit/0afc1c84c2a4a04ffba4357fcfef76058a5dc646) 的调度和投递模块，以及腾讯微信 [v2.4.10](https://github.com/Tencent/openclaw-weixin/tree/v2.4.10) 发布源码和 `ffc7ae16` 主线。详见[实验记录](../reports/tests/codex-reminder-tools-and-weixin.zh-CN.md)及[当前设计](../docs/codex-reminder-tools.zh-CN.md)。

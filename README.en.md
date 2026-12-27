@@ -166,6 +166,22 @@ Chat-Codex enables pairing protection for real Weixin and Feishu chats by defaul
 
 The pairing survives restarts. Pair each Weixin contact, Feishu DM, and Feishu group separately.
 
+## Scheduled tasks
+
+Available on the main branch. The published npm version 0.2.0 predates this feature. Use the [development setup](#development-quick-start), the default Codex app-server adapter and a Node.js build with `node:sqlite`. Node 22.13 or later is recommended. Local protocol checks use Codex CLI 0.180.0.
+
+In a paired Weixin or Feishu chat, say “Tell me when my tea has steeped for three minutes” or “Every Tuesday at 9 AM, remind me to submit my report.” You can follow up with “Move that to ten” or “Skip this week.” Check the time and zone on the Chat-Codex receipt. The host time zone is the default.
+
+Codex interprets your request and calls `manage_reminder`. Chat-Codex stores the instructions and schedules the work locally. At each occurrence a fresh Codex turn generates the result for the original chat. Each run uses model quota. Older, busy or unbound chats can require an additional routing turn.
+
+- Send `/timer` for tasks, pending confirmations and delivery status. Use the latest list numbers with `/timer show 1`, `/timer pause 1`, `/timer resume 1`, `/timer skip 1` and `/timer cancel 1`. Cancellations can be undone for five minutes.
+- Confirm the project and destination before activating a project check. It starts in a read-only sandbox. A Feishu group reminder requires explicit confirmation by an admin. Use DMs for personal reminders.
+- Press `t` on the live log screen to inspect results and manage tasks. Press `p` to pause or resume, `x` to cancel or `f` to resend unconfirmed pages. Verify ambiguous deliveries on the device first.
+- Keep the host awake, the service running and the channel connected. A due time starts execution. Model and network latency affect arrival. Unstarted jobs have a 30-minute catch-up window. Interval schedules have a 15-minute minimum.
+- Weixin receives ordinary text even in silent mode. Feishu cards allow acknowledgement, snoozing for ten minutes and pausing a recurring task. Platform acceptance does not guarantee a phone notification.
+
+Protect `~/.chat-codex/state/bridge/reminders.sqlite`. It contains instructions, chat identifiers, run status, final results and page receipts. Run history is retained for 30 days. See the [design](docs/codex-reminder-tools.zh-CN.md) and [test report](reports/tests/codex-reminder-tools-and-weixin.zh-CN.md) in Chinese.
+
 ## Feishu Group Chats
 
 **Group reception is off by default for each bot.** You can enable it locally before pairing a DM.
@@ -344,6 +360,7 @@ Long replies are paginated. Answers over eight parts can be delivered as a Markd
 | `/model default` | Clear the current session model override |
 | `/sendfile <task>` | Allow Codex to declare files for this turn |
 | `/compact` | Compact the current session history; requires `/compact confirm` |
+| `/timer` | Manage [scheduled tasks](#scheduled-tasks) and check recent results. |
 | `/progress` | Check commentary settings. Weixin defaults to `silent` and Feishu to `brief`. |
 | `/fff` | Weixin-only silent refresh |
 
