@@ -226,6 +226,8 @@ export interface ChannelAdapter {
   sendControls?(target: ChannelTarget, controls: ChannelControls): Promise<boolean>;
   textPages?(target: ChannelTarget, text: string, questionRef?: string): string[];
   acceptContext?(message: ChannelMessage, sessionId?: string): void;
+  /** Return the current pairing generation, or undefined when the route is untrusted. */
+  setContextTrustScope?(resolve: (routeKey: string) => string | undefined): void;
   setRecoveryScope?(scope: (message: ChannelMessage) => string | undefined): void;
   readonly groupPolicy?: "feishu";
   /** Called for ordinary prompts only, after admission and command/answer handling. */

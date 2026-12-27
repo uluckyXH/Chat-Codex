@@ -20,6 +20,7 @@ import { diagnostic } from "../../logging/runtime-events.js";
 import { saveInboundMedia } from "../../bridge/inbound-media-store.js";
 import { buildRouteKey, ChannelDeliveryUnknownError } from "../../protocol/channel.js";
 import { FileWeixinAccountStore, normalizeWeixinAccountId, type StoredWeixinAccount, type WeixinAccountStore } from "./weixin-account-store.js";
+import { WeixinContextStore } from "./weixin-context-store.js";
 import { WeixinApiClient, type WeixinApiClientOptions } from "./weixin-api.js";
 import { weixinMessageId } from "./weixin-json.js";
 import { resolveWeixinQuote, unavailableWeixinQuoteText, weixinInlineQuoteText, weixinItemText, weixinQuoteDiagnostics, weixinReference } from "./weixin-quotes.js";
@@ -158,7 +159,7 @@ export class WeixinAdapter implements ChannelAdapter {
   private activeLogin?: ActiveLogin;
   private abortController = new AbortController();
   private readonly progressFailures = new Map<string, number>();
-  private readonly contexts = new Map<string, {token:string; at:number; messageId:string; sessionId?:string}>();
+  private readonly contexts: WeixinContextStore;
   private pollTask?: Promise<void>;
   private outboundQueue: Promise<void> = Promise.resolve();
   private typingQueue: Promise<void> = Promise.resolve();
@@ -192,6 +193,10 @@ export class WeixinAdapter implements ChannelAdapter {
     this.inboundMediaRootDir = options.inboundMediaRootDir;
     this.now = options.now ?? (() => Date.now());
     const stateDir = options.stateDir ?? (this.store instanceof FileWeixinAccountStore ? this.store.getStateDir() : undefined);
+    this.contexts = new WeixinContextStore(stateDir, this.id, () => {
+      this.status = { ...this.status, details: { ...this.status.details, contextCache: "unavailable" } };
+      diagnostic("weixin.context_cache_failed", { channelId: this.id });
+    });
     if (stateDir) this.quoteStore = new WeixinQuoteStore({
       rootDir: stateDir,
       channelId: this.id,
@@ -331,23 +336,34 @@ export class WeixinAdapter implements ChannelAdapter {
     this.handler = handler;
   }
 
+  setContextTrustScope(resolve: (route: string) => string | undefined): void {
+    this.contexts.setTrust(resolve);
+  }
+
+  private matchesDirectRoute(accountId: string, routeKey: string, peer: string): boolean {
+    return !!peer && peer !== "unknown" && routeKey === buildRouteKey({
+      channelId: this.id, accountId, conversationKind: "direct", conversationId: peer,
+    });
+  }
+
   acceptContext(message: ChannelMessage, sessionId?: string): void {
     const raw = message.raw as WeixinMessage | undefined;
     if (
       message.channelId !== this.id ||
       !message.accountId ||
-      !raw?.context_token?.trim() ||
+      (this.accountId && this.accountId !== message.accountId) ||
+      typeof raw?.context_token !== "string" || !raw.context_token.trim() ||
+      raw.group_id || (raw.from_user_id && raw.from_user_id !== message.sender.id) ||
       message.conversation.kind !== "direct" ||
-      message.sender.id !== message.conversation.id
+      message.sender.id !== message.conversation.id ||
+      !this.matchesDirectRoute(message.accountId, message.routeKey, message.sender.id)
     )
       return;
-    const key = JSON.stringify([message.accountId, message.routeKey, message.sender.id]);
-    const at = Date.parse(message.timestamp);
-    const old = this.contexts.get(key);
-    if (!Number.isFinite(at) || (old && (old.at > at || old.messageId === message.id))) return;
-    this.contexts.delete(key);
-    this.contexts.set(key, { token: raw.context_token, at, messageId: message.id, sessionId });
-    if (this.contexts.size > 256) this.contexts.delete(this.contexts.keys().next().value!);
+    const account = this.resolveAccount(message.accountId);
+    if (!account || account.accountId !== message.accountId) return;
+    this.contexts.accept(account, message.routeKey, {
+      token: raw.context_token, at: Date.parse(message.timestamp), messageId: message.id, sessionId,
+    });
   }
 
   textPages(_target: ChannelTarget, text: string, ref?: string) {
@@ -877,7 +893,9 @@ export class WeixinAdapter implements ChannelAdapter {
     progress: boolean,
     options?: SendOptions,
   ): Promise<WeixinSendMessageResponse> {
-    const key = JSON.stringify([account.accountId, target.routeKey, target.recipient.id]);
+    const lookupContext = target.channelId === this.id && target.conversation.kind === "direct" &&
+      target.recipient.id === target.conversation.id &&
+      this.matchesDirectRoute(account.accountId, target.routeKey, target.recipient.id);
     // Best-effort progress must not hold approvals or the final reply behind retries.
     const retries = progress ? 0 : Math.max(0, Math.min(2, this.outboundMaxRetries));
     let previousContext: string | undefined;
@@ -887,7 +905,7 @@ export class WeixinAdapter implements ChannelAdapter {
       const waitMs = this.outboundMinIntervalMs - (Date.now() - this.lastOutboundSentAt);
       if (waitMs > 0) await delay(waitMs, undefined, { signal });
       options?.beforeSend?.();
-      const fresh = this.contexts.get(key);
+      const fresh = lookupContext ? this.contexts.get(account, target.routeKey) : undefined;
       const boundSession = stringContextValue(target, "sessionId");
       const usable = fresh && (!fresh.sessionId || !boundSession || fresh.sessionId === boundSession);
       const token = usable ? fresh.token : body.msg?.context_token;

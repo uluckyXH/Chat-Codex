@@ -358,6 +358,8 @@ Weixin starts in **silent** mode. Feishu starts in **brief** mode. Both channels
 
 Warnings, errors, approval requests, questions and final replies are delivered separately. If a turn ends successfully with no final answer, the last undelivered note serves as the answer. Weixin text limits still apply. Weixin remembers each chat’s settings across restarts. Feishu settings last for the current service run. In groups, only the super admin can change the mode.
 
+On `main`, trusted Weixin DMs cache the latest Weixin reply token in the account's private `accounts/<account>/context-tokens/` directory. The encrypted cache is scoped to the login, pairing and recipient. It contains no message body or Codex conversation history. Protect the whole state directory, which also holds login credentials. After upgrading, send a message or use `/fff` to refresh without starting a Codex turn. Revoking trust clears the chat's cache.
+
 ## File Sending
 
 Local paths, Markdown images, and `file://` references in ordinary replies are shown as text and are not sent automatically.

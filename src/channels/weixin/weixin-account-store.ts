@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { weixinQuoteAccountDir } from "./weixin-quote-store.js";
 import { inboxDirectory } from "./weixin-inbox.js";
+import { weixinContextDirectory } from "./weixin-context-store.js";
 
 export interface StoredWeixinAccount {
   accountId: string;
@@ -54,6 +55,11 @@ export class FileWeixinAccountStore implements WeixinAccountStore {
   }
 
   saveAccount(account: StoredWeixinAccount): void {
+    const previous = this.loadAccount(account.accountId);
+    if (previous && (previous.token !== account.token || previous.userId !== account.userId ||
+        previous.baseUrl !== account.baseUrl || previous.savedAt !== account.savedAt)) {
+      this.removeContexts(account.accountId);
+    }
     fs.mkdirSync(this.accountsDir(), { recursive: true });
     fs.writeFileSync(this.accountPath(account.accountId), JSON.stringify(account, null, 2), "utf-8");
     try {
@@ -73,6 +79,7 @@ export class FileWeixinAccountStore implements WeixinAccountStore {
       fs.rmSync(this.accountPath(id), { force: true });
       fs.rmSync(weixinQuoteAccountDir(this.rootDir, id), { recursive: true, force: true });
       fs.rmSync(inboxDirectory(this.rootDir, id), { recursive: true, force: true });
+      this.removeContexts(id);
     }
     const remainingIds = ids.filter((id) => !removedIds.includes(id));
     fs.mkdirSync(this.rootDir, { recursive: true });
@@ -93,6 +100,10 @@ export class FileWeixinAccountStore implements WeixinAccountStore {
     const account = this.loadAccount(accountId);
     if (!account) return;
     this.saveAccount({ ...account, getUpdatesBuf });
+  }
+
+  private removeContexts(accountId: string) {
+    fs.rmSync(weixinContextDirectory(this.rootDir, normalizeWeixinAccountId(accountId)), { recursive: true, force: true });
   }
 
   private addToIndex(accountId: string): void {

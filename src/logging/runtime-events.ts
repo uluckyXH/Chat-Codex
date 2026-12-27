@@ -22,6 +22,7 @@ type Stage =
   | "runtime.fatal"
   | "runtime.failed"
   | "inbound"
+  | "weixin.context_cache_failed"
   | "queue.start"
   | "queue.failed"
   | "session.ready"

@@ -54,7 +54,7 @@ import { BridgeNotificationDelivery } from "./notification-delivery.js";
 import { BridgePendingInputManager } from "./pending-input.js";
 import { BridgeRouteQueue } from "./route-queue.js";
 import { BridgeRouteSteering } from "./route-steering.js";
-import { RouteTrustGate } from "./route-trust-gate.js";
+import { isRealChannelId, RouteTrustGate } from "./route-trust-gate.js";
 import { BridgeSessionFlow } from "./session-flow.js";
 import { BridgeStatusText } from "./status-text.js";
 import { handleChannelApprovalAction } from "./approval-actions.js";
@@ -208,10 +208,16 @@ export class Bridge {
       transcript: this.transcript,
       mode: options.routeTrustMode,
       pairingCodes: options.pairingCodeManager,
-      onRouteTrusted: (record) => {
+      onRouteTrusted: (record, message) => {
+        this.channels.get(record.channelId)?.acceptContext?.(message, this.state.getBinding(record.routeKey)?.sessionId);
         if (this.channels.get(record.channelId)?.groupPolicy === "feishu") this.groupAccess.ensureForTrustedRoute(record);
       },
     });
+    for (const id of this.channels.ids()) {
+      if (options.routeTrustMode === "pairing_required" || (options.routeTrustMode === "real_channels" && isRealChannelId(id))) {
+        this.channels.get(id)?.setContextTrustScope?.(route => this.state.getTrustedRoute(route)?.trustedAt);
+      }
+    }
     this.contextRefresh = new SessionContextRefreshManager({
       state: this.state,
       codex: this.codex,

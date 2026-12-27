@@ -363,6 +363,9 @@ export class LauncherActions {
       if (!removed) {
         return { ok: false, reason: "not_trusted", message: "这个聊天 route 当前没有信任记录。" };
       }
+      let cleanup = "";
+      try { this.channelActions.removeReplyContext(removed); }
+      catch { cleanup = "本机回复令牌缓存清理失败，请检查状态目录权限。"; }
       let releasedSessionId: string | undefined;
       if (options.unbindSession) {
         const unbound = state.unbindSession(routeKey);
@@ -372,12 +375,12 @@ export class LauncherActions {
         ? this.getPairingRoute(routeKey) ?? this.pairingRouteSummary(state, route, undefined, new Map())
         : undefined;
       if (!summary) {
-        return { ok: true, route: this.fallbackPairingRoute(removed), message: "已撤销信任。" };
+        return { ok: true, route: this.fallbackPairingRoute(removed), message: "已撤销信任。" + cleanup };
       }
       const suffix = options.unbindSession
         ? releasedSessionId ? `，并解绑 session：${releasedSessionId}` : "，当前没有需要解绑的 session"
         : "，session 绑定保持不变";
-      return { ok: true, route: summary, message: `已撤销信任：${summary.label}${suffix}。` };
+      return { ok: true, route: summary, message: `已撤销信任：${summary.label}${suffix}。${cleanup}` };
     } catch (error) {
       return { ok: false, reason: "error", message: error instanceof Error ? error.message : String(error) };
     }

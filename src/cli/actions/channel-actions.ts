@@ -11,10 +11,11 @@ import {
 import type { FeishuCredentials } from "../../channels/feishu/feishu-types.js";
 import { WeixinAdapter } from "../../channels/weixin/weixin-adapter.js";
 import { FileWeixinAccountStore, normalizeWeixinAccountId, type StoredWeixinAccount } from "../../channels/weixin/weixin-account-store.js";
+import { weixinContextFile } from "../../channels/weixin/weixin-context-store.js";
 import type { ChannelAdapter, ChannelCapabilities, ChannelStatus } from "../../protocol/channel.js";
 import { ChannelConfigStore } from "../../state/channel-config-store.js";
 import { FileStateStore, type RemoveChannelStateResult } from "../../state/file-state-store.js";
-import type { ChannelInstanceRecord } from "../../state/persistent-state-types.js";
+import type { ChannelInstanceRecord, TrustedRouteRecord } from "../../state/persistent-state-types.js";
 import { formatLocalDateTime, formatLocalShortDateTime } from "../../time/display-time.js";
 
 export interface ChannelActionsOptions {
@@ -109,6 +110,14 @@ export class ChannelActions {
       removedStateDir: configResult.removedStateDir,
       message: `已删除 ${label}：移除 ${stateResult.removedRoutes} 个聊天，释放 ${stateResult.releasedSessions} 个 session，移除 ${stateResult.removedPendingBindings} 个待生效绑定。`,
     };
+  }
+
+  removeReplyContext(route: TrustedRouteRecord): void {
+    if (route.conversationKind !== "direct") return;
+    const record = this.configStore.listChannelInstances().find(item => item.id === route.channelId);
+    if (record?.type !== "weixin") return;
+    const root = this.configStore.resolveStateDir(record.stateDir);
+    fs.rmSync(weixinContextFile(root, route.accountId, route.channelId, route.routeKey), { force: true });
   }
 
   registerWeixinAccount(account: StoredWeixinAccount): ChannelInstanceRecord {
