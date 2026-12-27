@@ -447,10 +447,14 @@ export class AppServerCodexAdapter implements CodexAdapter {
       ],
       ...(this.reminderRole === "work" || this.reminderRole === "reminder" ? {turnTrigger:"chat_codex_scheduled"} : {}),
       ...(options.outputSchema ? {outputSchema:options.outputSchema} : {}),
-      cwd: stored.session.cwd,
-      approvalPolicy: approvalPolicyForRunPolicy(runPolicy),
-      approvalsReviewer: approvalsReviewerForRunPolicy(runPolicy),
-      sandboxPolicy: sandboxPolicyForRunPolicy(runPolicy, stored.session.cwd),
+      // A cwd override implicitly selects the local environment. Isolated threads
+      // were granted no environments, so inherit their exact thread/start scope.
+      ...(this.reminderRole === "route" || this.reminderRole === "reminder" ? {} : {
+        cwd: stored.session.cwd,
+        approvalPolicy: approvalPolicyForRunPolicy(runPolicy),
+        approvalsReviewer: approvalsReviewerForRunPolicy(runPolicy),
+        sandboxPolicy: sandboxPolicyForRunPolicy(runPolicy, stored.session.cwd),
+      }),
       model: modelPolicy.model,
       serviceTier: modelPolicy.serviceTier,
       effort: modelPolicy.reasoningEffort,

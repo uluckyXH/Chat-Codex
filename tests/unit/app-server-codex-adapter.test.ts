@@ -1746,5 +1746,6 @@ test("scheduled reminder clients have no management tools and only the agreed de
   assert.equal(start.isolatedDynamicTools,true);
   assert.equal(start.ephemeral,true);
   assert.equal(start.sandbox,"read-only");
+  assert.equal(requests.find(r=>r.method==="turn/start")?.params?.cwd,undefined);
   assert.equal(requests.find(r=>r.method==="turn/start")?.params?.turnTrigger,"chat_codex_scheduled");
 });

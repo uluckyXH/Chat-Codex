@@ -8,6 +8,7 @@ import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { AppServerCodexAdapter } from "../dist/src/codex/app-server-codex-adapter.js";
 import { WeixinAdapter, weixinMessageToChannelMessage } from "../dist/src/channels/weixin/weixin-adapter.js";
+import { isolatedTurn } from "../dist/src/reminders/execute.js";
 import { Bridge } from "../dist/src/bridge/bridge.js";
 import { MockChannelAdapter } from "../dist/src/channels/mock/mock-channel-adapter.js";
 import { SilentLogger } from "../dist/src/logging/logger.js";
@@ -69,6 +70,9 @@ const server = http.createServer(async (req, res) => {
       name: scenario === "rpc" ? "request_user_input" : "request_user_input_async",
       arguments: JSON.stringify({ questions: asyncSheets[scenario]?.questions ?? questions }),
     };
+  }
+  if (n === 1 && ["reminder-route","reminder-main"].includes(scenario)) {
+    item = {type:"function_call",call_id:"scheduler",name:"manage_reminder",arguments:JSON.stringify({action:"list"})};
   }
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   res.end(
@@ -301,6 +305,33 @@ request_max_retries = 0
 stream_max_retries = 0
 `,
   );
+  for (const role of ["route","main","reminder","work"]) {
+    reset("reminder-"+role);
+    const host = adapter();
+    const client = role === "main" ? host : host.reminderClient(role);
+    const management = role === "route" || role === "main";
+    if (role === "main") host.enableReminderTool();
+    let calls = 0;
+    const output = await isolatedTurn(client,{
+      key:"scheduled:fixture",cwd,signal:AbortSignal.timeout(15_000),input:{instruction:"fixture"},
+      reminders:management ? {clock:"2026-12-14T00:00 Asia/Shanghai",invoke(args) {
+        assert.deepEqual(args,{action:"list"});
+        calls++;
+        return {success:true,text:"test-receipt"};
+      }} : undefined,
+    });
+    assert.equal(output,"done-"+scenario);
+    assert.equal(calls,management ? 1 : 0);
+    if (management) {
+      assert.ok(bodies[0].includes("manage_reminder"));
+      assert.ok(bodies[1].includes("test-receipt"));
+    } else {
+      assert.ok(!bodies[0].includes("manage_reminder"));
+      assert.ok(bodies[0].includes("This is a scheduled task."));
+      if (role === "reminder") assert.equal(JSON.parse(bodies[0]).tools?.length ?? 0,0);
+    }
+    console.log(scenario,"ok",counter,"local requests");
+  }
   let session;
   for (const name of ["cold", "resume"]) {
     reset(name);
