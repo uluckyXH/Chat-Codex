@@ -78,6 +78,7 @@ import { handleGroupReceiveCommand } from "./commands/group-receive-command.js";
 import { handleModelCommand, type DisplayedModels } from "./commands/model-command.js";
 import { handleNewSessionCommand } from "./commands/new-command.js";
 import { handlePermissionCommand } from "./commands/permission-command.js";
+import { ReminderBusyError } from "../reminders/execute.js";
 import { ReminderService } from "../reminders/service.js";
 import { handleProgressModeCommand } from "./commands/progress-command.js";
 import { handleSendFileCommand } from "./commands/sendfile-command.js";
@@ -285,12 +286,29 @@ export class Bridge {
       syncRouteCollaborationModeFromSession: (routeKey, sessionId) => this.syncRouteCollaborationModeFromSession(routeKey, sessionId),
       recordSessionContextSnapshot: (sessionId, observedBy) => this.contextRefresh.recordSnapshot(sessionId, observedBy),
     });
-    if (options.reminders && this.codex.reminderClient && this.codex.enableReminderTool) {
+    if (options.reminders && this.codex.enableReminderTool) {
       try {
         this.reminders = new ReminderService({
-          ...options.reminders, codex:this.codex, scheduler:this.turnScheduler, state:this.state, channels:this.channels,
-          logger:this.logger, cwd:this.cwd,
-          admin:(route,actor)=>!this.stopping && !this.groupAccess.error() && this.groupAccess.canManage(route,actor).allowed,
+          ...options.reminders,
+          codex: this.codex,
+          scheduler: this.turnScheduler,
+          state: this.state,
+          channels: this.channels,
+          logger: this.logger,
+          cwd: this.cwd,
+          inChat: (run, signal, task) => {
+            const key = run.job.destination.routeKey;
+            if (
+              this.isCompactRunning(key) ||
+              this.pendingInput.has(key) ||
+              this.approvals.open(key).length ||
+              this.routeSteering.hasPendingWorkForRoute(key)
+            )
+              throw new ReminderBusyError();
+            return this.routeQueue.runScheduled(run, signal, task);
+          },
+          admin: (route, actor) =>
+            !this.stopping && !this.groupAccess.error() && this.groupAccess.canManage(route, actor).allowed,
         });
       } catch {
         this.logger.warn("定时服务初始化失败，请检查 Node.js 的 node:sqlite 支持及本机数据目录权限。");
@@ -355,7 +373,7 @@ export class Bridge {
       debounceMs: Math.max(0, options.steerDebounceMs ?? STEER_DEBOUNCE_MS),
       batchMaxMessages: Math.max(1, Math.floor(options.steerBatchMaxMessages ?? STEER_BATCH_MAX_MESSAGES)),
       batchMaxChars: Math.max(1, Math.floor(options.steerBatchMaxChars ?? STEER_BATCH_MAX_CHARS)),
-      isRouteBusy: (routeKey) => this.routeQueue.isRouteBusy(routeKey),
+      isRouteBusy: (routeKey) => this.routeQueue.isRouteBusy(routeKey) && !this.routeQueue.isScheduled(routeKey),
       enqueuePromptFallback: (items) => this.routeQueue.enqueuePromptFallback(items),
     });
     this.statusTextRenderer = new BridgeStatusText({
@@ -615,7 +633,7 @@ export class Bridge {
       if (this.groupAccess.isSenderBlocked(message)) return;
     }
     message = this.enrichMessageFromRouteHistory(message);
-    let text = message.text?.trim() ?? "";
+    const text = message.text?.trim() ?? "";
     const command = text ? parseCommand(text) : undefined;
     let attachments = classifyInboundAttachments(message.attachments);
     const hasInboundMedia = attachments.usable.length > 0 || attachments.failed.length > 0 || attachments.unsupported.length > 0;
@@ -755,16 +773,10 @@ export class Bridge {
       return;
     }
     if (this.reminders && !hasInboundMedia && !this.pendingMedia.count(message.routeKey)) {
-      const binding = this.state.getBinding(message.routeKey);
-      const separate = this.routeQueue.isRouteBusy(message.routeKey) ||
-        (binding ? !this.codex.hasReminderTool?.(binding.sessionId) :
-          this.sessionFlow.shouldAskBeforeBindingSession(message) || this.sessionFlow.shouldConsumePendingInitialRouteBinding(message));
-      const result = await this.reminders.route(message,separate);
-      if (this.stopping) return;
-      if (result?.text) {
-        if (!await this.reminders.offerReceipt(message,result.text)) await this.delivery.sendFinal(target,result.text);
-        if (!result.remaining) return;
-        text = result.remaining;
+      const replay=this.reminders.replay(message);
+      if(replay) {
+        if(!await this.reminders.offerReceipt(message,replay)) await this.delivery.sendFinal(target,replay);
+        return;
       }
     }
     if (this.sessionFlow.shouldAskBeforeBindingSession(message)) {

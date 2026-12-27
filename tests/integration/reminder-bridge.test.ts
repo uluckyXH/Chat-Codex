@@ -7,13 +7,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { Bridge } from "../../src/bridge/bridge.js";
 import { MockChannelAdapter } from "../../src/channels/mock/mock-channel-adapter.js";
 import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
-import type {
-  CodexAdapter,
-  CodexEvent,
-  CodexRunOptions,
-  CodexPromptInput,
-  ReminderClientRole,
-} from "../../src/codex/types.js";
+import type { CodexAdapter, CodexEvent, CodexRunOptions, CodexPromptInput } from "../../src/codex/types.js";
 import type { ChannelMessage, ChannelTarget, ReminderCardHandler, SendOptions } from "../../src/protocol/channel.js";
 import { MemoryStateStore } from "../../src/state/memory-state-store.js";
 import { ReminderStore } from "../../src/reminders/store.js";
@@ -23,7 +17,6 @@ import { FakeFeishuTransportFactory, sampleFeishuTextEvent } from "../helpers/fe
 const then = Date.parse("2026-12-14T09:00:00+08:00");
 const date = new Date(then).toISOString();
 const create = { action: "create", kind: "after", seconds: 180, instruction: "喝水" };
-const reply = (disposition: string, text = "", remaining = "") => JSON.stringify({ disposition, text, remaining });
 
 class Channel extends MockChannelAdapter {
   generation = "first";
@@ -44,14 +37,13 @@ class Channel extends MockChannelAdapter {
 }
 
 class Model extends MockCodexAdapter {
-  roles: string[] = [];
-  calls: Array<{ role: string; input: string }> = [];
+  calls: Array<{ role: string; input: string; sessionId: string }> = [];
   enabled = false;
   native = true;
   step: (role: string, opts: CodexRunOptions, input: string) => string = (role, o) => {
-    if (role === "main" || role === "route") {
+    if (role === "main") {
       assert.ok(o.reminders?.invoke(create).success);
-      return role === "main" ? "model duplicate" : reply("handled");
+      return "model duplicate";
     }
     assert.equal(o.reminders, undefined);
     return "到喝水时间啦";
@@ -62,14 +54,8 @@ class Model extends MockCodexAdapter {
   hasReminderTool() {
     return this.enabled && this.native;
   }
-  reminderClient(role: ReminderClientRole): CodexAdapter {
-    this.roles.push(role);
-    const client = new MockCodexAdapter();
-    client.run = (id, input, opts) => this.respond(role, id, input, opts);
-    return client;
-  }
   override run(id: string, input: CodexPromptInput, opts?: CodexRunOptions) {
-    return this.respond("main", id, input, opts);
+    return this.respond(opts?.scheduled ? (opts.scheduled.work ? "work" : "reminder") : "main", id, input, opts);
   }
   async *respond(
     role: string,
@@ -77,7 +63,8 @@ class Model extends MockCodexAdapter {
     input: CodexPromptInput,
     o: CodexRunOptions = {},
   ): AsyncIterable<CodexEvent> {
-    this.calls.push({ role, input: String(input) });
+    o.scheduled?.beforeStart();
+    this.calls.push({ role, input: String(input), sessionId });
     const scope = { sessionId, turnId: "t" + this.calls.length };
     yield { ...scope, type: "turn.started" };
     const text = this.step(role, o, String(input));
@@ -145,6 +132,9 @@ async function fixture(t: TestContext, ask = false) {
     file,
     routeKey,
     overview: () => bridge.reminderOverview()!,
+    async idle() {
+      await bridge.waitForIdle();
+    },
     panel: () => bridge.reminderPanel()!,
     async restart(delta = 0) {
       await bridge.stop();
@@ -166,7 +156,9 @@ test("trusted ordinary chat uses host receipts, then executes without route memo
   assert.equal(f.model.calls.length, 1);
   assert.equal(f.overview().length, 1);
   await f.restart(180000);
-  assert.deepEqual(f.model.roles, ["reminder"]);
+  assert.equal(f.model.calls.length, 2);
+  assert.equal(f.model.calls[1].sessionId, f.model.calls[0].sessionId);
+  assert.match(f.model.calls[1].input, /^This is a scheduled task\./);
   const page = f.channel.sentMessages.at(-1)!;
   assert.equal(page.text, "到喝水时间啦");
   assert.equal(page.target.context, undefined);
@@ -178,34 +170,23 @@ test("trusted ordinary chat uses host receipts, then executes without route memo
   assert.match(await f.send("/timer"), /平台已受理/);
 });
 
-test("unbound clarification persists in scope, old ordinary chat passes exactly once, compound forwards only the rest", async (t) => {
+test("an unbound chat honors ask and an old thread gets the original message directly", async (t) => {
   const f = await fixture(t, true);
-  f.model.step = () => reply("clarify", "几点？");
-  assert.equal(await f.send("替我记个事"), "几点？");
-  await f.restart();
-  f.model.step = (_, o, input) => {
-    assert.match(input, /替我记个事/);
-    assert.ok(o.reminders?.invoke(create).success);
-    return reply("handled");
-  };
-  assert.match(await f.send("三分钟以后"), /已设置/);
-  assert.equal(f.state.getBinding(f.routeKey), undefined);
+  assert.match(await f.send("替我记个事"), /没有绑定/);
+  assert.equal(f.model.calls.length, 0);
   await f.send("/new");
   f.model.native = false;
-  f.model.step = (role, o, input) => {
-    if (role === "route" && input.includes("顺便")) {
-      o.reminders!.invoke({ ...create, instruction: "拿快递" });
-      return reply("handled", "", "解释代码");
-    }
-    return role === "route" ? reply("pass") : "普通答复";
+  f.model.step = (_, o, input) => {
+    if (input.includes("顺便")) o.reminders!.invoke({ ...create, instruction: "拿快递", compound: true });
+    return "普通答复";
   };
   assert.equal(await f.send("这只是谈论提醒的例子"), "普通答复");
-  await f.send("顺便帮我记一下拿快递");
+  assert.match(await f.send("顺便帮我记一下拿快递"), /普通答复/);
   assert.deepEqual(
-    f.model.calls.filter((c) => c.role === "main").map((c) => c.input),
-    ["这只是谈论提醒的例子", "解释代码"],
+    f.model.calls.map((c) => c.input),
+    ["这只是谈论提醒的例子", "顺便帮我记一下拿快递"],
   );
-  assert.equal(f.overview().length, 2);
+  assert.equal(f.overview().length, 1);
 });
 
 test("menu uses owner snapshots, rejects stale numbers, and project work requires confirmation", async (t) => {
@@ -225,7 +206,7 @@ test("menu uses owner snapshots, rejects stale numbers, and project work require
   assert.match(cancelled, /已取消/);
   assert.equal(f.overview().length, 0);
   await f.restart(180000);
-  assert.deepEqual(f.model.roles, []);
+  assert.equal(f.model.calls.length, 1);
 });
 
 test("changed login or revoked trust stops the scheduled model even when the channel still exists", async (t) => {
@@ -259,7 +240,10 @@ test("a persisted card matches only its creator, message and chat and cannot be 
   assert.equal(f.channel.card!(click)?.label, "已延后 10 分钟");
   assert.equal(f.channel.card!(click), undefined);
   await f.restart(600000);
-  assert.deepEqual(f.model.roles, ["reminder", "reminder"]);
+  assert.deepEqual(
+    f.model.calls.map((c) => c.role),
+    ["main", "reminder", "reminder"],
+  );
 });
 
 test("only a known refusal retries on the next trusted inbound, using the original saved result", async (t) => {
@@ -277,7 +261,7 @@ test("only a known refusal retries on the next trusted inbound, using the origin
   } finally {
     db.close();
   }
-  assert.equal(f.model.roles.length, 1);
+  assert.equal(f.model.calls.filter((c) => c.role === "reminder").length, 1);
 });
 
 test("local operator can pause/resume with the same revision checks as chat", async (t) => {
@@ -290,7 +274,10 @@ test("local operator can pause/resume with the same revision checks as chat", as
   const paused = panel.list()[0];
   assert.equal(panel.apply(paused, "resume"), "已恢复");
   await f.restart(180000);
-  assert.deepEqual(f.model.roles, ["reminder"]);
+  assert.deepEqual(
+    f.model.calls.map((c) => c.role),
+    ["main", "reminder"],
+  );
 });
 
 test("Feishu project confirmation is an owner-bound card, followed by a new scheduled card to the original chat", async (t) => {
@@ -363,7 +350,11 @@ test("Feishu project confirmation is an owner-bound card, followed by a new sche
   assert.equal(last.msg_type, "interactive");
   assert.match(last.content, /已检查本次变更/);
   assert.match(last.content, /延后 10 分钟/);
-  assert.deepEqual(model.roles, ["work"]);
+  assert.deepEqual(
+    model.calls.map((c) => c.role),
+    ["main", "work"],
+  );
+  assert.equal(model.calls[1].sessionId, model.calls[0].sessionId);
 });
 
 test("compound input keeps the unrelated answer, and model failure produces only a labeled diagnostic", async (t) => {
@@ -384,7 +375,7 @@ test("compound input keeps the unrelated answer, and model failure produces only
   assert.match(f.overview()[0].last, /失败/);
 });
 
-test("a busy chat can schedule via the isolated client without steering or replaying the foreground task", async (t) => {
+test("a busy conversation never calls a second model for classification", async (t) => {
   const f = await fixture(t);
   let started!: () => void, release!: () => void;
   const ready = new Promise<void>((resolve) => {
@@ -404,8 +395,8 @@ test("a busy chat can schedule via the isolated client without steering or repla
   await ready;
   try {
     await f.channel.emitMessage({ senderId: "peer", conversationId: "peer", text: "过一阵提醒我" });
-    assert.equal(f.overview().length, 1);
-    assert.deepEqual(f.model.roles, ["route"]);
+    assert.equal(f.overview().length, 0);
+    assert.equal(f.model.calls.length, 0);
   } finally {
     release();
     await first;
@@ -427,7 +418,7 @@ test("repeated Weixin refusal is shown for manual recovery without re-running or
   await f.send(retry);
   await wait(12);
   assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 1);
-  assert.equal(f.model.roles.length, 1);
+  assert.equal(f.model.calls.filter((c) => c.role === "reminder").length, 1);
 });
 
 test("a natural query uses the list tool and Codex's own answer, only /timer opens a numbered menu", async (t) => {
@@ -441,14 +432,14 @@ test("a natural query uses the list tool and Codex's own answer, only /timer ope
       JSON.parse(result.text).map((j: { instruction: string }) => j.instruction),
       ["喝水"],
     );
-    return role === "main" ? answer : reply("handled", answer);
+    return answer;
   };
   assert.equal(await f.send("我目前有哪些定时任务？"), answer);
   f.model.native = false;
   assert.equal(await f.send("刚才设置了什么？"), answer);
   assert.deepEqual(
     f.model.calls.map((c) => c.role),
-    ["main", "main", "route"],
+    ["main", "main", "main"],
   );
   assert.match(await f.send("/timer pause 1"), /序号过期/);
   assert.match(await f.send("/timer"), /我的定时任务/);
@@ -456,21 +447,125 @@ test("a natural query uses the list tool and Codex's own answer, only /timer ope
   assert.equal(f.overview()[0].status, "active");
 });
 
-test("isolated queries require a real lookup, with a short hint if Codex returns empty text", async (t) => {
-  const f = await fixture(t, true);
-  f.model.step = () => reply("handled", "伪造的列表");
-  assert.doesNotMatch(await f.send("我的提醒"), /伪造的列表/);
-  f.model.step = (_, o) => {
-    assert.equal(o.reminders!.invoke({ action: "list" }).text, "[]");
-    return reply("handled", "   ");
+test("switching the binding before firing always uses the current owned session", async (t) => {
+  const f = await fixture(t);
+  await f.send("三分钟后叫我");
+  const original = f.state.getBinding(f.routeKey)!.sessionId;
+  await f.send("/new");
+  const current = f.state.getBinding(f.routeKey)!.sessionId;
+  assert.notEqual(original, current);
+  await f.restart(180000);
+  assert.equal(f.model.calls.at(-1)!.sessionId, current);
+  assert.equal(f.model.calls.at(-1)!.input, "This is a scheduled task.\n\n喝水");
+  f.model.step = () => "看到了";
+  assert.equal(await f.send("刚才提醒我什么"), "看到了");
+  assert.equal(f.model.calls.at(-1)!.sessionId, current);
+});
+
+test("scheduled questions and approvals use the ordinary bound session controls", async (t) => {
+  const f = await fixture(t);
+  await f.send("设置");
+  let resolveApproval!: () => void, resolveInput!: () => void;
+  const approved = new Promise<void>((r) => {
+    resolveApproval = r;
+  });
+  const answered = new Promise<void>((r) => {
+    resolveInput = r;
+  });
+  let approval = "",
+    answer = "";
+  const emit = async (text: string) => f.channel.emitText(text, { senderId: "peer", conversationId: "peer" });
+  f.model.resolveApproval = async (key, decision) => {
+    approval = key + "-" + decision;
+    resolveApproval();
   };
-  const answer = await f.send("我的提醒");
-  assert.match(answer, /没有返回查询说明/);
-  assert.doesNotMatch(answer, /我的定时任务|三分钟后/);
-  f.model.step = (_, o) => {
-    o.reminders!.invoke({ action: "list" });
-    o.reminders!.invoke(create);
-    return reply("handled", "已改动");
+  Object.assign(f.model, {
+    async resolveUserInput(id: string, value: unknown) {
+      answer = id + JSON.stringify(value);
+      resolveInput();
+    },
+  });
+  f.model.run = async function* (sessionId, input, options): AsyncIterable<CodexEvent> {
+    assert.ok(options?.scheduled);
+    assert.equal(options.reminders, undefined);
+    const scope = { sessionId, turnId: "scheduled-interactive" };
+    yield { ...scope, type: "turn.started" };
+    yield {
+      ...scope,
+      type: "approval.requested",
+      approval: {
+        ...scope,
+        itemId: "a",
+        adapterApprovalId: "approval",
+        kind: "command",
+        command: "echo demo",
+        availableDecisions: ["approve", "deny"],
+      },
+    };
+    await approved;
+    yield { ...scope, type: "approval.resolved", adapterApprovalId: "approval" };
+    yield {
+      ...scope,
+      type: "input.requested",
+      request: {
+        ...scope,
+        adapterRequestId: "question",
+        questions: [
+          {
+            id: "size",
+            question: "选哪种格式？",
+            isOther: false,
+            isSecret: false,
+            options: [{ label: "短" }, { label: "长" }],
+          },
+        ],
+      },
+    };
+    await answered;
+    yield { ...scope, type: "input.resolved", adapterRequestId: "question" };
+    yield { ...scope, type: "assistant.completed", text: "已按选择完成" };
+    yield { ...scope, type: "turn.completed" };
   };
-  assert.match(await f.send("查一下，没建过就加一个"), /【Chat-Codex · 已设置】/);
+  try {
+    const chat = f.restart(180000);
+    for (let j = 0; j < 120 && !f.channel.sentMessages.some((m) => m.text.includes("echo demo")); j++) await wait(5);
+    await emit("/ok");
+    assert.equal(approval, "approval-approve");
+    for (let j = 0; j < 120 && !f.channel.sentMessages.some((m) => m.text.includes("选哪种格式")); j++) await wait(5);
+    await emit("2");
+    assert.match(answer, /question.*长/);
+    await chat;
+    await f.idle();
+    assert.equal(f.channel.sentMessages.filter((m) => m.text === "已按选择完成").length, 1);
+  } finally {
+    resolveApproval();
+    resolveInput();
+  }
+});
+
+test("unbound triggers wait for a binding, without a hidden session or delivery", async (t) => {
+  const f = await fixture(t);
+  await f.send("设置");
+  f.state.unbindSession(f.routeKey);
+  await f.restart(180000);
+  assert.equal(f.model.calls.length, 1);
+  assert.match(f.overview()[0].last, /等待执行/);
+  assert.ok(!f.channel.sentMessages.some((m) => m.options?.scheduled));
+});
+
+test("a legacy read-only project never inherits new write permissions silently", async (t) => {
+  const f = await fixture(t);
+  await f.send("设置");
+  const store = new ReminderStore(f.file);
+  try {
+    const [job] = store.list();
+    const session = f.state.getSession(f.state.getBinding(f.routeKey)!.sessionId)!.session;
+    store.save({ ...job, cwd: session.cwd, boundWork: undefined });
+  } finally {
+    store.close();
+  }
+  await f.restart(180000);
+  assert.equal(f.model.calls.length, 1);
+  assert.equal(f.overview()[0].status, "paused");
+  assert.match(f.overview()[0].last, /只读范围/);
 });

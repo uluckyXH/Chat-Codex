@@ -1712,40 +1712,52 @@ async function waitForUnit(predicate: () => boolean, timeoutMs = 1000): Promise<
   assert.fail("condition not met before timeout");
 }
 
-test("reminder tools are explicitly registered, turn-bound and deduplicated even before turn/start returns", async t => {
-  const root=tempDir();
-  const client=new AppServerCodexAdapter({codexBin:fakeCodexBin(root)});
+test("reminder tools are explicitly registered, turn-bound and deduplicated even before turn/start returns", async (t) => {
+  const root = tempDir();
+  const client = new AppServerCodexAdapter({ codexBin: fakeCodexBin(root) });
   client.enableReminderTool();
-  t.after(()=>client.stop());
-  const thread=await client.startSession({routeKey:"w",cwd:root});
-  const args: unknown[]=[];
-  let final="";
-  for await (const event of client.run(thread.id,"reminder",{
-    reminders:{clock:"2026-12-14",invoke(input){args.push(input);return {success:true,text:"[]"};}},
-  })) if (event.type==="assistant.completed") final=event.text;
-  assert.deepEqual(args,[{action:"list"}]);
-  assert.equal(final,"tool success true");
-  assert.match(JSON.stringify(fakeRequestDetails(root).find(x=>x.method==="thread/start")?.params?.dynamicTools),/manage_reminder/);
-  for await (const event of client.run(thread.id,"reminder")) if(event.type==="assistant.completed") final=event.text;
-  assert.equal(final,"tool success false");
-  assert.equal(args.length,1);
+  t.after(() => client.stop());
+  const thread = await client.startSession({ routeKey: "w", cwd: root });
+  const args: unknown[] = [];
+  let final = "";
+  for await (const event of client.run(thread.id, "reminder", {
+    reminders: {
+      invoke(input) {
+        args.push(input);
+        return { success: true, text: "[]" };
+      },
+    },
+  }))
+    if (event.type === "assistant.completed") final = event.text;
+  assert.deepEqual(args, [{ action: "list" }]);
+  assert.equal(final, "tool success true");
+  assert.match(
+    JSON.stringify(fakeRequestDetails(root).find((x) => x.method === "thread/start")?.params?.dynamicTools),
+    /manage_reminder/,
+  );
+  for await (const event of client.run(thread.id, "reminder"))
+    if (event.type === "assistant.completed") final = event.text;
+  assert.equal(final, "tool success false");
+  assert.equal(args.length, 1);
 });
 
-test("scheduled reminder clients have no management tools and only the agreed developer message", async t => {
-  const root=tempDir();
-  const client=new AppServerCodexAdapter({codexBin:fakeCodexBin(root)}).reminderClient("reminder");
-  t.after(()=>client.stop());
+test("a scheduled turn keeps the current thread, model and permissions, without a second client", async (t) => {
+  const root = tempDir();
+  const client = new AppServerCodexAdapter({ codexBin: fakeCodexBin(root) });
+  t.after(() => client.stop());
   client.enableReminderTool();
-  const s=await client.startSession({routeKey:"schedule",cwd:root});
-  assert.equal(client.hasReminderTool(s.id),false);
-  for await (const event of client.run(s.id,"early turn")) assert.equal(event.sessionId,s.id);
-  const requests=fakeRequestDetails(root);
-  const start=requests.find(r=>r.method==="thread/start")!.params!;
-  assert.equal(start.developerInstructions,"This is a scheduled task.");
-  assert.deepEqual(start.dynamicTools,[]);
-  assert.equal(start.isolatedDynamicTools,true);
-  assert.equal(start.ephemeral,true);
-  assert.equal(start.sandbox,"read-only");
-  assert.equal(requests.find(r=>r.method==="turn/start")?.params?.cwd,undefined);
-  assert.equal(requests.find(r=>r.method==="turn/start")?.params?.turnTrigger,"chat_codex_scheduled");
+  const s = await client.startSession({ routeKey: "bound", cwd: root });
+  for await (const _ of client.run(s.id, "early turn")) {
+  }
+  for await (const _ of client.run(s.id, "early turn", { scheduled: { beforeStart() {} } })) {
+  }
+  const requests = fakeRequestDetails(root);
+  const [first, next] = requests.filter((r) => r.method === "turn/start").map((r) => r.params!);
+  assert.deepEqual(next, { ...first, turnTrigger: "chat_codex_scheduled" });
+  assert.equal(requests.filter((r) => r.method === "thread/start").length, 1);
+  assert.equal(
+    requests.some((r) => r.method === "thread/settings/update"),
+    false,
+  );
+  assert.doesNotMatch(JSON.stringify(first.input), /Chat-Codex clock/);
 });

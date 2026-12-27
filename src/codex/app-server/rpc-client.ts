@@ -14,6 +14,7 @@ import type { JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, PendingRespo
 
 export interface AppServerRpcClientOptions {
   codexBin: string | CodexCommandResolution;
+  childEnv?(): NodeJS.ProcessEnv | undefined;
   requestTimeoutMs: number;
   onServerRequest: (request: JsonRpcRequest) => Promise<void> | void;
   onNotification: (notification: JsonRpcNotification) => void;
@@ -33,6 +34,7 @@ export class AppServerRequestError extends Error {
 
 export class AppServerRpcClient {
   private readonly codexCommand: CodexCommandResolution;
+  private readonly childEnv?:AppServerRpcClientOptions["childEnv"];
   private readonly requestTimeoutMs: number;
   private readonly onServerRequest: (request: JsonRpcRequest) => Promise<void> | void;
   private readonly onNotification: (notification: JsonRpcNotification) => void;
@@ -55,6 +57,7 @@ export class AppServerRpcClient {
 
   constructor(options: AppServerRpcClientOptions) {
     this.codexCommand = typeof options.codexBin === "string" ? resolveCodexCommand({ codexBin: options.codexBin }) : options.codexBin;
+    this.childEnv = options.childEnv;
     this.requestTimeoutMs = options.requestTimeoutMs;
     this.onServerRequest = options.onServerRequest;
     this.onNotification = options.onNotification;
@@ -248,6 +251,7 @@ export class AppServerRpcClient {
     this.stderrTails.set(generation, "");
     const child = spawnCodex(this.codexCommand, ["app-server", "--listen", "stdio://"], {
       stdio: ["pipe", "pipe", "pipe"],
+      env:this.childEnv?.(),
     });
     this.child = child;
     child.stderr?.setEncoding("utf8");

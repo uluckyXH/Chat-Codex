@@ -84,7 +84,7 @@ export function ReminderView({ panel, close }: { panel: ReminderPanel; close(): 
           <>
             <Rule />
             <Text>{truncate(current.channel, width)}</Text>
-            {current.project && rows >= 12 && <Text>{truncate("只读检查 · " + current.project, width, true)}</Text>}
+            {current.project && rows >= 12 && <Text>{truncate("项目 · " + current.project, width, true)}</Text>}
             <Text color={current.retry ? THEME.warning : THEME.muted}>
               {truncate(current.last || "等待首次执行", width)}
             </Text>

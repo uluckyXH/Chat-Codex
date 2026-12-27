@@ -8,7 +8,8 @@ import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { AppServerCodexAdapter } from "../dist/src/codex/app-server-codex-adapter.js";
 import { WeixinAdapter, weixinMessageToChannelMessage } from "../dist/src/channels/weixin/weixin-adapter.js";
-import { isolatedTurn } from "../dist/src/reminders/execute.js";
+import { ReminderStore } from "../dist/src/reminders/store.js";
+import { legacyGuide } from "../dist/src/reminders/legacy.js";
 import { Bridge } from "../dist/src/bridge/bridge.js";
 import { MockChannelAdapter } from "../dist/src/channels/mock/mock-channel-adapter.js";
 import { SilentLogger } from "../dist/src/logging/logger.js";
@@ -75,7 +76,12 @@ const server = http.createServer(async (req, res) => {
     item = {type:"function_call",call_id:"create-real",name:"manage_reminder",
       arguments:JSON.stringify({action:"create",kind:"after",seconds:180,instruction:"准备开会"})};
   }
-  if (n === 1 && ["reminder-route","reminder-main"].includes(scenario)) {
+  if(n===1 && ["legacy-create","legacy-list"].includes(scenario)){
+    const cmd=scenario==="legacy-list" ? "chat-codex timer list" :
+      'chat-codex timer create --stdin <<\'JSON\'\n{"kind":"after","seconds":180,"instruction":"喝水测试"}\nJSON';
+    item={type:"function_call",name:"exec_command",call_id:"call-"+scenario,arguments:JSON.stringify({cmd})};
+  }
+  if (n === 1 && scenario==="timer-list") {
     item = {type:"function_call",call_id:"scheduler",name:"manage_reminder",arguments:JSON.stringify({action:"list"})};
   }
   res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -195,61 +201,209 @@ async function writerHandoff(session) {
   }
 }
 
+async function legacyConversation() {
+  const stateDir = path.join(root, "legacy-chat");
+  const file = path.join(stateDir, "reminders.sqlite");
+  const routeKey = "mock:bot:direct:peer";
+  const fresh = adapter();
+  reset("legacy-existing");
+  let old;
+  try {
+    old = await fresh.startSession({ cwd, routeKey });
+    for await (const e of fresh.run(old.id, "Original session without dynamic tools"))
+      assert.notEqual(e.type, "turn.failed");
+  } finally {
+    await fresh.stop();
+  }
+  const state = new FileStateStore({ rootDir: stateDir });
+  const at = new Date().toISOString();
+  state.trustRoute({
+    routeKey,
+    channelId: "mock",
+    accountId: "bot",
+    conversationKind: "direct",
+    conversationId: "peer",
+    trustedAt: at,
+    trustedBySenderId: "peer",
+    trustMethod: "pairing_code",
+    createdAt: at,
+    updatedAt: at,
+  });
+  state.bindSession(routeKey, old);
+  let now = Date.now();
+  const staleDir = path.join(root, "stale");
+  fs.mkdirSync(staleDir);
+  fs.writeFileSync(path.join(staleDir, "chat-codex"), "#!/bin/sh\necho STALE_GLOBAL\nexit 97\n", { mode: 0o700 });
+  const originalPath = process.env.PATH;
+  process.env.PATH = staleDir + path.delimiter + originalPath;
+  for (const phase of [1, 2]) {
+    const channel = new MockChannelAdapter({ id: "mock", accountId: "bot" });
+    channel.reminderIdentity = () => "test";
+    const codex = new AppServerCodexAdapter({
+      codexHome: home,
+      requestTimeoutMs: 10000,
+      runPolicy: { permissionMode: "approval", sandbox: "workspace-write" },
+    });
+    const current = new FileStateStore({ rootDir: stateDir });
+    const bridge = new Bridge({
+      channel,
+      codex,
+      state: current,
+      cwd,
+      progressMode: "silent",
+      reminders: { file, now: () => now, zone: "Asia/Shanghai" },
+    });
+    async function send(name, prompt) {
+      reset(name);
+      await channel.emitText(prompt, { senderId: "peer", conversationId: "peer" });
+      await bridge.waitForIdle();
+      assert.equal(current.getBinding(routeKey).sessionId, old.id);
+      const user = JSON.parse(bodies[0])
+        .input.filter((i) => i.role === "user")
+        .at(-1);
+      const input = user.content.map((x) => x.text).join("");
+      assert.equal(input, prompt + (name === "legacy-create" ? "\n\n" + legacyGuide : ""));
+      assert.equal(bodies.at(-1).split(legacyGuide).length - 1, 1);
+      assert.ok(!bodies.join("").includes("[Chat-Codex clock]"));
+      assert.ok(!bodies.join("").includes("STALE_GLOBAL"));
+      return channel.sentMessages.at(-1).text;
+    }
+    try {
+      if (phase === 2) reset("legacy-fired");
+      await bridge.start();
+      if (phase === 1) {
+        const receipt = await send("legacy-create", "三分钟后提醒我喝水");
+        assert.match(receipt, /已设置/);
+        assert.equal(bridge.reminderOverview().length, 1);
+        assert.equal(await send("legacy-list", "我目前有哪些定时任务？"), "done-legacy-list");
+        assert.ok(bodies[1].includes("喝水测试"));
+      } else {
+        await until(() => channel.sentMessages.length > 0, "legacy timer");
+        assert.equal(channel.sentMessages.at(-1).text, "done-legacy-fired");
+        assert.equal(counter, 1);
+        assert.ok(bodies[0].includes("This is a scheduled task."));
+        const db = new ReminderStore(file);
+        try {
+          assert.equal(db.recent(db.list()[0].id)[0].thread, old.id);
+        } finally {
+          db.close();
+        }
+        assert.equal(await send("legacy-follow", "刚才那个提醒是什么？"), "done-legacy-follow");
+        assert.equal(counter, 1);
+        assert.ok(bodies[0].includes("done-legacy-fired"));
+      }
+    } finally {
+      await bridge.stop();
+    }
+    now += 180000;
+  }
+  process.env.PATH = originalPath;
+  console.log("legacy ok · one guide, local create/list, restart, bound turn and follow-up");
+}
+
 async function scheduledWeixin() {
-  const file = path.join(root,"reminders.sqlite");
-  const stateDir = path.join(root,"weixin");
-  const stateRoot = path.join(root,"bridge");
+  const file = path.join(root, "reminders.sqlite");
+  const stateDir = path.join(root, "weixin");
+  const stateRoot = path.join(root, "bridge");
   const sent = [];
-  const account = {accountId:"bot",token:"fixture",savedAt:"login",baseUrl:"https://example.invalid"};
-  const inbound = weixinMessageToChannelMessage("weixin-fixture","bot",{
-    message_id:"100",from_user_id:"peer",context_token:"test_weixin_context",
-    item_list:[{type:1,text_item:{text:"记得三分钟后叫我开会"}}],
+  const account = { accountId: "bot", token: "fixture", savedAt: "login", baseUrl: "https://example.invalid" };
+  const inbound = weixinMessageToChannelMessage("weixin-fixture", "bot", {
+    message_id: "100",
+    from_user_id: "peer",
+    context_token: "test_weixin_context",
+    item_list: [{ type: 1, text_item: { text: "记得三分钟后叫我开会" } }],
   });
   let clock = Date.now();
   function open() {
-    const channel = new WeixinAdapter({id:"weixin-fixture",accountId:"bot",pollOnStart:false,stateDir,
-      store:{loadAccount:()=>account,getDefaultAccount:()=>account,rootDir:stateDir},
-      outboundMinIntervalMs:0,
-      apiOptions:{fetch:async(url,init)=>{
-        if (String(url).endsWith("/sendmessage")) sent.push(JSON.parse(init.body).msg);
-        return Response.json({ret:0,message_id:"999",typing_ticket:"fixture"});
-      }}});
-    const state = new FileStateStore({rootDir:stateRoot});
+    const channel = new WeixinAdapter({
+      id: "weixin-fixture",
+      accountId: "bot",
+      pollOnStart: false,
+      stateDir,
+      store: { loadAccount: () => account, getDefaultAccount: () => account, rootDir: stateDir },
+      outboundMinIntervalMs: 0,
+      apiOptions: {
+        fetch: async (url, init) => {
+          if (String(url).endsWith("/sendmessage")) sent.push(JSON.parse(init.body).msg);
+          return Response.json({ ret: 0, message_id: "999", typing_ticket: "fixture" });
+        },
+      },
+    });
+    const state = new FileStateStore({ rootDir: stateRoot });
     if (!state.getTrustedRoute(inbound.routeKey)) {
       const at = new Date(clock).toISOString();
-      state.trustRoute({routeKey:inbound.routeKey,channelId:channel.id,accountId:"bot",conversationKind:"direct",
-        conversationId:"peer",trustedAt:at,trustedBySenderId:"peer",trustMethod:"pairing_code",createdAt:at,updatedAt:at});
+      state.trustRoute({
+        routeKey: inbound.routeKey,
+        channelId: channel.id,
+        accountId: "bot",
+        conversationKind: "direct",
+        conversationId: "peer",
+        trustedAt: at,
+        trustedBySenderId: "peer",
+        trustMethod: "pairing_code",
+        createdAt: at,
+        updatedAt: at,
+      });
     }
-    return new Bridge({state,codex:adapter(),channel,cwd,routeTrustMode:"real_channels",
-      reminders:{file,now:()=>clock,zone:"Asia/Shanghai"}});
+    return new Bridge({
+      state,
+      codex: adapter(),
+      channel,
+      cwd,
+      routeTrustMode: "real_channels",
+      reminders: { file, now: () => clock, zone: "Asia/Shanghai" },
+    });
   }
   reset("timer-create");
   const first = open();
   try {
     await first.start();
     await first.handleMessage(inbound);
-    await until(()=>sent.length>0,"timer receipt");
+    await until(() => sent.length > 0, "timer receipt");
     await first.waitForIdle();
-    assert.equal(sent.length,1);
-    assert.match(sent[0].item_list[0].text_item.text,/已设置/);
-    assert.equal(first.reminderOverview().length,1);
-  } finally { await first.stop(); }
-  clock+=180_000;
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].item_list[0].text_item.text, /已设置/);
+    assert.equal(first.reminderOverview().length, 1);
+  } finally {
+    await first.stop();
+  }
+  const bound = new FileStateStore({ rootDir: stateRoot }).getBinding(inbound.routeKey)?.sessionId;
+  assert.ok(bound);
+  clock += 180_000;
   reset("timer-fired");
   const second = open();
   try {
     await second.start();
-    await until(()=>sent.length===2,"scheduled result");
-    assert.equal(sent[1].item_list[0].text_item.text,"done-timer-fired");
-    assert.equal(sent[1].to_user_id,"peer");
-    assert.equal(sent[1].context_token,"test_weixin_context");
-    assert.equal(sent[1].run_id,undefined);
-    assert.equal(counter,1);
+    await until(() => sent.length === 2, "scheduled result");
+    assert.equal(sent[1].item_list[0].text_item.text, "done-timer-fired");
+    assert.equal(sent[1].to_user_id, "peer");
+    assert.equal(sent[1].context_token, "test_weixin_context");
+    assert.equal(sent[1].run_id, undefined);
+    assert.equal(counter, 1);
     assert.ok(bodies[0].includes("This is a scheduled task."));
     assert.ok(bodies[0].includes("准备开会"));
-    assert.doesNotMatch(bodies[0],/test_weixin_context|manage_reminder/);
-    console.log("weixin scheduled ok · tool → restart → new Codex turn → captured sendmessage");
-  } finally { await second.stop(); }
+    assert.doesNotMatch(bodies[0], /test_weixin_context/);
+    assert.ok(bodies[0].includes("记得三分钟后叫我开会"), "bound history is available");
+    const db = new ReminderStore(file);
+    try {
+      const [run] = db.recent(db.list()[0].id);
+      assert.equal(run.thread, bound);
+      assert.ok(run.turn);
+    } finally {
+      db.close();
+    }
+    reset("timer-list");
+    await second.handleMessage({ ...inbound, id: "101", text: "我目前有哪些定时任务？" });
+    await second.waitForIdle();
+    assert.equal(counter, 2);
+    assert.ok(bodies[1].includes("准备开会"));
+    assert.ok(!bodies.join("").includes(legacyGuide));
+    assert.ok(!bodies.join("").includes("[Chat-Codex clock]"));
+    assert.equal(sent.at(-1).item_list[0].text_item.text, "done-timer-list");
+    console.log("weixin scheduled ok · tool → restart → same bound thread → captured sendmessage → native list");
+  } finally {
+    await second.stop();
+  }
 }
 
 async function weixinCommentary(mode) {
@@ -366,40 +520,7 @@ request_max_retries = 0
 stream_max_retries = 0
 `,
   );
-  for (const role of ["route","main","reminder","work"]) {
-    reset("reminder-"+role);
-    const configPath = path.join(home,"config.toml");
-    const original = fs.readFileSync(configPath);
-    if (role === "work") {
-      fs.appendFileSync(configPath,'\n[mcp_servers.test_chat_sender]\ncommand = "nonexistent-fixture"\n');
-    }
-    const host = adapter();
-    const client = role === "main" ? host : host.reminderClient(role);
-    const management = role === "route" || role === "main";
-    if (role === "main") host.enableReminderTool();
-    let calls = 0;
-    const output = await isolatedTurn(client,{
-      key:"scheduled:fixture",cwd,signal:AbortSignal.timeout(15_000),input:{instruction:"fixture"},
-      reminders:management ? {clock:"2026-12-14T00:00 Asia/Shanghai",invoke(args) {
-        assert.deepEqual(args,{action:"list"});
-        calls++;
-        return {success:true,text:"test-receipt"};
-      }} : undefined,
-    });
-    assert.equal(output,"done-"+scenario);
-    assert.equal(calls,management ? 1 : 0);
-    if (management) {
-      assert.ok(bodies[0].includes("manage_reminder"));
-      assert.ok(bodies[1].includes("test-receipt"));
-    } else {
-      assert.ok(!bodies[0].includes("manage_reminder"));
-      assert.ok(bodies[0].includes("This is a scheduled task."));
-      if (role === "reminder") assert.equal(JSON.parse(bodies[0]).tools?.length ?? 0,0);
-    }
-    if (role === "work") fs.writeFileSync(configPath,original);
-    assert.ok(!bodies.some(body=>body.includes("test_chat_sender")));
-    console.log(scenario,"ok",counter,"local requests");
-  }
+  await legacyConversation();
   await scheduledWeixin();
   let session;
   for (const name of ["cold", "resume"]) {

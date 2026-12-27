@@ -1,9 +1,26 @@
+import { scheduledContext, targetFor } from "../reminders/interactions.js";
+import {
+  LegacyWorkError,
+  ReminderBusyError,
+  type RunInChat,
+  type ScheduledTurn,
+  scheduledPrompt,
+  conditionSchema,
+} from "../reminders/execute.js";
+import { requireInput } from "../reminders/calendar.js";
 import type { ApprovalManager } from "../approvals/approval-manager.js";
 import { randomUUID } from "node:crypto";
 import { currentTrace, diagnostic, withTrace } from "../logging/runtime-events.js";
 import { formatAssistantMessage } from "./assistant-message.js";
 import { isInvalidCwdError } from "../codex/cwd-diagnostic.js";
-import type { CodexAdapter, CodexCollaborationMode, CodexProgressKind, CodexPromptInput, CodexSession, CodexSessionStatus } from "../codex/types.js";
+import type {
+  CodexAdapter,
+  CodexCollaborationMode,
+  CodexProgressKind,
+  CodexPromptInput,
+  CodexSession,
+  CodexSessionStatus,
+} from "../codex/types.js";
 import { codexInputPlainText, codexInputText, withCodexInputText } from "../codex/input.js";
 import { SilentLogger, type Logger } from "../logging/logger.js";
 import type { TranscriptSink } from "../logging/transcript.js";
@@ -23,11 +40,7 @@ import { BridgeNotificationDelivery } from "./notification-delivery.js";
 import { BridgePendingInputManager } from "./pending-input.js";
 import type { BridgeSessionFlow } from "./session-flow.js";
 import { StaleCodexSessionBindingError, type StaleCodexSessionBindingInfo } from "./session-flow.js";
-import {
-  composeFinalAnswer,
-  truncateForChannel,
-  withSendFileInstruction,
-} from "./formatters.js";
+import { composeFinalAnswer, truncateForChannel, withSendFileInstruction } from "./formatters.js";
 
 export interface BridgeRouteQueueOptions {
   reminders?: import("../reminders/service.js").ReminderService;
@@ -79,6 +92,7 @@ export class BridgeRouteQueue {
   private readonly pendingInput?: BridgePendingInputManager;
   private readonly queues = new Map<string, QueuedPrompt[]>();
   private readonly workers = new Map<string, Promise<void>>();
+  private readonly scheduled = new Set<string>();
   private readonly abortControllers = new Map<string, AbortController>();
 
   private readonly reminders?: BridgeRouteQueueOptions["reminders"];
@@ -98,22 +112,28 @@ export class BridgeRouteQueue {
     this.currentCollaborationMode = options.currentCollaborationMode;
     this.deliveryPolicyFor = options.deliveryPolicyFor;
     this.contextRefresh = options.contextRefresh;
-    this.progressDelivery = options.progressDelivery ?? new BridgeProgressDelivery({
-      delivery: this.delivery,
-      transcript: this.transcript,
-      shouldDeliverProgress: options.shouldDeliverProgressWithPolicy,
-    });
-    this.commentaryDelivery = options.commentaryDelivery ?? new BridgeCommentaryDelivery({
-      delivery: this.delivery,
-      transcript: this.transcript,
-      shouldDeliverCommentary: options.shouldDeliverCommentaryWithPolicy,
-      isRealtimeCommentary: options.isRealtimeCommentaryWithPolicy,
-    });
+    this.progressDelivery =
+      options.progressDelivery ??
+      new BridgeProgressDelivery({
+        delivery: this.delivery,
+        transcript: this.transcript,
+        shouldDeliverProgress: options.shouldDeliverProgressWithPolicy,
+      });
+    this.commentaryDelivery =
+      options.commentaryDelivery ??
+      new BridgeCommentaryDelivery({
+        delivery: this.delivery,
+        transcript: this.transcript,
+        shouldDeliverCommentary: options.shouldDeliverCommentaryWithPolicy,
+        isRealtimeCommentary: options.isRealtimeCommentaryWithPolicy,
+      });
     this.shouldDeliverToolProgressWithPolicy = options.shouldDeliverToolProgressWithPolicy;
-    this.notificationDelivery = options.notificationDelivery ?? new BridgeNotificationDelivery({
-      state: this.state,
-      delivery: this.delivery,
-    });
+    this.notificationDelivery =
+      options.notificationDelivery ??
+      new BridgeNotificationDelivery({
+        state: this.state,
+        delivery: this.delivery,
+      });
     this.pendingInput = options.pendingInput;
   }
 
@@ -164,6 +184,101 @@ export class BridgeRouteQueue {
     this.workers.set(routeKey, worker);
   }
 
+  isScheduled(routeKey: string): boolean {
+    return this.scheduled.has(routeKey);
+  }
+
+  /** Reserve the same lane as foreground prompts. Never steer either turn into the other. */
+  runScheduled: RunInChat = async (run, signal, checkpoint) => {
+    const key = run.job.destination.routeKey;
+    if (this.isRouteBusy(key) || this.queueLength(key)) throw new ReminderBusyError();
+    const id = this.state.getBinding(key)?.sessionId;
+    if (!id) throw new ReminderBusyError("当前聊天未绑定会话，请用 /new 或 /resume 绑定。");
+    const check = () => {
+      signal.throwIfAborted();
+      if (!run.thread && this.state.getBinding(key)?.sessionId !== id) throw new ReminderBusyError();
+      requireInput(
+        this.state.getBinding(key)?.sessionId === id && this.state.getSessionOwner(id)?.ownerRouteKey === key,
+        "聊天绑定已变化，已停止执行。",
+      );
+    };
+    check();
+    this.scheduled.add(key);
+    const work = Promise.resolve().then(async () => {
+      check();
+      let fresh: CodexSession | undefined;
+      const session = await this.codex
+        .resumeSession(id, (loaded) => {
+          fresh = loaded;
+        })
+        .catch((error) => {
+          if (error instanceof Error && error.message.includes("仍被另一个 Codex 进程占用"))
+            throw new ReminderBusyError("等待其他 Codex 进程释放绑定会话");
+          throw error;
+        });
+      check();
+      requireInput(session.id === id, "恢复的会话与当前绑定不一致。");
+      const status = await this.codex.getStatus(id);
+      if (["running", "waiting_input", "waiting_approval"].includes(status.type)) throw new ReminderBusyError();
+      const refresh = await this.contextRefresh?.beforeRun({ routeKey: key, sessionId: id, freshlyResumed: fresh });
+      requireInput(refresh?.type !== "reload_failed", "绑定会话刷新失败，已停止执行。");
+      check();
+      const current = refresh?.type === "reloaded" ? await this.codex.resumeSession(id) : session;
+      check();
+      requireInput(current.id === id, "当前会话已变化。");
+      if (!this.state.getSession(id)) {
+        requireInput(this.state.activateOwnedSession(key, current).ok, "当前会话归属已变化。");
+        const policy = this.state.getSessionRunPolicy(id);
+        if (policy) this.codex.setRunPolicy?.(policy, id);
+      }
+      requireInput(!run.job.cwd || run.job.cwd === current.cwd, "当前绑定项目已改变，请重新确认项目。");
+      const policy = this.codex.getRunPolicy?.(id);
+      if (run.job.cwd && !run.job.boundWork && (policy?.sandbox !== "read-only" || policy.permissionMode === "full"))
+        throw new LegacyWorkError();
+      const onAbort = () => {
+        if (run.turn) void this.codex.cancel?.(id).catch(() => {});
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        const text = await this.runTurn(
+          scheduledContext(run),
+          targetFor(run.job.destination),
+          scheduledPrompt(run),
+          current,
+          false,
+          this.currentCollaborationMode(key),
+          signal,
+          { run, check, checkpoint },
+        );
+        requireInput(text, "Codex 没有生成最终答复。");
+        return text;
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+        if (run.turn) {
+          this.pendingInput?.clearTurn(key, id, run.turn);
+          this.approvals.cancelTurn(key, id, run.turn, "本轮任务已结束。");
+          await this.contextRefresh?.recordAfterRun(id).catch(() => this.logger.warn("记录定时执行的会话快照失败。"));
+        }
+        this.progressDelivery.clearRoute(key);
+        this.commentaryDelivery.clearRoute(key);
+      }
+    });
+    this.workers.set(
+      key,
+      work.then(
+        () => {},
+        () => {},
+      ),
+    );
+    try {
+      return await work;
+    } finally {
+      this.scheduled.delete(key);
+      this.workers.delete(key);
+      if (this.queueLength(key) && !this.hasBackgroundTurnForRoute(key)) this.startRouteWorker(key);
+    }
+  };
+
   isRouteBusy(routeKey: string): boolean {
     return this.workers.has(routeKey) || this.hasBackgroundTurnForRoute(routeKey);
   }
@@ -212,7 +327,15 @@ export class BridgeRouteQueue {
       try {
         await withTrace(() => {
           diagnostic("queue.start", { route: routeKey, channelId: task.message.channelId });
-          return this.forwardPrompt(task.message, task.target, task.input, queue?.length ?? 0, task.sendFile, task.collaborationMode, controller.signal);
+          return this.forwardPrompt(
+            task.message,
+            task.target,
+            task.input,
+            queue?.length ?? 0,
+            task.sendFile,
+            task.collaborationMode,
+            controller.signal,
+          );
         }, task.traceId);
       } catch (error) {
         if (error instanceof TurnSchedulerAbortError || controller.signal.aborted) continue;
@@ -224,7 +347,10 @@ export class BridgeRouteQueue {
         this.logTransportDiagnostic(error);
         await withTrace(async () => {
           diagnostic("queue.failed", { route: routeKey, error });
-          await this.delivery.sendText(task.target, `Codex 执行失败: ${error instanceof Error ? error.message : String(error)}${traceHint()}`);
+          await this.delivery.sendText(
+            task.target,
+            `Codex 执行失败: ${error instanceof Error ? error.message : String(error)}${traceHint()}`,
+          );
         }, task.traceId);
       } finally {
         if (this.abortControllers.get(routeKey) === controller) this.abortControllers.delete(routeKey);
@@ -247,7 +373,9 @@ export class BridgeRouteQueue {
     let freshlyResumed: CodexSession | undefined;
     const session = await this.sessionFlow.ensureSession(message, {
       recordResumeSnapshot: !refreshMode || refreshMode === "off",
-      onFreshResume: (loaded) => { freshlyResumed = loaded; },
+      onFreshResume: (loaded) => {
+        freshlyResumed = loaded;
+      },
       onStaleBindingCleared: (info) => {
         staleBindingsCleared.push(info);
       },
@@ -260,11 +388,14 @@ export class BridgeRouteQueue {
     target = { ...target, context: { ...target.context, sessionId: session.id } };
     diagnostic("session.ready", { session: session.id });
     for (const stale of staleBindingsCleared) {
-      await this.delivery.sendText(target, [
-        "已清理失效的 Codex 会话绑定，已为本条消息创建新会话。",
-        `原 Session: ${stale.sessionId}`,
-        `新 Session: ${session.id}`,
-      ].join("\n"));
+      await this.delivery.sendText(
+        target,
+        [
+          "已清理失效的 Codex 会话绑定，已为本条消息创建新会话。",
+          `原 Session: ${stale.sessionId}`,
+          `新 Session: ${session.id}`,
+        ].join("\n"),
+      );
     }
     if (signal.aborted) return;
     const refreshResult = await this.contextRefresh?.beforeRun({
@@ -274,219 +405,303 @@ export class BridgeRouteQueue {
     });
     if (signal.aborted) return;
     if (refreshResult?.type === "detect_only" || refreshResult?.type === "reloaded") {
-      const refreshNotice = refreshResult.type === "reloaded" && refreshResult.lastAssistantMessage
-        ? [
-            refreshResult.notice,
-            "当前 session 最后一条回复：",
-            refreshResult.lastAssistantMessage,
-          ].join("\n\n")
-        : refreshResult.notice;
+      const refreshNotice =
+        refreshResult.type === "reloaded" && refreshResult.lastAssistantMessage
+          ? [refreshResult.notice, "当前 session 最后一条回复：", refreshResult.lastAssistantMessage].join("\n\n")
+          : refreshResult.notice;
       await this.delivery.sendText(target, refreshNotice);
     } else if (refreshResult?.type === "reload_failed") {
       await this.delivery.sendText(target, refreshResult.errorText + traceHint());
       return;
     }
-    const promptText = codexInputText(prompt);
     try {
-      await this.turnScheduler.run({
-        routeKey: message.routeKey,
-        sessionId: session.id,
-        enqueuedAt: new Date().toISOString(),
-      }, async () => {
-        const deliveryPolicy = this.deliveryPolicyFor(message);
-        if (deliveryPolicy.taskStart === "send") {
-          await this.delivery.sendText(target, [
-            "Codex 正在处理这条消息。",
-            "可发送 /status 查看状态，/stop 终止。",
-            sendFile ? "本轮已启用 /sendfile，只会发送最终回复中明确声明的文件。" : undefined,
-            remainingQueued > 0 ? `Queue: 后面还有 ${remainingQueued} 条` : undefined,
-          ].filter(Boolean).join("\n"));
-        }
-        await this.delivery.withTyping(target, async () => {
-          let finalText = "";
-          let finalPlanText = "";
-          let lastCommentary: CommentaryDeliveryResult | undefined;
-          let turnFailed = false;
-          let currentTurnStartedAt: string | undefined;
-          const prepared = this.preparePrompt ? this.preparePrompt(message, prompt, sendFile) : prompt;
-          if (prepared === undefined) return;
-          prompt = prepared;
-          const codexPrompt = sendFile
-            ? typeof prompt === "string"
-              ? withSendFileInstruction(prompt)
-              : withCodexInputText(prompt, withSendFileInstruction(codexInputText(prompt)))
-            : prompt;
-          if (signal.aborted || this.state.getBinding(message.routeKey)?.sessionId !== session.id) return;
-          const reminders = !sendFile && typeof prompt === "string" ? this.reminders?.foreground(message,session,signal) : undefined;
-          for await (const event of this.codex.run(session.id, codexPrompt, { collaborationMode, signal, ...(reminders ? {reminders} : {}) })) {
-            if (event.type === "turn.started" || event.type === "turn.completed" || event.type === "turn.interrupted" || event.type === "turn.failed") {
-              diagnostic(event.type, { turn: event.turnId, session: event.sessionId });
-            }
-            if (event.type === "turn.started") {
-              currentTurnStartedAt = event.startedAt ?? new Date().toISOString();
-              attachTurnRunId(target, event.turnId, deliveryPolicy);
-              this.state.setSessionStatus(session.id, {
-                type: "running",
-                turnId: event.turnId,
-                task: truncateForChannel(promptText || codexInputPlainText(prompt), 120),
-                startedAt: currentTurnStartedAt,
-              });
-            } else if (event.type === "context.compaction") {
-              await this.delivery.sendText(target, contextCompactionNotice(event));
-            } else if (event.type === "assistant.progress") {
-              await this.progressDelivery.handleProgress({
-                routeKey: message.routeKey,
-                target,
-                policy: deliveryPolicy,
-                text: event.text,
-                kind: event.kind,
-              });
-            } else if (event.type === "assistant.commentary") {
-              lastCommentary = await this.commentaryDelivery.handleCommentary({
-                routeKey: message.routeKey,
-                target,
-                policy: deliveryPolicy,
-                text: event.text,
-                sessionId: event.sessionId,
-                turnId: event.turnId,
-                itemId: event.itemId,
-              });
-            } else if (event.type === "tool.progress") {
-              if (this.shouldDeliverToolProgressWithPolicy(deliveryPolicy, message.routeKey)) {
-                await this.delivery.sendToolProgress(message.routeKey, target, {
-                  phase: event.progress.phase,
-                  toolName: event.progress.toolName,
-                  toolCallId: event.progress.itemId,
-                  status: event.progress.status,
-                });
-              }
-            } else if (event.type === "codex.notification") {
-              await this.notificationDelivery.deliver({
-                routeKey: message.routeKey,
-                target,
-                event,
-              });
-            } else if (event.type === "input.requested") {
-              if (event.request.isBlocking !== false) this.state.setSessionStatus(session.id, {
-                type: "waiting_input",
-                detail: "Codex 等待用户输入",
-                startedAt: currentTurnStartedAt,
-              });
-              await this.pendingInput?.start({
-                routeKey: message.routeKey,
-                target,
-                message,
-                request: event.request,
-              });
-            } else if (event.type === "input.resolved") {
-              await this.pendingInput?.handleResolved(message.routeKey, event.adapterRequestId);
-              if (!this.pendingInput?.has(message.routeKey) && !this.approvals.open(message.routeKey).length) this.state.setSessionStatus(session.id, {
-                type: "running",
-                turnId: event.turnId,
-                task: truncateForChannel(promptText || codexInputPlainText(prompt), 120),
-                startedAt: currentTurnStartedAt,
-              });
-            } else if (event.type === "assistant.plan") {
-              finalPlanText = event.text;
-            } else if (event.type === "assistant.message") {
-              if (this.pendingInput) await this.pendingInput.presentAssistant(target, message, event.sessionId, event.turnId, event.message);
-              else await this.delivery.sendText(target, formatAssistantMessage(event.message));
-            } else if (event.type === "assistant.delta") {
-              finalText = event.snapshot ?? (finalText + event.text);
-            } else if (event.type === "assistant.completed") {
-              finalText = event.text;
-            } else if (event.type === "approval.requested") {
-              this.state.setSessionStatus(session.id, {
-                type: "waiting_approval",
-                detail: event.approval.reason ?? event.approval.kind,
-                startedAt: currentTurnStartedAt,
-              });
-              const pending = this.approvals.create(message.routeKey, message.sender.id, event.approval, message.groupPolicy === "feishu");
-              await this.delivery.sendApprovalUntilDelivered(message.routeKey, target, pending);
-            } else if (event.type === "approval.resolved") {
-              if (event.turnEnded) {
-                this.approvals.cancelTurn(message.routeKey, event.sessionId, event.turnId, "本轮任务已结束。");
-              } else {
-                this.approvals.resolveAdapterApproval(message.routeKey, event.adapterApprovalId, "Codex 已在本机处理该请求。");
-              }
-              await this.delivery.advanceApprovals(message.routeKey);
-              if (!this.approvals.open(message.routeKey).length) this.state.setSessionStatus(session.id, {
-                type: "running",
-                turnId: event.turnId,
-                task: truncateForChannel(promptText || codexInputPlainText(prompt), 120),
-                startedAt: currentTurnStartedAt,
-              });
-            } else if (event.type === "turn.completed") {
-              this.pendingInput?.clearTurn(message.routeKey, event.sessionId, event.turnId);
-              if (!isTerminalLifecycleStatus(this.state.getSession(session.id)?.status)) {
-                this.state.setSessionStatus(session.id, { type: "idle" });
-              }
-            } else if (event.type === "turn.retrying") {
-              await this.progressDelivery.handleProgress({ routeKey: message.routeKey, target, policy: deliveryPolicy, text: `Codex 正在重试: ${event.error}`, kind: "other" });
-            } else if (event.type === "turn.interrupted") {
-              turnFailed = true;
-              this.approvals.cancelTurn(message.routeKey, event.sessionId, event.turnId, "Codex 当前任务已中断。");
-              await this.delivery.advanceApprovals(message.routeKey);
-              this.pendingInput?.clearTurn(message.routeKey, event.sessionId, event.turnId);
-              this.state.setSessionStatus(session.id, { type: "interrupted" });
-              await this.delivery.sendText(target, "Codex 当前任务已中断。");
-            } else if (event.type === "turn.failed") {
-              turnFailed = true;
-              this.approvals.cancelTurn(
-                message.routeKey,
-                event.sessionId,
-                event.turnId,
-                "Codex 当前任务已失败，审批不可再处理。",
-              );
-              await this.delivery.advanceApprovals(message.routeKey);
-              this.pendingInput?.clearTurn(message.routeKey, event.sessionId, event.turnId);
-              this.logTransportDiagnostic(new Error(event.error));
-              this.state.setSessionStatus(session.id, { type: "failed", error: event.error });
-              await this.progressDelivery.flushRoute(message.routeKey);
-              await this.commentaryDelivery.flushRoute(message.routeKey);
-              await this.delivery.sendText(target, `Codex 执行失败: ${event.error}${traceHint()}`);
-            }
+      await this.turnScheduler.run(
+        {
+          routeKey: message.routeKey,
+          sessionId: session.id,
+          enqueuedAt: new Date().toISOString(),
+        },
+        async () => {
+          const deliveryPolicy = this.deliveryPolicyFor(message);
+          if (deliveryPolicy.taskStart === "send") {
+            await this.delivery.sendText(
+              target,
+              [
+                "Codex 正在处理这条消息。",
+                "可发送 /status 查看状态，/stop 终止。",
+                sendFile ? "本轮已启用 /sendfile，只会发送最终回复中明确声明的文件。" : undefined,
+                remainingQueued > 0 ? `Queue: 后面还有 ${remainingQueued} 条` : undefined,
+              ]
+                .filter(Boolean)
+                .join("\n"),
+            );
           }
-          await this.progressDelivery.flushRoute(message.routeKey);
-          await this.commentaryDelivery.flushRoute(message.routeKey);
-          if (reminders?.change || reminders?.error) {
-            if (!signal.aborted) {
-              const receipt = reminders.change?.message ?? reminders.error!;
-              const answer = !turnFailed && reminders.change && reminders.compound ? composeFinalAnswer(finalPlanText,finalText) : "";
-              const messageText = answer ? receipt+"\n\n"+answer : receipt;
-              if (!await this.reminders?.offerReceipt(message,messageText)) await this.delivery.sendFinal(target,messageText);
-            }
-            return;
-          }
-          const composedFinalText = composeFinalAnswer(finalPlanText, finalText);
-          if (!turnFailed && composedFinalText) {
-            const visibleText = sendFile ? stripBridgeSendFileRefs(composedFinalText) : composedFinalText;
-            if (visibleText && finalPlanText && collaborationMode === "plan") {
-              const offered = await this.delivery.offerControls(target, "计划确认", visibleText, [
-                { label: "在当前会话执行计划", command: "code", args: ["请按刚才确认的计划执行。"] },
-                { label: "继续修改", command: "plan" },
-                { label: "保留计划", command: "keep" },
-              ]);
-              if (!offered)
-                await this.delivery.sendFinal(
-                  target,
-                  visibleText + "\n\n【Chat-Codex 提示】继续回复可修改计划。确认执行请发 /code 按计划执行",
-                );
-            } else if (visibleText) await this.delivery.sendFinal(target, visibleText);
-            if (sendFile) {
-              await this.delivery.sendRequestedFiles(target, composedFinalText, session.cwd);
-            }
-          } else if (!turnFailed && lastCommentary?.text && !lastCommentary.delivered) {
-            await this.delivery.sendFinal(target, lastCommentary.text);
-          }
-        });
-      }, { signal });
+          await this.delivery.withTyping(target, async () => {
+            await this.runTurn(message, target, prompt, session, sendFile, collaborationMode, signal);
+          });
+        },
+        { signal },
+      );
     } finally {
       await this.contextRefresh?.recordAfterRun(session.id);
       await this.progressDelivery.flushRoute(message.routeKey);
       await this.commentaryDelivery.flushRoute(message.routeKey);
       this.progressDelivery.clearRoute(message.routeKey);
       this.commentaryDelivery.clearRoute(message.routeKey);
+    }
+  }
+
+  /** One stream consumer for both foreground input and scheduled messages. */
+  private async runTurn(
+    message: ChannelMessage,
+    target: ChannelTarget,
+    prompt: CodexPromptInput,
+    session: CodexSession,
+    sendFile: boolean,
+    collaborationMode: CodexCollaborationMode | undefined,
+    signal: AbortSignal,
+    scheduled?: ScheduledTurn,
+  ): Promise<string | undefined> {
+    const deliveryPolicy = this.deliveryPolicyFor(message);
+    const promptText = codexInputText(prompt);
+    let finalText = "";
+    let finalPlanText = "";
+    let lastCommentary: CommentaryDeliveryResult | undefined;
+    let turnFailed = false;
+    let currentTurnStartedAt: string | undefined;
+    const prepared = !scheduled && this.preparePrompt ? this.preparePrompt(message, prompt, sendFile) : prompt;
+    if (prepared === undefined) return;
+    prompt = prepared;
+    const codexPrompt = sendFile
+      ? typeof prompt === "string"
+        ? withSendFileInstruction(prompt)
+        : withCodexInputText(prompt, withSendFileInstruction(codexInputText(prompt)))
+      : prompt;
+    if (signal.aborted || this.state.getBinding(message.routeKey)?.sessionId !== session.id) return;
+    const reminders =
+      !scheduled && !sendFile && typeof prompt === "string"
+        ? this.reminders?.foreground(message, session, signal)
+        : undefined;
+    let complete = false;
+    const options = {
+      collaborationMode,
+      signal,
+      ...(reminders ? { reminders } : {}),
+      ...(scheduled
+        ? {
+            scheduled: {
+              work: !!scheduled.run.job.cwd,
+              beforeStart: () => {
+                scheduled.check();
+                scheduled.checkpoint();
+              },
+            },
+            ...(scheduled.run.job.condition ? { outputSchema: conditionSchema } : {}),
+          }
+        : {}),
+    };
+    for await (const event of this.codex.run(session.id, codexPrompt, options)) {
+      if (scheduled) {
+        if (event.sessionId !== session.id) continue;
+        if (event.type === "turn.started" && !scheduled.run.turn) {
+          scheduled.run.thread = session.id;
+          scheduled.run.turn = event.turnId;
+          scheduled.checkpoint();
+        }
+        if (!scheduled.run.turn || scheduled.run.turn !== event.turnId) continue;
+        scheduled.check();
+        if (event.type === "turn.completed") complete = true;
+      }
+      if (
+        event.type === "turn.started" ||
+        event.type === "turn.completed" ||
+        event.type === "turn.interrupted" ||
+        event.type === "turn.failed"
+      ) {
+        diagnostic(event.type, { turn: event.turnId, session: event.sessionId });
+      }
+      if (event.type === "turn.started") {
+        currentTurnStartedAt = event.startedAt ?? new Date().toISOString();
+        if (!scheduled) attachTurnRunId(target, event.turnId, deliveryPolicy);
+        this.state.setSessionStatus(session.id, {
+          type: "running",
+          turnId: event.turnId,
+          task: truncateForChannel(promptText || codexInputPlainText(prompt), 120),
+          startedAt: currentTurnStartedAt,
+        });
+      } else if (event.type === "context.compaction") {
+        await this.delivery.sendText(target, contextCompactionNotice(event));
+      } else if (event.type === "assistant.progress") {
+        await this.progressDelivery.handleProgress({
+          routeKey: message.routeKey,
+          target,
+          policy: deliveryPolicy,
+          text: event.text,
+          kind: event.kind,
+        });
+      } else if (event.type === "assistant.commentary") {
+        lastCommentary = await this.commentaryDelivery.handleCommentary({
+          routeKey: message.routeKey,
+          target,
+          policy: deliveryPolicy,
+          text: event.text,
+          sessionId: event.sessionId,
+          turnId: event.turnId,
+          itemId: event.itemId,
+        });
+      } else if (event.type === "tool.progress") {
+        if (this.shouldDeliverToolProgressWithPolicy(deliveryPolicy, message.routeKey)) {
+          await this.delivery.sendToolProgress(message.routeKey, target, {
+            phase: event.progress.phase,
+            toolName: event.progress.toolName,
+            toolCallId: event.progress.itemId,
+            status: event.progress.status,
+          });
+        }
+      } else if (event.type === "codex.notification") {
+        await this.notificationDelivery.deliver({
+          routeKey: message.routeKey,
+          target,
+          event,
+        });
+      } else if (event.type === "input.requested") {
+        if (event.request.isBlocking !== false)
+          this.state.setSessionStatus(session.id, {
+            type: "waiting_input",
+            detail: "Codex 等待用户输入",
+            startedAt: currentTurnStartedAt,
+          });
+        await this.pendingInput?.start({
+          routeKey: message.routeKey,
+          target,
+          message,
+          request: event.request,
+        });
+      } else if (event.type === "input.resolved") {
+        await this.pendingInput?.handleResolved(message.routeKey, event.adapterRequestId);
+        if (!this.pendingInput?.has(message.routeKey) && !this.approvals.open(message.routeKey).length)
+          this.state.setSessionStatus(session.id, {
+            type: "running",
+            turnId: event.turnId,
+            task: truncateForChannel(promptText || codexInputPlainText(prompt), 120),
+            startedAt: currentTurnStartedAt,
+          });
+      } else if (event.type === "assistant.plan") {
+        finalPlanText = event.text;
+      } else if (event.type === "assistant.message") {
+        if (scheduled && event.message.phase === "final_answer") finalText = event.message.text;
+        else if (this.pendingInput)
+          await this.pendingInput.presentAssistant(target, message, event.sessionId, event.turnId, event.message);
+        else await this.delivery.sendText(target, formatAssistantMessage(event.message));
+      } else if (event.type === "assistant.delta") {
+        finalText = event.snapshot ?? finalText + event.text;
+      } else if (event.type === "assistant.completed") {
+        finalText = event.text;
+      } else if (event.type === "approval.requested") {
+        this.state.setSessionStatus(session.id, {
+          type: "waiting_approval",
+          detail: event.approval.reason ?? event.approval.kind,
+          startedAt: currentTurnStartedAt,
+        });
+        const pending = this.approvals.create(
+          message.routeKey,
+          message.sender.id,
+          event.approval,
+          message.groupPolicy === "feishu",
+        );
+        await this.delivery.sendApprovalUntilDelivered(message.routeKey, target, pending);
+      } else if (event.type === "approval.resolved") {
+        if (event.turnEnded) {
+          this.approvals.cancelTurn(message.routeKey, event.sessionId, event.turnId, "本轮任务已结束。");
+        } else {
+          this.approvals.resolveAdapterApproval(
+            message.routeKey,
+            event.adapterApprovalId,
+            "Codex 已在本机处理该请求。",
+          );
+        }
+        await this.delivery.advanceApprovals(message.routeKey);
+        if (!this.approvals.open(message.routeKey).length)
+          this.state.setSessionStatus(session.id, {
+            type: "running",
+            turnId: event.turnId,
+            task: truncateForChannel(promptText || codexInputPlainText(prompt), 120),
+            startedAt: currentTurnStartedAt,
+          });
+      } else if (event.type === "turn.completed") {
+        this.pendingInput?.clearTurn(message.routeKey, event.sessionId, event.turnId);
+        if (!isTerminalLifecycleStatus(this.state.getSession(session.id)?.status)) {
+          this.state.setSessionStatus(session.id, { type: "idle" });
+        }
+      } else if (event.type === "turn.retrying") {
+        await this.progressDelivery.handleProgress({
+          routeKey: message.routeKey,
+          target,
+          policy: deliveryPolicy,
+          text: `Codex 正在重试: ${event.error}`,
+          kind: "other",
+        });
+      } else if (event.type === "turn.interrupted") {
+        turnFailed = true;
+        this.approvals.cancelTurn(message.routeKey, event.sessionId, event.turnId, "Codex 当前任务已中断。");
+        await this.delivery.advanceApprovals(message.routeKey);
+        this.pendingInput?.clearTurn(message.routeKey, event.sessionId, event.turnId);
+        this.state.setSessionStatus(session.id, { type: "interrupted" });
+        if (!scheduled) await this.delivery.sendText(target, "Codex 当前任务已中断。");
+      } else if (event.type === "turn.failed") {
+        turnFailed = true;
+        this.approvals.cancelTurn(
+          message.routeKey,
+          event.sessionId,
+          event.turnId,
+          "Codex 当前任务已失败，审批不可再处理。",
+        );
+        await this.delivery.advanceApprovals(message.routeKey);
+        this.pendingInput?.clearTurn(message.routeKey, event.sessionId, event.turnId);
+        this.logTransportDiagnostic(new Error(event.error));
+        this.state.setSessionStatus(session.id, { type: "failed", error: event.error });
+        await this.progressDelivery.flushRoute(message.routeKey);
+        await this.commentaryDelivery.flushRoute(message.routeKey);
+        if (!scheduled) await this.delivery.sendText(target, `Codex 执行失败: ${event.error}${traceHint()}`);
+      }
+    }
+    await this.progressDelivery.flushRoute(message.routeKey);
+    await this.commentaryDelivery.flushRoute(message.routeKey);
+    if (scheduled) {
+      requireInput(complete && !turnFailed, "Codex 执行失败或已中断。");
+      return composeFinalAnswer(finalPlanText, finalText);
+    }
+    if (reminders?.change || reminders?.error) {
+      if (!signal.aborted) {
+        const receipt = reminders.change?.message ?? reminders.error!;
+        const answer =
+          !turnFailed && reminders.change && reminders.compound ? composeFinalAnswer(finalPlanText, finalText) : "";
+        const messageText = answer ? receipt + "\n\n" + answer : receipt;
+        if (!(await this.reminders?.offerReceipt(message, messageText)))
+          await this.delivery.sendFinal(target, messageText);
+      }
+      return;
+    }
+    const composedFinalText = composeFinalAnswer(finalPlanText, finalText);
+    if (!turnFailed && composedFinalText) {
+      const visibleText = sendFile ? stripBridgeSendFileRefs(composedFinalText) : composedFinalText;
+      if (visibleText && finalPlanText && collaborationMode === "plan") {
+        const offered = await this.delivery.offerControls(target, "计划确认", visibleText, [
+          { label: "在当前会话执行计划", command: "code", args: ["请按刚才确认的计划执行。"] },
+          { label: "继续修改", command: "plan" },
+          { label: "保留计划", command: "keep" },
+        ]);
+        if (!offered)
+          await this.delivery.sendFinal(
+            target,
+            visibleText + "\n\n【Chat-Codex 提示】继续回复可修改计划。确认执行请发 /code 按计划执行",
+          );
+      } else if (visibleText) await this.delivery.sendFinal(target, visibleText);
+      if (sendFile) {
+        await this.delivery.sendRequestedFiles(target, composedFinalText, session.cwd);
+      }
+    } else if (!turnFailed && lastCommentary?.text && !lastCommentary.delivered) {
+      await this.delivery.sendFinal(target, lastCommentary.text);
     }
   }
 
@@ -542,10 +757,9 @@ function traceHint(): string {
 }
 
 function isTerminalLifecycleStatus(status: CodexSessionStatus | undefined): boolean {
-  return status?.type === "unknown" && (
-    status.detail === "thread archived"
-    || status.detail === "thread closed"
-    || status.detail === "thread deleted"
+  return (
+    status?.type === "unknown" &&
+    (status.detail === "thread archived" || status.detail === "thread closed" || status.detail === "thread deleted")
   );
 }
 

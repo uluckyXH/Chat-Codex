@@ -56,7 +56,7 @@ export function summary(j: Job) {
   return [
     j.instruction,
     ruleLabel(j.rule) + " · " + nextLabel(j),
-    j.cwd ? `项目只读检查  ${j.cwd}` : "仅生成提醒文字",
+    j.cwd ? `按当前会话权限执行，项目  ${j.cwd}` : "仅生成提醒文字",
     j.condition ? `通知条件  ${j.condition}` : undefined,
     j.destination.kind === "group" ? "结果将发到本群" : "结果将发到当前私聊",
   ]
@@ -379,6 +379,8 @@ export class ReminderManager {
         job.status !== "active" || Math.min(job.next ?? Infinity, job.extra ?? Infinity) > now,
         "原定时间已过，请重新设置。",
       );
+      if (job.cwd && ["create", "replace", "resume", "move_once", "snooze", "undo"].includes(draft.change.action))
+        job.boundWork = true;
       return this.commit(draft.change, now);
     });
   }

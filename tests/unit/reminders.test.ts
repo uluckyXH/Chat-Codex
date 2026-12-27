@@ -8,12 +8,9 @@ import { ReminderStore, type Job } from "../../src/reminders/store.js";
 import { ReminderManager, type Actor } from "../../src/reminders/manager.js";
 import { ReminderEngine, resend, type EngineOptions } from "../../src/reminders/engine.js";
 import { LimitedTurnScheduler } from "../../src/bridge/turn-scheduler.js";
-import type { CodexAdapter, CodexEvent } from "../../src/codex/types.js";
+import { scheduledPrompt } from "../../src/reminders/execute.js";
+import { TimerGuide } from "../../src/reminders/legacy.js";
 import { ChannelDeliveryUnknownError } from "../../src/protocol/channel.js";
-import { ScheduledInteractions } from "../../src/reminders/interactions.js";
-import { MockChannelAdapter } from "../../src/channels/mock/mock-channel-adapter.js";
-import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
-import type { CodexUserInputResponse } from "../../src/codex/types.js";
 
 const anchor = Date.parse("2026-12-14T14:20:00+08:00");
 const zone = "Asia/Shanghai";
@@ -215,32 +212,18 @@ function clockTest(t: test.TestContext, patch: Partial<EngineOptions> = {}) {
   const engine = new ReminderEngine({
     store,
     now: () => now,
-    emptyDir: "/tmp",
     scheduler: new LimitedTurnScheduler(1),
     authorize: () => true,
-    client: (role) =>
-      ({
-        async startSession({ cwd }) {
-          return { id: "thread", cwd, createdAt: "" };
-        },
-        async *run(sessionId, input, options): AsyncIterable<CodexEvent> {
-          assert.equal(options?.reminders, undefined);
-          calls.push(String(input));
-          const scope = { sessionId, turnId: "turn-" + calls.length };
-          yield { ...scope, type: "turn.started" };
-          yield { ...scope, type: "assistant.commentary", text: "private progress" };
-          yield {
-            ...scope,
-            type: "assistant.completed",
-            text:
-              role === "work"
-                ? JSON.stringify({ status: calls.length === 1 ? "notify" : "unchanged", summary: "checked" })
-                : "answer " + calls.length,
-          };
-          yield { ...scope, turnId: "wrong", type: "assistant.completed", text: "wrong" };
-          yield { ...scope, type: "turn.completed" };
-        },
-      }) as CodexAdapter,
+    async inChat(run, signal, checkpoint) {
+      signal.throwIfAborted();
+      calls.push(scheduledPrompt(run));
+      run.thread = "thread";
+      run.turn = "turn-" + calls.length;
+      checkpoint();
+      return run.job.condition
+        ? JSON.stringify({ status: calls.length === 1 ? "notify" : "unchanged", summary: "checked" })
+        : "answer " + calls.length;
+    },
     report: () => {},
     pages: (_, s) => s.split(" "),
     async send(run, check) {
@@ -276,7 +259,7 @@ test("every due time starts a separate Codex turn and delivers only its final re
   await tick(900000);
   assert.deepEqual(pages, ["answer", "1", "answer", "2"]);
   assert.equal(calls.length, 2);
-  assert.equal(JSON.parse(calls[0]).instruction, job.instruction);
+  assert.equal(calls[0], "This is a scheduled task.\n\n" + job.instruction);
   assert.doesNotMatch(calls.join(""), /peer|bot|wx/);
   assert.deepEqual(
     store.recent("job").map((r) => [r.state, r.turn, r.receipts.length]),
@@ -321,7 +304,7 @@ test("a missing server ID does not confirm delivery, failed execution never echo
   await a.tick();
   assert.equal(a.store.recent("job")[0].state, "unknown");
   const b = clockTest(t, {
-    client() {
+    async inChat() {
       throw Error("secret");
     },
   });
@@ -376,86 +359,26 @@ test("conditional work carries a successful baseline and only verified no-change
   });
   await tick();
   await tick(900000);
-  assert.equal(JSON.parse(calls[1]).previousResult, "checked");
+  assert.match(calls[1], /Previous result:\nchecked/);
   assert.deepEqual(pages, ["checked"]);
   assert.equal(store.recent("job")[0].state, "quiet");
 });
 
-test("timed approval and multi-question answers cannot resolve another owner's interaction", async (t) => {
+test("guide is reserved exactly once per thread and Codex home, even across new handles", (t) => {
   const store = new ReminderStore(":memory:");
   t.after(() => store.close());
-  const job = task();
-  store.save({ ...job, cwd: "/project" });
-  const run = store.claim(anchor)!;
-  const ids = { sessionId: "job-thread", turnId: "job-turn" };
-  run.thread = ids.sessionId;
-  run.turn = ids.turnId;
-  let valid = true;
-  const ui = new ScheduledInteractions(() => valid);
-  const adapter = new MockChannelAdapter({ id: "wx" });
-  let response: CodexUserInputResponse | undefined;
-  const client = Object.assign(new MockCodexAdapter(), {
-    async resolveUserInput(_id: string, reply: CodexUserInputResponse) {
-      response = reply;
-    },
-  });
-  const signal = new AbortController().signal;
-  await ui.offer(
-    adapter,
-    run,
-    client,
-    {
-      type: "approval.requested",
-      ...ids,
-      approval: {
-        ...ids,
-        kind: "network",
-        itemId: "item",
-        adapterApprovalId: "id",
-        accessDetails: ["host.test:443"],
-        availableDecisions: ["approve", "deny"],
-      },
-    },
-    signal,
-  );
-  const approval = adapter.sentMessages[0].text;
-  assert.match(approval, /host\.test:443/);
-  const key = approval.match(/\/timer ok (\w+)/)![1];
-  assert.throws(() => ui.resolve({ ...job.destination, actor: "fake" }, "ok", key, ""));
-  await ui.resolve(job.destination, "ok", key, "");
-  assert.throws(() => ui.resolve(job.destination, "ok", key, ""));
-  assert.deepEqual(client.resolvedApprovals, [{ approvalKey: "id", decision: "approve" }]);
-  await ui.offer(
-    adapter,
-    run,
-    client,
-    {
-      type: "input.requested",
-      ...ids,
-      request: {
-        ...ids,
-        adapterRequestId: "questions",
-        itemId: "item",
-        questions: ["format", "style"].map((id) => ({
-          id,
-          question: id,
-          isOther: false,
-          isSecret: false,
-          options: [{ label: "short" }, { label: "detailed" }],
-        })),
-      },
-    },
-    signal,
-  );
-  const ref = adapter.sentMessages[1].text.match(/\/timer answer (\w+)/)![1];
-  assert.throws(() => ui.resolve(job.destination, "answer", ref, "1"));
-  valid = false;
-  assert.throws(() => ui.resolve(job.destination, "answer", ref, "1 2"));
-  valid = true;
-  await ui.resolve(job.destination, "answer", ref, "1，2");
-  assert.deepEqual(JSON.parse(JSON.stringify(response)), {
-    answers: { format: { answers: ["short"] }, style: { answers: ["detailed"] } },
-  });
+  const guide = new TimerGuide(store, "home");
+  const another = new TimerGuide(store, "home");
+  assert.ok(guide.reserve("thread", "first"));
+  assert.equal(another.reserve("thread", "second"), false);
+  guide.resolve("thread", "first", false);
+  assert.ok(another.reserve("thread", "second"));
+  another.resolve("thread", "second", true);
+  assert.equal(guide.reserve("thread", "again"), false);
+  assert.ok(new TimerGuide(store, "different").reserve("thread", "first"));
+  guide.register("new");
+  guide.reset("new");
+  assert.equal(guide.reserve("new", "first"), false);
 });
 
 test("quoted changes require confirmation and clarification retains the original trusted clock", () => {
@@ -485,20 +408,12 @@ test("the live timer wakes for a newly added task with no new inbound event", as
   const done = new Promise<string>((r) => {
     delivered = r;
   });
-  const client = new MockCodexAdapter();
-  client.run = async function* (sessionId) {
-    const turnId = "live";
-    yield { type: "turn.started", sessionId, turnId };
-    yield { type: "assistant.completed", text: "reminder from model", sessionId, turnId };
-    yield { type: "turn.completed", sessionId, turnId };
-  };
   const engine = new ReminderEngine({
     store,
     scheduler: new LimitedTurnScheduler(1),
-    emptyDir: process.cwd(),
     now: Date.now,
     authorize: () => true,
-    client: () => client,
+    inChat: async () => "reminder from model",
     pages: (_, text) => [text],
     report: () => {},
     async send(run, check) {

@@ -29,6 +29,7 @@ export interface Job {
   zone: string;
   rule: Rule;
   cwd?: string;
+  boundWork?: boolean;
   condition?: string;
   status: "active" | "paused" | "cancelled" | "done";
   next: number | null;
@@ -43,6 +44,7 @@ export interface Run {
   pages: string[];
   page: number;
   state: "queued" | "running" | "ready" | "sending" | "sent" | "failed" | "unknown" | "cancelled" | "missed" | "quiet";
+  waiting?: boolean;
   thread?: string;
   turn?: string;
   note?: string;

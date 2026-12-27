@@ -1,6 +1,3 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import type { TurnScheduler } from "../bridge/turn-scheduler.js";
 import type { ChannelRegistry } from "../channels/registry.js";
 import type { CodexAdapter, CodexSession, ReminderTurn } from "../codex/types.js";
@@ -10,9 +7,10 @@ import type { MemoryStateStore } from "../state/memory-state-store.js";
 import { requireInput } from "./calendar.js";
 import { ReminderCommands, timerHint } from "./commands.js";
 import { ReminderEngine, resend } from "./engine.js";
-import { isolatedTurn } from "./execute.js";
-import { ScheduledInteractions, targetFor } from "./interactions.js";
-import { clockContext, type Actor, ReminderManager, requestKey, safeHint, nextLabel, states } from "./manager.js";
+import { TimerGuide, legacyGuide } from "./legacy.js";
+import { type RunInChat } from "./execute.js";
+import { targetFor } from "./interactions.js";
+import { type Actor, ReminderManager, requestKey, safeHint, nextLabel, states } from "./manager.js";
 import { ownerKey, reference, ReminderStore, type Destination, type Run, type Result } from "./store.js";
 
 export type LocalAction = "pause" | "resume" | "cancel" | "retry";
@@ -43,30 +41,12 @@ interface Options extends ReminderConfig {
   channels: ChannelRegistry;
   state: MemoryStateStore;
   scheduler: TurnScheduler;
+  inChat: RunInChat;
   cwd: string;
   codex: CodexAdapter;
   logger: Logger;
   admin(routeKey: string, actor: string): boolean;
 }
-
-const routingSchema = {
-  type: "object",
-  additionalProperties: false,
-  properties: {
-    disposition: { type: "string", enum: ["pass", "clarify", "handled"] },
-    text: {
-      type: "string",
-      description:
-        "For queries, answer the user's question naturally from the list result. Distinguish upcoming from paused or past tasks. No menu, internal IDs or command list. Empty for pass.",
-    },
-    remaining: {
-      type: "string",
-      description:
-        "Only the separate ordinary request of a compound message after successful tool use. Otherwise empty.",
-    },
-  },
-  required: ["disposition", "text", "remaining"],
-};
 
 export interface Exchange extends ReminderTurn {
   change?: Result;
@@ -79,41 +59,31 @@ export class ReminderService {
   private readonly store: ReminderStore;
   private readonly manager: ReminderManager;
   private readonly commands: ReminderCommands;
-  private readonly interactions: ScheduledInteractions;
   private readonly now: () => number;
   private readonly zone: string;
-  private readonly emptyDir: string;
   private readonly lifetime = new AbortController();
   private readonly actors = new WeakMap<ChannelMessage, Actor>();
-  private readonly routed = new WeakSet<ChannelMessage>();
-  private readonly routing = new Map<string, Promise<void>>();
+  private readonly guide: TimerGuide;
+  private readonly notified = new Set<string>();
   private readonly generation = new Map<string, number>();
   readonly engine: ReminderEngine;
 
   constructor(private readonly options: Options) {
     this.now = options.now ?? Date.now;
     this.zone = options.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-    this.emptyDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "chat-codex-task-")));
     this.store = new ReminderStore(options.file);
     this.manager = new ReminderManager(this.store, this.now);
     this.commands = new ReminderCommands(this.manager);
-    this.interactions = new ScheduledInteractions(
-      (run) =>
-        this.authorize(run.job.destination) && this.store.valid(run) && this.store.run(run.id)?.state === "running",
-    );
+    this.guide = new TimerGuide(this.store, options.codex.reminderScope?.() ?? "default");
     this.engine = new ReminderEngine({
       now: this.now,
       store: this.store,
-      emptyDir: this.emptyDir,
       scheduler: options.scheduler,
-      client: (role) => options.codex.reminderClient!(role),
+      inChat: options.inChat,
       authorize: (d) => this.authorize(d),
       pages: ({ job: { destination: d } }, text) =>
         options.channels.require(d.channelId).textPages?.(targetFor(d), text) ?? [text],
       send: (run, guard) => this.deliver(run, guard),
-      interact: (run, client, event, signal) =>
-        this.interactions.offer(options.channels.require(run.job.destination.channelId), run, client, event, signal),
-      finish: (run) => this.interactions.clear(run),
       failureNotice: (run) =>
         ["【Chat-Codex · 定时任务未完成】", run.note, "发 /timer 查看记录，确认后可重新安排。"].join("\n"),
       report: (state, run) => {
@@ -123,7 +93,11 @@ export class ReminderService {
         else if (state !== "ready") options.logger.info("定时任务", meta);
       },
     });
-    options.codex.enableReminderTool!();
+    options.codex.enableReminderTool!({
+      enrolled: (id) => this.guide.state(id) === "native",
+      register: (id) => this.guide.register(id),
+      warn: (message) => options.logger.warn(message),
+    });
     for (const id of options.channels.ids()) {
       options.channels.get(id)?.onReminderAction?.((action) => this.card(id, action));
     }
@@ -135,13 +109,8 @@ export class ReminderService {
 
   async stop() {
     this.lifetime.abort();
-    await Promise.allSettled([this.engine.stop(), ...this.routing.values()]);
+    await this.engine.stop();
     this.store.close();
-    try {
-      fs.rmdirSync(this.emptyDir);
-    } catch {
-      /* Leave any unexpected files for inspection. */
-    }
   }
 
   private authorize(d: Destination) {
@@ -273,12 +242,7 @@ export class ReminderService {
 
   private exchange(actor: Actor, signal: AbortSignal, valid = () => true): Exchange {
     const d = actor.destination;
-    const context =
-      d.kind === "group"
-        ? "Group chat. Schedule only explicit group requests. For private reminders ask the user to send a direct message."
-        : "Direct chat.";
     const exchange: Exchange = {
-      clock: clockContext(actor.acceptedAt, actor.zone) + " " + context,
       invoke: (args) => {
         try {
           requireInput(
@@ -286,8 +250,9 @@ export class ReminderService {
             "会话或授权已变化，请在原聊天中重新设置。私人提醒请在已配对私聊中设置。",
           );
           const result = this.manager.manage(actor, args);
-          if ((args as { action: string }).action === "list") exchange.listed = true;
-          else {
+          const action = (args as { action: string }).action;
+          if (action === "list") exchange.listed = true;
+          else if (action !== "context") {
             exchange.compound ??= (args as { compound?: boolean }).compound === true;
             exchange.change = result;
             this.engine.wake();
@@ -305,15 +270,49 @@ export class ReminderService {
 
   foreground(m: ChannelMessage, session: CodexSession, signal: AbortSignal) {
     const actor = this.actors.get(m);
-    if (!actor || this.routed.has(m) || !this.options.codex.hasReminderTool?.(session.id)) return;
+    if (!actor || !actor.canManage || this.lifetime.signal.aborted) return;
+    const mode =
+      this.options.codex.reminderCapability?.(session.id) ??
+      (this.options.codex.hasReminderTool?.(session.id) ? "native" : "cli");
+    if (mode === "unavailable" || mode === "unknown") {
+      if (!this.notified.has(session.id)) {
+        this.notified.add(session.id);
+        this.options.logger.warn("旧会话的定时工具暂不可用，普通聊天不受影响。可发 /timer 查看记录。");
+      }
+      return;
+    }
     const generation = this.generation.get(m.routeKey);
-    return this.exchange(
-      { ...actor, cwd: session.cwd },
-      signal,
-      () =>
-        generation === this.generation.get(m.routeKey) &&
-        this.options.state.getBinding(m.routeKey)?.sessionId === session.id,
-    );
+    const valid = () =>
+      !this.lifetime.signal.aborted &&
+      generation === this.generation.get(m.routeKey) &&
+      this.options.state.getBinding(m.routeKey)?.sessionId === session.id;
+    const exchange = this.exchange({ ...actor, cwd: session.cwd }, signal, valid);
+    if (mode === "cli" && !actor.quoted && !m.attachments?.length && !m.text?.trim().startsWith("/")) {
+      const update = (fn: () => void) => {
+        if (this.lifetime.signal.aborted) return;
+        try {
+          fn();
+        } catch {
+          this.options.logger.warn("无法更新旧会话引导状态，普通消息照常发送。");
+        }
+      };
+      exchange.guide = () => {
+        let guide: string | undefined;
+        update(() => {
+          if (valid() && this.guide.reserve(session.id, actor.requestId)) guide = legacyGuide;
+        });
+        return guide;
+      };
+      exchange.accepted = () => update(() => this.guide.resolve(session.id, actor.requestId, true));
+      exchange.rejected = () => update(() => this.guide.resolve(session.id, actor.requestId, false));
+    }
+    return exchange;
+  }
+
+  replay(m: ChannelMessage) {
+    const actor = this.actors.get(m);
+    if (!actor?.canManage || !this.authorize(actor.destination)) return;
+    return this.store.receipt(ownerKey(actor.destination), actor.requestId)?.message;
   }
 
   steering(routeKey: string) {
@@ -371,96 +370,22 @@ export class ReminderService {
         actor?.canManage && this.authorize(actor.destination),
         "请在已配对的私聊中设置。群任务需由管理员在原群操作。",
       );
-      if (["answer", "ok", "no"].includes(args[0])) {
-        const text = m.text?.trim().replace(/^\/timer\s+\S+\s+\S+\s*/i, "") ?? "";
-        requireInput(args[0] === "answer" || !text, "请按提示单独回复本次审批命令。");
-        await this.interactions.resolve(actor.destination, args[0], args[1], text);
-        return "已提交给本次定时任务。";
+      if (args[0] === "guide") {
+        const id = this.options.state.getBinding(m.routeKey)?.sessionId;
+        requireInput(id, "请先用 /new 或 /resume 绑定会话。");
+        if (this.options.codex.hasReminderTool?.(id) || this.guide.state(id) === "native")
+          return "当前会话已有定时工具，无需引导。";
+        this.guide.reset(id);
+        return "已重置旧会话的引导标记。下次发送普通文字时，若命令可用，将附加一次说明。";
       }
       const result = this.commands.run(actor, args);
       if (result) {
         this.engine.wake();
         return result.message;
       }
-      const reply = await this.route(m, true, args.join(" "));
-      return reply?.text ?? "没有更改任务。" + timerHint;
+      return "发 /timer 查看任务。" + timerHint;
     } catch (e) {
       return safeHint(e);
-    }
-  }
-
-  /** Never inspect words to decide if a message is about reminders. Serialize clarification per owner. */
-  async route(
-    m: ChannelMessage,
-    separate: boolean,
-    text = m.text,
-  ): Promise<{ text?: string; remaining?: string } | undefined> {
-    const actor = this.actors.get(m);
-    if (!actor?.canManage || !text?.trim()) return;
-    const owner = ownerKey(actor.destination);
-    const seen = this.store.receipt(owner, actor.requestId);
-    if (seen) return { text: seen.message };
-    if (!separate && !this.routing.has(owner) && !this.store.lookup("ask:" + owner, this.now())) return;
-    this.routed.add(m);
-    const previous = this.routing.get(owner) ?? Promise.resolve();
-    const operation = previous.then(() => this.classify(actor, text, owner));
-    const done = operation.then(
-      () => {},
-      () => {},
-    );
-    this.routing.set(owner, done);
-    try {
-      return await operation;
-    } finally {
-      if (this.routing.get(owner) === done) this.routing.delete(owner);
-    }
-  }
-
-  private async classify(actor: Actor, text: string, owner: string) {
-    const seen = this.store.receipt(owner, actor.requestId);
-    if (seen) return { text: seen.message };
-    const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(90_000)]);
-    const question = "ask:" + owner;
-    const prior = this.store.lookup<{ message: string; question: string; acceptedAt: number }>(question, this.now());
-    const turn = this.exchange({ ...actor, priorAt: prior?.acceptedAt }, signal);
-    try {
-      requireInput(this.authorize(actor.destination), "聊天授权已变化。");
-      const output = await isolatedTurn(this.options.codex.reminderClient!("route"), {
-        key: "route:" + actor.requestId,
-        cwd: this.emptyDir,
-        signal,
-        reminders: turn,
-        outputSchema: routingSchema,
-        input: { message: text, prior },
-      });
-      const route = JSON.parse(output);
-      this.store.action(question, null, 0);
-      if (turn.change) {
-        const remaining = typeof route.remaining === "string" && route.remaining.trim();
-        return { text: turn.change.message, remaining: remaining || undefined };
-      }
-      if (route.disposition === "pass" && !turn.error) return;
-      if (route.disposition === "clarify" && typeof route.text === "string" && route.text.trim()) {
-        this.store.action(
-          question,
-          {
-            message: [prior?.message, text].filter(Boolean).join("\n").slice(-3000),
-            question: route.text.slice(0, 800),
-            acceptedAt: prior?.acceptedAt ?? actor.acceptedAt,
-          },
-          this.now() + 600_000,
-        );
-        return { text: route.text };
-      }
-      if (turn.listed && !turn.error && route.disposition === "handled") {
-        const answer = typeof route.text === "string" ? route.text.trim() : "";
-        return { text: answer || "Codex 没有返回查询说明，发 /timer 可查看任务列表。" };
-      }
-      return { text: turn.error ?? "未收到定时任务的保存凭据。发 /timer 查看或重新说明。" };
-    } catch {
-      if (turn.change) return { text: turn.change.message };
-      this.options.logger.warn("Codex 未能完成定时任务分流");
-      return { text: turn.error ?? "Codex 未能判断这条消息，未转交旧会话。发 /timer 核对或 /new 创建新会话后重试。" };
     }
   }
 

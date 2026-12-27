@@ -22,12 +22,21 @@ export interface CodexRunOptions {
   collaborationMode?: CodexCollaborationMode;
   signal?: AbortSignal;
   reminders?: ReminderTurn;
+  /** An independently scheduled turn in the existing conversation. */
+  scheduled?: { work?:boolean; beforeStart(): void };
   outputSchema?: Record<string, unknown>;
 }
 
-export type ReminderClientRole = "route" | "reminder" | "work";
+export type ReminderCapability = "native" | "cli" | "unknown" | "unavailable";
+export interface ReminderRegistration {
+  enrolled(sessionId:string):boolean;
+  register(sessionId:string):void;
+  warn(message:string):void;
+}
 export interface ReminderTurn {
-  clock: string;
+  guide?():string | undefined;
+  accepted?():void;
+  rejected?():void;
   invoke(args: unknown): { success: boolean; text: string };
 }
 
@@ -336,9 +345,10 @@ export interface CodexCompactResult {
 }
 
 export interface CodexAdapter {
-  enableReminderTool?(): void;
+  enableReminderTool?(registrar?:ReminderRegistration): void;
   hasReminderTool?(sessionId: string): boolean;
-  reminderClient?(role: ReminderClientRole): CodexAdapter;
+  reminderCapability?(sessionId: string): ReminderCapability;
+  reminderScope?(): string;
   warmup?(): Promise<void>;
   getProtocolStatus?(): CodexProtocolStatus;
   getSessionListStatus?(): CodexSessionListStatus | undefined;

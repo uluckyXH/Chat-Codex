@@ -1,10 +1,12 @@
 import type { TurnScheduler } from "../bridge/turn-scheduler.js";
 import { ChannelDeliveryUnknownError, type SendResult } from "../protocol/channel.js";
 import { requireInput, TimerInputError } from "./calendar.js";
-import { execute, type Worker } from "./execute.js";
+import { scheduledResult, LegacyWorkError, ReminderBusyError, type RunInChat } from "./execute.js";
 import type { Destination, ReminderStore, Run } from "./store.js";
 
-export interface EngineOptions extends Worker {
+export interface EngineOptions {
+  now(): number;
+  inChat: RunInChat;
   store: ReminderStore;
   scheduler: TurnScheduler;
   authorize(destination: Destination): boolean;
@@ -12,7 +14,6 @@ export interface EngineOptions extends Worker {
   send(run: Run, beforeSend: () => void): Promise<SendResult>;
   failureNotice?(run: Run): string;
   report(state: string, run?: Run): void;
-  finish?(run: Run): void;
 }
 
 interface Lease {
@@ -82,7 +83,7 @@ export class ReminderEngine {
   }
 
   private async process(run: Run, controller: AbortController) {
-    const { store, authorize, now, report, finish } = this.options;
+    const { store, authorize, now, report } = this.options;
     const from = run.state;
     const { signal } = controller;
     const heartbeat = setInterval(() => {
@@ -117,12 +118,13 @@ export class ReminderEngine {
             guard();
             requireInput(now() - run.due <= 30 * 60_000, "已超过补跑时限。");
             if (run.job.condition) run.previous = store.baseline(run.job);
-            return execute(this.options, run, signal, checkpoint);
+            return scheduledResult(run, await this.options.inChat(run, signal, checkpoint));
           },
           { signal },
         );
         guard();
         delete run.previous;
+        delete run.note;
         if (text !== undefined) {
           run.pages = this.options.pages(run, text);
           requireInput(run.pages.length && run.pages.every((p) => p.trim()), "没有可发送的内容。");
@@ -145,11 +147,25 @@ export class ReminderEngine {
         if (run.page === run.pages.length) run.state = run.diagnostic ? "failed" : "sent";
       }
     } catch (error) {
+      if (error instanceof ReminderBusyError && from === "running" && !run.turn && !signal.aborted) {
+        const first = !run.waiting;
+        run.waiting = true;
+        run.note = error.message || "等待当前会话空闲";
+        run.state = "queued";
+        if (store.update(run, from, now() + 1500) && first) report("queued", run);
+        return;
+      }
       const message = error instanceof Error ? error.message : "";
       const uncertain = signal.aborted || error instanceof ChannelDeliveryUnknownError;
       run.state = uncertain ? "unknown" : "failed";
       if (uncertain) run.note = from === "sending" ? "发送中断，送达待核实" : "执行中断，结果待核实";
-      else if (error instanceof TimerInputError) run.note = message;
+      else if (error instanceof LegacyWorkError) {
+        run.note = "旧项目任务已暂停，当前会话权限超出原只读范围。请重新确认任务。";
+        store.atomic(() => {
+          const job = store.get(run.job.id);
+          if (job && store.valid(run)) store.save({ ...job, status: "paused", next: run.due, updated: now() });
+        });
+      } else if (error instanceof TimerInputError) run.note = message;
       else if (from === "running") run.note = "Codex 执行失败，未获得最终结果";
       else if (/\bret=-2\b/.test(message)) {
         run.retryOnInbound = !run.retryAttempted;
@@ -172,7 +188,6 @@ export class ReminderEngine {
     } finally {
       clearTimeout(timeout);
       clearInterval(heartbeat);
-      finish?.(run);
     }
     if (store.update(run, from, run.state === "ready" ? now() : null)) report(run.state, run);
   }
