@@ -1,6 +1,6 @@
 # 定时任务回到当前会话
 
-**设计评审稿 · 2026-12-14**　适用于微信、飞书私聊和已授权的飞书群聊。本文以 [`f92b0d4`](https://github.com/uluckyXH/Chat-Codex/commit/f92b0d4) 为现状基线。下文描述目标行为，尚未发布。
+**主分支实现 · 2026-12-14**　适用于微信、飞书私聊和已授权的飞书群聊。本文以 [`f92b0d4`](https://github.com/uluckyXH/Chat-Codex/commit/f92b0d4) 为改造前的基线。可用 `npm run chat-codex` 运行源码。详见[本次测试报告](../../reports/tests/bound-reminder-session.zh-CN.md)。已发布的 npm 0.2.0 尚不包含本次更新。
 
 **用户在哪个会话说话，就由哪个会话理解和管理任务。到点时，Chat-Codex 把任务当作一条新消息，发给这个聊天那一刻绑定的主会话。** 查询、设置、执行和后续追问都能在相应的 Codex 会话里找到。微信或飞书仍只接收原聊天的消息。
 
@@ -49,4 +49,4 @@
 
 **验收标准**是用户能在绑定的 Codex 历史中找到自己的设置原话、到点输入和模型答复，并能在原聊天接着问。只收到一条微信通知，或只看到数据库里多了一行，都不足以证明会话接入正确。
 
-[上一版设计与实现说明](../codex-reminder-tools.zh-CN.md)和[既往测试报告](../../reports/tests/codex-reminder-tools-and-weixin.zh-CN.md)保留用于对照，涉及临时线程和预判断的做法由本稿取代。
+[上一版设计与实现说明](../codex-reminder-tools.zh-CN.md)和[既往测试报告](../../reports/tests/codex-reminder-tools-and-weixin.zh-CN.md)保留用于对照，涉及临时线程和预判断的做法已由当前实现取代。

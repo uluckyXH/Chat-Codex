@@ -2,11 +2,11 @@
 
 这个目录存放 Chat-Codex 的设计和执行依据。后续开发时先读本文档，再进入具体需求或技术设计。
 
-## 2026-12-14 · 定时任务回到当前会话（设计评审）
+## 2026-12-14 · 定时任务回到当前会话
 
 [设计首页](reminders/README.md) · [消息直达、旧会话一次引导与 CLI](reminders/01-conversation-and-tools.zh-CN.md) · [到点投递](reminders/02-delivery.zh-CN.md) · [终端与磁盘日志](reminders/03-logs.zh-CN.md) · [开发与验收](reminders/04-implementation-and-tests.zh-CN.md)
 
-用户原话直接进入当前绑定的 Codex 会话。旧会话只在首次合适的普通消息末尾附加一段简短英文引导。到点后复用原聊天当前的主会话，设置、执行、投递在终端和诊断日志中都可核对。本稿尚未实施。
+用户原话直接进入当前绑定的 Codex 会话。旧会话只在首次合适的普通消息末尾附加一段简短英文引导。到点后复用原聊天当前的主会话，设置、执行、投递在终端和诊断日志中都可核对。[实现与复验结果](../reports/tests/bound-reminder-session.zh-CN.md)记录新旧会话、源码启动、实际 CLI、回环模型与渠道模拟测试。
 
 ## 2026-12-14 · Codex 提醒工具（上一版实现记录）
 
@@ -106,7 +106,7 @@
 - `channel-delivery-policy.zh-CN.md`
   中文渠道投递策略设计。说明 `ChannelDeliveryPolicy` 如何按渠道控制 task-start、progress、`/progress` 和 refresh 命令，避免 Bridge Core 写具体平台分支。
 
-- [定时任务历史讨论](scheduled-task-channel-delivery-design.zh-CN.md)和[早期交互草图](2026-12-14-natural-language-reminders.zh-CN.md)只供追溯。后续改造以[定时任务回到当前会话](reminders/README.md)为设计依据。
+- [定时任务历史讨论](scheduled-task-channel-delivery-design.zh-CN.md)和[早期交互草图](2026-12-14-natural-language-reminders.zh-CN.md)只供追溯。当前实现见[定时任务回到当前会话](reminders/README.md)。
 
 - `weixin-plugin-2.4.6-upgrade-assessment.zh-CN.md`
   微信插件 2.4.6 升级兼容性评估。说明本项目不直接依赖 OpenClaw 微信插件，盘点 2.4.4–2.4.6 的实际差异、当前已覆盖能力、必须适配的可中断长轮询、建议采用的服务端轮询超时，以及明确不纳入本轮的 OpenClaw 宿主和微信 progress 能力。

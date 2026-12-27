@@ -172,15 +172,19 @@ Available on the main branch. The published npm version 0.2.0 predates this feat
 
 In a paired Weixin or Feishu chat, say “Tell me when my tea has steeped for three minutes” or “Every Tuesday at 9 AM, remind me to submit my report.” You can follow up with “Move that to ten” or “Skip this week.” Check the time and zone on the Chat-Codex receipt. The host time zone is the default.
 
-Codex interprets your request and calls `manage_reminder`. Chat-Codex stores the instructions and schedules the work locally. At each occurrence a fresh Codex turn generates the result for the original chat. Each run uses model quota. Older, busy or unbound chats can require an additional routing turn.
+Ordinary messages go directly to the bound Codex conversation. New sessions register `manage_reminder`. For an older session without the tool, the first eligible text receives one short English hint about `chat-codex timer`. Restarting or switching sessions does not repeat it. Use `/timer guide` to explicitly request another hint.
+
+Running `npm run chat-codex` builds the project and makes the matching command available to its Codex child process even with an older global installation. No user Codex config, Skill or MCP installation is required. Local data commands require an active, authorized tool call. A read-only sandbox can prevent local communication.
+
+At each occurrence, the original chat's currently bound session handles the task when idle. Model and permission settings are inherited. Each execution uses model quota. To inspect scheduled runs from source, use `node dist/src/cli.js logs --timer`. Add a displayed `T-` reference to filter by task.
 
 - Send `/timer` for tasks, pending confirmations and delivery status. Use the latest list numbers with `/timer show 1`, `/timer pause 1`, `/timer resume 1`, `/timer skip 1` and `/timer cancel 1`. Cancellations can be undone for five minutes.
-- Confirm the project and destination before activating a project check. It starts in a read-only sandbox. A Feishu group reminder requires explicit confirmation by an admin. Use DMs for personal reminders.
+- Confirm the project and destination before activating a project check. It uses the current session permissions. Legacy project checks pause if those permissions exceed the original read-only scope. A Feishu group reminder requires explicit confirmation by an admin. Use DMs for personal reminders.
 - Press `t` on the live log screen to inspect results and manage tasks. Press `p` to pause or resume, `x` to cancel or `f` to resend unconfirmed pages. Verify ambiguous deliveries on the device first.
 - Keep the host awake, the service running and the channel connected. A due time starts execution. Model and network latency affect arrival. Unstarted jobs have a 30-minute catch-up window. Interval schedules have a 15-minute minimum.
 - Weixin receives ordinary text even in silent mode. Feishu cards allow acknowledgement, snoozing for ten minutes and pausing a recurring task. Platform acceptance does not guarantee a phone notification.
 
-Protect `~/.chat-codex/state/bridge/reminders.sqlite`. It contains instructions, chat identifiers, run status, final results and page receipts. Run history is retained for 30 days. See the [design](docs/codex-reminder-tools.zh-CN.md) and [test report](reports/tests/codex-reminder-tools-and-weixin.zh-CN.md) in Chinese.
+Protect `~/.chat-codex/state/bridge/reminders.sqlite`. It contains instructions, chat identifiers, run status, final results and page receipts. Run history is retained for 30 days. See the [design](docs/reminders/README.md) and [test report](reports/tests/bound-reminder-session.zh-CN.md) in Chinese.
 
 ## Feishu Group Chats
 

@@ -2,17 +2,17 @@
 
 [返回设计首页](README.md)　[消息与工具](01-conversation-and-tools.zh-CN.md)　[到点投递](02-delivery.zh-CN.md)　[日志](03-logs.zh-CN.md)
 
-**状态为待评审。** 本文区分已核对的协议、临时实验和未来产品验收。评审前不据此改动运行中的服务。
+**主分支已实施。** 本文保留设计阶段的协议实验和验收计划。对照[实施后的验证报告](../../reports/tests/bound-reminder-session.zh-CN.md)查看实际运行结果与仍需真机验收的部分。
 
 ## 已掌握的证据
 
-### 项目现状
+### 改造前的状态
 
 基线为 [`f92b0d4`](https://github.com/uluckyXH/Chat-Codex/commit/f92b0d4)。该版保留自然语言查询的模型回答，但仍能启动独立判断线程和独立执行线程。用户反馈过一分钟微信提醒成功，证明手机收到过结果。三分钟测试的设置回执也证明时间按入站时刻计算。这两项都没有证明任务进入了当前主会话。
 
-[旧回归测试](https://github.com/uluckyXH/Chat-Codex/blob/f92b0d4/tests/integration/reminder-bridge.test.ts#L387-L432)甚至把忙时另开线程当成正确行为。旧测试必须改写为会话归属断言。旧报告中的通过数不能作为本稿的验收结论。
+[旧回归测试](https://github.com/uluckyXH/Chat-Codex/blob/f92b0d4/tests/integration/reminder-bridge.test.ts#L387-L432)甚至把忙时另开线程当成正确行为。新测试已经改为核对实际的会话归属。旧报告中的通过数不能作为本稿的验收结论。
 
-绑定执行的试改已经能核对线程 ID 和历史。后续保留这些断言和绑定复核，去掉临时客户端后备路径、单独消费模型流以及先覆盖权限再恢复的做法。
+实现中保留线程 ID、历史与绑定复核，去掉了临时客户端后备路径、单独消费模型流以及先覆盖权限再恢复的做法。
 
 ### 协议核对
 
@@ -25,7 +25,7 @@
 | [轮次参数](https://github.com/openai/codex/blob/f17d7446c4b821ac149463cef4e1b4029bb2705a/codex-rs/app-server-protocol/src/protocol/v2/turn.rs#L185-L314) | `turn/start` 支持指定线程和输入。部分覆盖项对后继轮次也生效。因此到点消息走现有普通输入，不用覆盖权限或线程指令来表达来源 |
 | [执行环境变量](https://github.com/openai/codex/blob/f17d7446c4b821ac149463cef4e1b4029bb2705a/codex-rs/protocol/src/shell_environment.rs#L6-L9)与[命令调用 ID](https://github.com/openai/codex/blob/f17d7446c4b821ac149463cef4e1b4029bb2705a/codex-rs/core/src/unified_exec/process_manager.rs#L1595) | 本地命令可获得用于关联的线索。具体执行器是否提供、事件是否及时、请求者是否可信仍要分别验证 |
 
-### 旧会话最小实验
+### 设计阶段的旧会话最小实验
 
 2026-12-14，macOS。本机真实 CLI 连接仅监听 `127.0.0.1` 的模拟 Responses 服务。使用临时的 `HOME`、`CODEX_HOME`、工作目录、测试线程与本机 Unix socket，未加载个人会话或真实账号。没有向线上模型、微信或飞书发送消息。
 
