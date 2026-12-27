@@ -2,11 +2,11 @@
 
 这个目录存放 Chat-Codex 的设计和执行依据。后续开发时先读本文档，再进入具体需求或技术设计。
 
-## 2026-12-14 · 一句话提醒与定时任务
+## 2026-12-14 · Codex 提醒工具
 
-[设计与分批计划](2026-12-14-natural-language-reminders.zh-CN.md) · [微信和飞书交互预览](prototypes/reminders.zh-CN.html) · [源码与协议核验](../reports/tests/2026-12-14-reminder-feasibility.md)
+[当前接入方案](codex-reminder-tools.zh-CN.md) · [真实模型实验与 OpenClaw 微信投递核验](../reports/tests/codex-reminder-tools-and-weixin.zh-CN.md) · [自由输入实验脚本](../scripts/experiments/reminder-lab.mjs)
 
-设计阶段，尚未接入运行代码。私聊里一句话设置相对时间、固定时间或每周提醒。到点直接发给原聊天，只有需要工作时才运行 Codex。飞书可以主动新发消息，微信采用尽力投递、未确认记录和回聊补达。
+Codex 根据对话理解需求并调用工具，宿主校验、持久化、调度和投递。真实模型调用和本地计时已验证，正式消息渠道尚未接入。实验脚本不包含在 npm 安装包中。
 
 ## 2026-12-14 · 渠道适配与交互改进
 
@@ -100,7 +100,7 @@
 - `channel-delivery-policy.zh-CN.md`
   中文渠道投递策略设计。说明 `ChannelDeliveryPolicy` 如何按渠道控制 task-start、progress、`/progress` 和 refresh 命令，避免 Bridge Core 写具体平台分支。
 
-- [定时任务与精准渠道投递旧稿](scheduled-task-channel-delivery-design.zh-CN.md)保留原有的任务隔离与路由设计。当前方案见[一句话设置提醒与定时任务](2026-12-14-natural-language-reminders.zh-CN.md)。
+- [定时任务历史讨论](scheduled-task-channel-delivery-design.zh-CN.md)和[早期交互草图](2026-12-14-natural-language-reminders.zh-CN.md)只供追溯。开发以[Codex 提醒工具方案](codex-reminder-tools.zh-CN.md)为准。
 
 - `weixin-plugin-2.4.6-upgrade-assessment.zh-CN.md`
   微信插件 2.4.6 升级兼容性评估。说明本项目不直接依赖 OpenClaw 微信插件，盘点 2.4.4–2.4.6 的实际差异、当前已覆盖能力、必须适配的可中断长轮询、建议采用的服务端轮询超时，以及明确不纳入本轮的 OpenClaw 宿主和微信 progress 能力。

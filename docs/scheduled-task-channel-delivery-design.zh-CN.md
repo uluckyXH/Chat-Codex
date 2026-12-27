@@ -1,6 +1,6 @@
 # 定时任务与精准渠道投递设计（讨论草案）
 
-**历史草案。** 最新方案请看[一句话设置提醒与定时任务](2026-12-14-natural-language-reminders.zh-CN.md)和[源码与渠道核验](../reports/tests/2026-12-14-reminder-feasibility.md)。下文保留当时的讨论。普通提醒入口、周期确认、微信上下文与重启补达策略以新方案为准。
+**历史草案。** 本文仅保留当时的讨论，当前设计见[让 Codex 在对话里真正设置提醒](codex-reminder-tools.zh-CN.md)。
 
 更新：2026-07-26
 

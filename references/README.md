@@ -10,7 +10,11 @@
 - `openclaw-weixin-npm/` 和 `openclaw-lark-npm/` 被 Git 忽略。
 - 不下载完整 OpenClaw 源码；只下载需要参考的通讯渠道插件源码或插件 npm 包。
 
-## 2026-12-14 · 定时提醒复核
+## 2026-12-14 · Codex 工具与微信投递
+
+本地 Codex 参考源码从 `a75f23f4` 再快进 4 个提交至 [`57b4f222`](https://github.com/openai/codex/commit/57b4f222c3bfeef192c998d28e20a769d102f86e)。本机 CLI `0.180.0` 用于真实工具调用和线程恢复检查。按需对照 OpenClaw [`0afc1c84`](https://github.com/openclaw/openclaw/commit/0afc1c84c2a4a04ffba4357fcfef76058a5dc646) 的调度和投递模块，以及腾讯微信 [v2.4.10](https://github.com/Tencent/openclaw-weixin/tree/v2.4.10) 发布源码和 `ffc7ae16` 主线。详见[实验记录](../reports/tests/codex-reminder-tools-and-weixin.zh-CN.md)及[当前设计](../docs/codex-reminder-tools.zh-CN.md)。
+
+## 2026-12-14 · 定时提醒初查
 
 Codex 参考仓库从 `f8cc658d` 快进 25 个提交，到达 [`a75f23f4`](https://github.com/openai/codex/commit/a75f23f4b4f7a6b7e55d50451572af5383b1bdc2)。本机和 npm 稳定版均为 `0.180.0`。核对了最新 SDK 工具恢复、线程队列、隔离线程与结构化输出。微信参考 [`ffc7ae16`](https://github.com/Tencent/openclaw-weixin/tree/ffc7ae1686e84da944579af37f4fbef522183688)，飞书 SDK `1.78.0`。见[源码与协议核验](../reports/tests/2026-12-14-reminder-feasibility.md)和[设计提案](../docs/2026-12-14-natural-language-reminders.zh-CN.md)。
 

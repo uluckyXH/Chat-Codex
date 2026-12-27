@@ -1,5 +1,7 @@
 # 一句话提醒的可行性核验
 
+**历史记录。** 本轮只有模拟模型数据。真实 Codex 动态工具与实际计时的验证见[新实验记录](codex-reminder-tools-and-weixin.zh-CN.md)。
+
 [设计及开发计划](../../docs/2026-12-14-natural-language-reminders.zh-CN.md) · [两种渠道的离线预览](../../docs/prototypes/reminders.zh-CN.html)
 
 核验基线为 Chat-Codex [`5783d17`](https://github.com/uluckyXH/Chat-Codex/commit/5783d1777c1778efd97ee1aecfeca7137ba2a9be)。以下区分源码已具备的能力、离线实测和未验证的线上行为。时间例子使用指定的参考时钟，版本按本次实际读取值记录。

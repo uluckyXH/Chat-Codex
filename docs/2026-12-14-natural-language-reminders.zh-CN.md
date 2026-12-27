@@ -1,6 +1,6 @@
 # 一句话设置提醒与定时任务
 
-**设计提案，尚未接入运行代码。** 适用于 Chat-Codex 的微信私聊、飞书私聊和已授权的飞书群。对应[源码和协议核验](../reports/tests/2026-12-14-reminder-feasibility.md)及[旧版草案](scheduled-task-channel-delivery-design.zh-CN.md)。
+**已归档，仅保留交互草图。** 本文的预设示例和本地语句识别方案不再作为开发依据。当前设计见[让 Codex 在对话里真正设置提醒](codex-reminder-tools.zh-CN.md)。
 
 [打开离线交互预览](prototypes/reminders.zh-CN.html) · 在 GitHub 阅读时，下载 HTML 后用浏览器打开即可。页面只演示预设对话，不联网、不产生真实提醒。
 
