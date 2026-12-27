@@ -6,7 +6,7 @@
 
 [当前接入方案](codex-reminder-tools.zh-CN.md) · [真实模型实验与 OpenClaw 微信投递核验](../reports/tests/codex-reminder-tools-and-weixin.zh-CN.md) · [自由输入实验脚本](../scripts/experiments/reminder-lab.mjs)
 
-设计采用统一执行流程。创建时 Codex 理解需求并调用工具，Chat-Codex 保存执行指令和原聊天。每次到点都重新调用 Codex，把本轮最终回复推回原微信或飞书。[微信令牌缓存](../src/channels/weixin/weixin-context-store.ts)已实现。到点调用与真实渠道投递仍待接入，实验脚本不包含在 npm 安装包中。
+设计采用统一执行流程。创建时 Codex 理解需求并调用工具，Chat-Codex 保存执行指令和原聊天。每次到点都重新调用 Codex，把本轮最终回复推回原微信或飞书。[定时结果识别与路由](codex-reminder-tools.zh-CN.md#定时结果识别与路由)说明怎样核对原目标并复用普通消息接口。[微信令牌缓存](../src/channels/weixin/weixin-context-store.ts)已实现。到点调用与真实渠道投递仍待接入，实验脚本不包含在 npm 安装包中。
 
 ## 2026-12-14 · 渠道适配与交互改进
 
