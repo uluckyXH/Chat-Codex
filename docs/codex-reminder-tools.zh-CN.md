@@ -1,6 +1,8 @@
 # 让 Codex 在对话里真正设置提醒
 
-**主分支已实现。** [使用方法](../README.md#定时任务)和[运行入口](../src/cli/serve/bridge-runtime.ts)已更新。[自由输入实验](../scripts/experiments/reminder-lab.mjs)验证了 Codex 调用工具建任务和本地计时。[实验记录与微信源码核对](../reports/tests/codex-reminder-tools-and-weixin.zh-CN.md)列出验证范围。正式适配器已接入，自动化验收使用回环模型、模拟微信 HTTP 和飞书 SDK 测试桩，尚未实测手机端通知。
+> **上一版实现记录。** 本文保留已提交版本的行为与测试依据。后续改造见[定时任务回到当前会话](reminders/README.md)。旧会话预判断、临时执行线程和额外时钟文本均已从目标方案中移除。请勿按本文重建这些路径。
+
+**原版本范围。** [使用方法](../README.md#定时任务)和[运行入口](../src/cli/serve/bridge-runtime.ts)已更新。[自由输入实验](../scripts/experiments/reminder-lab.mjs)验证了 Codex 调用工具建任务和本地计时。[实验记录与微信源码核对](../reports/tests/codex-reminder-tools-and-weixin.zh-CN.md)列出验证范围。正式适配器已接入，自动化验收使用回环模型、模拟微信 HTTP 和飞书 SDK 测试桩，尚未实测手机端通知。
 
 ## 从一句话到一条任务
 
