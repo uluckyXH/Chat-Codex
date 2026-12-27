@@ -186,3 +186,22 @@ test("a running Weixin sender sees newer context saved by another adapter and ig
   await f.adapter().sendText(f.target(), "cold");
   assert.deepEqual(f.sent.map(x => x.context_token), ["first", "third", "third"]);
 });
+
+test("scheduled Weixin uses only the latest trusted context and no old session, run, quote or tool metadata",async t=>{
+  const f = fixture(t);
+  const adapter = f.adapter();
+  await adapter.start();
+  t.after(()=>adapter.stop());
+  const identity = adapter.reminderIdentity("bot");
+  adapter.acceptContext(f.inbound("fresh",1),"other-session");
+  const target = {...f.target(),context:{sessionId:"stale",runId:"private",contextToken:"old",sourceMessageId:"private"}};
+  const options = {scheduled:{uuid:"internal"},correlationId:"private",replyToMessageId:"stale"};
+  await adapter.sendText(target,"hello",options);
+  assert.equal(f.sent[0]?.context_token,"fresh");
+  assert.doesNotMatch(JSON.stringify(f.sent),/internal|private|old|stale|tool_call/);
+  await assert.rejects(adapter.sendText({...target,recipient:{id:"other"}},"blocked",options));
+  assert.equal(f.sent.length,1);
+  f.store.saveAccount({...f.account,savedAt:"later"});
+  assert.ok(identity);
+  assert.notEqual(adapter.reminderIdentity("bot"),identity);
+});

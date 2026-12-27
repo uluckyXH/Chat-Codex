@@ -41,7 +41,9 @@ import {
 } from "./feishu-message.js";
 import { FeishuApprovalCardController } from "./feishu-approval-card-controller.js";
 import { buildQuestionCard, FeishuQuestionCards, questionResult } from "./feishu-question-card.js";
-import { FeishuActionCards } from "./feishu-action-card.js";
+import { createHash } from "node:crypto";
+import type { ReminderCardHandler } from "../../protocol/channel.js";
+import { FeishuActionCards, handleReminderAction, reminderCard } from "./feishu-action-card.js";
 import { diagnostic } from "../../logging/runtime-events.js";
 import { textPages } from "../text-pages.js";
 import { ChannelDeliveryUnknownError } from "../../protocol/channel.js";
@@ -309,7 +311,28 @@ export class FeishuAdapter implements ChannelAdapter {
     );
   }
 
+  private reminderHandler?: ReminderCardHandler;
+
+  onReminderAction(handler: ReminderCardHandler) { this.reminderHandler = handler; }
+
+  reminderIdentity(id: string) {
+    const {accountId,appId,appSecret,domain} = this.credentials;
+    if (id !== (accountId ?? DEFAULT_FEISHU_ACCOUNT_ID) || !appId || !appSecret) return;
+    return createHash("sha256").update(JSON.stringify([id,appId,appSecret,domain])).digest("hex");
+  }
+
   async sendText(target: ChannelTarget, text: string, options?: SendOptions): Promise<SendResult> {
+    if (options?.scheduled) {
+      if (target.channelId !== this.id || !target.accountId || !this.reminderIdentity(target.accountId) ||
+          (target.conversation.kind === "group" && !this.groupEnabled)) throw new Error("定时提醒的飞书目标不可用。");
+      const card = options.scheduled.card;
+      if (card && this.useQuestionCards) {
+        const content = JSON.stringify(reminderCard(text,card.ref,card.recurring));
+        if (Buffer.byteLength(JSON.stringify({content,receive_id:target.conversation.id})) <= 23_800) {
+          return this.sendFeishuMessage(target,"interactive",content,options);
+        }
+      }
+    }
     return this.sendFeishuMessage(target, "post", buildFeishuPostContent(text), options);
   }
 
@@ -421,8 +444,8 @@ export class FeishuAdapter implements ChannelAdapter {
     options?: SendOptions,
   ): Promise<SendResult> {
     const client = this.ensureClient();
-    const uuid = buildFeishuMessageUuid();
-    const sourceMessageId = options?.replyToMessageId ?? stringDetail(target.context, "sourceMessageId");
+    const uuid = options?.scheduled?.uuid ?? buildFeishuMessageUuid();
+    const sourceMessageId = options?.scheduled ? undefined : options?.replyToMessageId ?? stringDetail(target.context, "sourceMessageId");
     let response: FeishuApiResponse<FeishuSentMessageData> | undefined;
     if (sourceMessageId) {
       try {
@@ -479,7 +502,8 @@ export class FeishuAdapter implements ChannelAdapter {
       "im.message.receive_v1": (event) => this.handleIncomingEvent(event as FeishuMessageReceiveEvent),
       "card.action.trigger": (event) => {
         const action = event as FeishuCardActionTriggerEvent;
-        return this.actionCards.handle(action, this.credentials.appId, this.groupEnabled)
+        return handleReminderAction(action, this.credentials.appId, this.reminderHandler)
+          ?? this.actionCards.handle(action, this.credentials.appId, this.groupEnabled)
           ?? this.questionCards.handle(action, this.credentials.appId, this.groupEnabled)
           ?? this.handleApprovalCardAction(action);
       },

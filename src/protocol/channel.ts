@@ -195,7 +195,13 @@ export interface ChannelToolProgress {
   status?: ChannelToolProgressStatus;
 }
 
+export type ReminderCardHandler = (action: {
+  ref: string; index: number; chat: string; messageId: string; actor: string;
+}) => { label: string; body: string } | undefined;
+
 export interface SendOptions {
+  /** Internal only. Never use a reply target or a foreground correlation ID for a scheduled page. */
+  scheduled?: { uuid: string; card?: { ref: string; recurring: boolean } };
   /** Recheck authorization immediately before sending, including reply fallbacks. */
   beforeSend?(): void;
   replyToMessageId?: string;
@@ -222,6 +228,8 @@ export type ChannelMessageHandler = (message: ChannelMessage) => Promise<void>;
 export type ChannelApprovalActionHandler = (action: ChannelApprovalAction) => Promise<ChannelApprovalActionResult>;
 
 export interface ChannelAdapter {
+  reminderIdentity?(accountId: string): string | undefined;
+  onReminderAction?(handler: ReminderCardHandler): void;
   readonly retriesTextInternally?: boolean;
   sendControls?(target: ChannelTarget, controls: ChannelControls): Promise<boolean>;
   textPages?(target: ChannelTarget, text: string, questionRef?: string): string[];

@@ -974,3 +974,36 @@ test("Feishu shows each async fruit option once and rejects cross-chat or mismat
   assert.equal(await adapter.sendQuestion(approvalTarget(), question), undefined);
   await adapter.stop();
 });
+
+test("scheduled results use chat.create, stable UUID and a scoped plain-text card",async()=>{
+  const factory = new FakeFeishuTransportFactory();
+  const adapter = new FeishuAdapter({...credentials,transportFactory:factory});
+  await adapter.start();
+  try {
+    let clicked = 0;
+    adapter.onReminderAction(action=>{
+      assert.deepEqual(action,{ref:"nonce",index:1,chat:"oc_user",messageId:"om_create",actor:"ou_user"});
+      clicked++;
+      return {label:"done",body:"received"};
+    });
+    const options = {replyToMessageId:"stale",scheduled:{uuid:"dedup",card:{ref:"nonce",recurring:true}}};
+    await adapter.sendText(approvalTarget(),"<at id=all>",options);
+    const payload = factory.client.createPayloads[0].data;
+    assert.equal(factory.client.replyPayloads.length,0);
+    assert.equal(payload.uuid,"dedup");
+    assert.equal(payload.receive_id,"oc_user");
+    assert.equal(payload.msg_type,"interactive");
+    const elements = JSON.parse(payload.content).body.elements;
+    assert.equal(elements[0].text.tag,"plain_text");
+    assert.equal(elements.length,4);
+    const event = {app_id:credentials.appId,operator:{open_id:"ou_user"},open_chat_id:"oc_user",open_message_id:"om_create",
+      action:{value:elements[2].behaviors[0].value}};
+    await factory.dispatcher.emitCardAction({...event,app_id:"unrelated"});
+    assert.equal(clicked,0);
+    await factory.dispatcher.emitCardAction(event);
+    assert.equal(clicked,1);
+    await assert.rejects(adapter.sendText(approvalTarget(),"blocked",{...options,beforeSend(){throw Error("revoked");}}));
+    assert.equal(factory.client.createPayloads.length,1);
+    assert.equal(adapter.reminderIdentity("wrong"),undefined);
+  } finally {await adapter.stop();}
+});

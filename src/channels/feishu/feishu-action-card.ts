@@ -1,11 +1,11 @@
 import { randomBytes } from "node:crypto";
-import type { ChannelControls, ChannelTarget } from "../../protocol/channel.js";
+import type { ChannelControls, ChannelTarget, ReminderCardHandler } from "../../protocol/channel.js";
 import type { FeishuCardActionTriggerEvent } from "./feishu-types.js";
 
 const plain = (content: string) => ({ tag: "plain_text", content });
 const actionType = "chat_codex_control";
 
-export function controlCard(controls: ChannelControls, ref: string) {
+export function controlCard(controls: ChannelControls, ref: string, action = actionType) {
   // Only static section names use Markdown. All chat, task and command
   // values remain plain text, including angle brackets and mentions.
   const paragraph = (content: string) => ({ tag: "div", text: plain(content) });
@@ -28,7 +28,7 @@ export function controlCard(controls: ChannelControls, ref: string) {
           tag: "button",
           type: index === 0 ? "primary" : "default",
           text: plain(label),
-          behaviors: [{ type: "callback", value: { action: actionType, ref, index } }],
+          behaviors: [{ type: "callback", value: { action, ref, index } }],
         })),
       ],
     },
@@ -114,4 +114,33 @@ export class FeishuActionCards {
   clear() {
     this.active.clear();
   }
+}
+
+const reminderAction = "chat_codex_scheduled";
+
+export function reminderCard(body: string, ref: string, recurring: boolean) {
+  const labels = ["知道了", "延后 10 分钟"];
+  if (recurring) labels.push("暂停");
+  return controlCard({title:"定时任务",body,labels,invoke:()=>undefined},ref,reminderAction);
+}
+
+export function handleReminderAction(event: FeishuCardActionTriggerEvent, appId?: string, invoke?: ReminderCardHandler) {
+  let value = event.action?.value;
+  if (typeof value === "string") {
+    try { value = JSON.parse(value); } catch { return; }
+  }
+  if (!value || typeof value !== "object" || !("action" in value) || value.action !== reminderAction) return;
+  const {ref,index} = value as Record<string,unknown>;
+  const actor = event.operator?.open_id;
+  const chat = event.context?.open_chat_id ?? event.open_chat_id;
+  const messageId = event.context?.open_message_id ?? event.open_message_id;
+  const invalid = {toast:{type:"warning",content:"操作已失效或不属于你，请发 /timer 查看。"}};
+  if (!actor || !chat || !messageId || (event.app_id && event.app_id !== appId) ||
+      typeof ref !== "string" || typeof index !== "number" || ![0,1,2].includes(index)) return invalid;
+  const result = invoke?.({ref,index,actor,chat,messageId});
+  if (!result) return invalid;
+  return {
+    toast:{type:"info",content:result.label},
+    card:{type:"raw",data:controlCard({title:result.label,body:result.body,labels:[],invoke:()=>undefined},ref)},
+  };
 }

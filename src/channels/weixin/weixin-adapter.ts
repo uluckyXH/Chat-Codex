@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
   ChannelAdapter,
   ChannelAttachment,
@@ -366,6 +367,15 @@ export class WeixinAdapter implements ChannelAdapter {
     });
   }
 
+  reminderIdentity(id: string) {
+    if (this.accountId && this.accountId !== id) return;
+    const account = this.resolveAccount(id);
+    if (account?.accountId !== id || !account.token) return;
+    return createHash("sha256").update(JSON.stringify([
+      id, account.userId, account.baseUrl, account.savedAt, account.token,
+    ])).digest("hex");
+  }
+
   textPages(_target: ChannelTarget, text: string, ref?: string) {
     return textPages(text, (s) => s.length <= 4000 && Buffer.byteLength(s) <= 4000, 4000, ref);
   }
@@ -374,6 +384,15 @@ export class WeixinAdapter implements ChannelAdapter {
     const account = this.resolveAccount(target.accountId);
     if (!account) {
       throw new Error("WeixinAdapter 未登录：请先运行 weixin login");
+    }
+    if (options?.scheduled) {
+      if (target.accountId !== account.accountId || target.recipient.id !== target.conversation.id ||
+          target.conversation.kind !== "direct" || target.channelId !== this.id ||
+          !this.matchesDirectRoute(account.accountId, target.routeKey, target.recipient.id)) {
+        throw new Error("定时提醒的微信账号或收件人不匹配。");
+      }
+      target = { ...target, context: undefined };
+      options = { scheduled: options.scheduled, beforeSend: options.beforeSend };
     }
     const clientId = `codex-weixin-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const body: WeixinSendMessageRequest = {
@@ -897,7 +916,7 @@ export class WeixinAdapter implements ChannelAdapter {
       target.recipient.id === target.conversation.id &&
       this.matchesDirectRoute(account.accountId, target.routeKey, target.recipient.id);
     // Best-effort progress must not hold approvals or the final reply behind retries.
-    const retries = progress ? 0 : Math.max(0, Math.min(2, this.outboundMaxRetries));
+    const retries = progress || options?.scheduled ? 0 : Math.max(0, Math.min(2, this.outboundMaxRetries));
     let previousContext: string | undefined;
     let contextRejected = false;
     for (let attempt = 0; ; attempt++) {
