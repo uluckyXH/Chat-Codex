@@ -278,3 +278,50 @@ test("conditional work carries a successful baseline and only verified no-change
   assert.deepEqual(pages,["checked"]);
   assert.equal(store.recent("job")[0].state,"quiet");
 });
+
+import { ScheduledInteractions } from "../../src/reminders/interactions.js";
+import { MockChannelAdapter } from "../../src/channels/mock/mock-channel-adapter.js";
+import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
+import type { CodexUserInputResponse } from "../../src/codex/types.js";
+
+test("timed approval and multi-question answers cannot resolve another owner's interaction",async t=>{
+  const store = new ReminderStore(":memory:");
+  t.after(()=>store.close());
+  const job = task();
+  store.save({...job,cwd:"/project"});
+  const run = store.claim(anchor)!;
+  const ids = {sessionId:"job-thread",turnId:"job-turn"};
+  run.thread = ids.sessionId;
+  run.turn = ids.turnId;
+  let valid=true;
+  const ui = new ScheduledInteractions(()=>valid);
+  const adapter = new MockChannelAdapter({id:"wx"});
+  let response: CodexUserInputResponse | undefined;
+  const client=Object.assign(new MockCodexAdapter(),{
+    async resolveUserInput(_id:string,reply:CodexUserInputResponse){response=reply;},
+  });
+  const signal=new AbortController().signal;
+  await ui.offer(adapter,run,client,{type:"approval.requested",...ids,approval:{
+    ...ids,kind:"network",itemId:"item",adapterApprovalId:"id",accessDetails:["host.test:443"],
+    availableDecisions:["approve","deny"],
+  }},signal);
+  const approval=adapter.sentMessages[0].text;
+  assert.match(approval,/host\.test:443/);
+  const key=approval.match(/\/timer ok (\w+)/)![1];
+  assert.throws(()=>ui.resolve({...job.destination,actor:"fake"},"ok",key,""));
+  await ui.resolve(job.destination,"ok",key,"");
+  assert.throws(()=>ui.resolve(job.destination,"ok",key,""));
+  assert.deepEqual(client.resolvedApprovals,[{approvalKey:"id",decision:"approve"}]);
+  await ui.offer(adapter,run,client,{type:"input.requested",...ids,request:{
+    ...ids,adapterRequestId:"questions",itemId:"item",questions:["format","style"].map(id=>({
+      id,question:id,isOther:false,isSecret:false,options:[{label:"short"},{label:"detailed"}],
+    })),
+  }},signal);
+  const ref=adapter.sentMessages[1].text.match(/\/timer answer (\w+)/)![1];
+  assert.throws(()=>ui.resolve(job.destination,"answer",ref,"1"));
+  valid=false;
+  assert.throws(()=>ui.resolve(job.destination,"answer",ref,"1 2"));
+  valid=true;
+  await ui.resolve(job.destination,"answer",ref,"1，2");
+  assert.deepEqual(JSON.parse(JSON.stringify(response)),{answers:{format:{answers:["short"]},style:{answers:["detailed"]}}});
+});

@@ -13,6 +13,7 @@ import type { CodexSessionContextFingerprint } from "../codex/session-context-fi
 import type { CommentaryDeliveryResult } from "./commentary-delivery.js";
 
 export interface BridgeOptions {
+  reminders?: import("../reminders/service.js").ReminderConfig;
   channel?: ChannelAdapter;
   channels?: ChannelRegistry;
   codex: CodexAdapter;

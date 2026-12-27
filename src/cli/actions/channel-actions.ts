@@ -178,6 +178,17 @@ export class ChannelActions {
     return this.registerWeixinAccount(account);
   }
 
+  reminderEnabled(d: import("../../reminders/store.js").Destination): boolean {
+    const record = this.listChannelInstances().find(r=>r.id === d.channelId);
+    if (!record?.enabled || (record.defaultAccountId && record.defaultAccountId !== d.accountId)) return false;
+    if (record.type === "weixin") return d.kind === "direct";
+    if (record.type !== "feishu" && record.type !== "lark") return false;
+    if (d.kind === "group" && !isChannelGroupReceiveEnabled(record)) return false;
+    const credentials = loadFeishuCredentialsFromLocalState(this.configStore,record,d.accountId)
+      ?? this.loadFeishuRuntimeCredentials(record);
+    return FeishuAdapter.reminderIdentity(d.accountId,credentials) === d.login;
+  }
+
   createRuntimeAdapters(): ChannelAdapter[] {
     return this.configStore.listChannelInstances()
       .filter((record) => record.enabled)

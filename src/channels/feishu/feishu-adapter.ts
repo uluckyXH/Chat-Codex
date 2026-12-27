@@ -316,7 +316,11 @@ export class FeishuAdapter implements ChannelAdapter {
   onReminderAction(handler: ReminderCardHandler) { this.reminderHandler = handler; }
 
   reminderIdentity(id: string) {
-    const {accountId,appId,appSecret,domain} = this.credentials;
+    return FeishuAdapter.reminderIdentity(id,this.credentials);
+  }
+
+  static reminderIdentity(id: string, credentials: FeishuCredentials) {
+    const {accountId,appId,appSecret,domain} = normalizeFeishuCredentials(credentials);
     if (id !== (accountId ?? DEFAULT_FEISHU_ACCOUNT_ID) || !appId || !appSecret) return;
     return createHash("sha256").update(JSON.stringify([id,appId,appSecret,domain])).digest("hex");
   }
@@ -350,7 +354,7 @@ export class FeishuAdapter implements ChannelAdapter {
     return this.actionCards.send(
       target,
       controls,
-      async (content) => (await this.sendFeishuMessage(target, "interactive", content)).serverMessageId,
+      async (content) => (await this.sendFeishuMessage(target, "interactive", content, {beforeSend:controls.beforeSend})).serverMessageId,
     );
   }
 
@@ -363,7 +367,7 @@ export class FeishuAdapter implements ChannelAdapter {
       24_000
     )
       return undefined;
-    const receipt = await this.sendFeishuMessage(target, "interactive", content);
+    const receipt = await this.sendFeishuMessage(target, "interactive", content, {beforeSend:sheet.beforeSend});
     const response = receipt.raw as FeishuApiResponse<FeishuSentMessageData>;
     if (!response.data?.message_id) return undefined;
     this.questionCards.register(response.data.message_id, target, sheet);

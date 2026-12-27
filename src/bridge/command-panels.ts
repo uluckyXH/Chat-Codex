@@ -20,11 +20,12 @@ export function panelText(title: string, body: ChannelPanel): string {
   ].join("\n\n");
 }
 
-export function chatHelp(policy: ChannelDeliveryPolicy, canToggleGroups: boolean): ChannelPanel {
+export function chatHelp(policy: ChannelDeliveryPolicy, canToggleGroups: boolean, timers = false): ChannelPanel {
   const progress = policy.progressCommand === "enabled";
   return panel("直接发任务，或发送下方命令",
     section("常用操作",
       "/status  查看进度和待办",
+      timers && "/timer  管理提醒 · 也可直接说「每周二早上九点提醒我交周报」",
       "/stop  停止任务",
       "/cancel  退出选择、取消压缩确认或清空暂存附件",
       "/new  新建会话    /resume  恢复会话",

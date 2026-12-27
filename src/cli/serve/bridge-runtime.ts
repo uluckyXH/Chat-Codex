@@ -1,3 +1,4 @@
+import path from "node:path";
 import { Bridge } from "../../bridge/bridge.js";
 import { LimitedTurnScheduler } from "../../bridge/turn-scheduler.js";
 import { ChannelRegistry } from "../../channels/registry.js";
@@ -34,10 +35,15 @@ export async function startServeBridge(
   const codex = createRealCodexAdapter(startup);
   const contextRefresh = startup.contextRefresh ?? channelActions.configStore.getContextRefreshDefaults();
   startup.contextRefresh = contextRefresh;
+  const state = new FileStateStore({rootDir:channelActions.configStore.bridgeDir});
   const bridge = new Bridge({
     channels: new ChannelRegistry({ channels: adapters, logger }),
     codex,
-    state: new FileStateStore(),
+    state,
+    reminders:startup.adapterMode === "exec" ? undefined : {
+      file:path.join(channelActions.configStore.bridgeDir,"reminders.sqlite"),
+      enabled:d=>state.currentPairing(d.routeKey)?.trustedAt === d.pairing && channelActions.reminderEnabled(d),
+    },
     logger,
     transcript: runtimeLogs ? new RuntimeTuiTranscriptSink(runtimeLogs) : new ConsoleTranscriptSink(),
     cwd: startup.cwd,

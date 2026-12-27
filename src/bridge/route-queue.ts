@@ -30,6 +30,7 @@ import {
 } from "./formatters.js";
 
 export interface BridgeRouteQueueOptions {
+  reminders?: import("../reminders/service.js").ReminderService;
   preparePrompt?(message: ChannelMessage, input: CodexPromptInput, sendFile: boolean): CodexPromptInput | undefined;
   codex: CodexAdapter;
   state: MemoryStateStore;
@@ -80,7 +81,10 @@ export class BridgeRouteQueue {
   private readonly workers = new Map<string, Promise<void>>();
   private readonly abortControllers = new Map<string, AbortController>();
 
+  private readonly reminders?: BridgeRouteQueueOptions["reminders"];
+
   constructor(options: BridgeRouteQueueOptions) {
+    this.reminders = options.reminders;
     this.codex = options.codex;
     this.preparePrompt = options.preparePrompt;
     this.state = options.state;
@@ -313,7 +317,8 @@ export class BridgeRouteQueue {
               : withCodexInputText(prompt, withSendFileInstruction(codexInputText(prompt)))
             : prompt;
           if (signal.aborted || this.state.getBinding(message.routeKey)?.sessionId !== session.id) return;
-          for await (const event of this.codex.run(session.id, codexPrompt, { collaborationMode, signal })) {
+          const reminders = !sendFile && typeof prompt === "string" ? this.reminders?.foreground(message,session,signal) : undefined;
+          for await (const event of this.codex.run(session.id, codexPrompt, { collaborationMode, signal, ...(reminders ? {reminders} : {}) })) {
             if (event.type === "turn.started" || event.type === "turn.completed" || event.type === "turn.interrupted" || event.type === "turn.failed") {
               diagnostic(event.type, { turn: event.turnId, session: event.sessionId });
             }
@@ -444,6 +449,10 @@ export class BridgeRouteQueue {
           }
           await this.progressDelivery.flushRoute(message.routeKey);
           await this.commentaryDelivery.flushRoute(message.routeKey);
+          if (reminders?.change || reminders?.error) {
+            if (!signal.aborted) await this.delivery.sendFinal(target,reminders.change?.message ?? reminders.error!);
+            return;
+          }
           const composedFinalText = composeFinalAnswer(finalPlanText, finalText);
           if (!turnFailed && composedFinalText) {
             const visibleText = sendFile ? stripBridgeSendFileRefs(composedFinalText) : composedFinalText;

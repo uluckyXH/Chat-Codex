@@ -78,6 +78,7 @@ import { handleGroupReceiveCommand } from "./commands/group-receive-command.js";
 import { handleModelCommand, type DisplayedModels } from "./commands/model-command.js";
 import { handleNewSessionCommand } from "./commands/new-command.js";
 import { handlePermissionCommand } from "./commands/permission-command.js";
+import { ReminderService } from "../reminders/service.js";
 import { handleProgressModeCommand } from "./commands/progress-command.js";
 import { handleSendFileCommand } from "./commands/sendfile-command.js";
 import { handleStopCommand } from "./commands/stop-command.js";
@@ -104,6 +105,9 @@ export type { BridgeOptions, InitialRouteBinding, ProgressDeliveryMode, UnboundR
 export { parseProgressDeliveryMode } from "./formatters.js";
 
 export class Bridge {
+  private readonly reminders?: ReminderService;
+
+  reminderOverview() { return this.reminders?.overview(); }
   private readonly channels: ChannelRegistry;
   private readonly codex: CodexAdapter;
   private readonly state: MemoryStateStore;
@@ -276,7 +280,19 @@ export class Bridge {
       syncRouteCollaborationModeFromSession: (routeKey, sessionId) => this.syncRouteCollaborationModeFromSession(routeKey, sessionId),
       recordSessionContextSnapshot: (sessionId, observedBy) => this.contextRefresh.recordSnapshot(sessionId, observedBy),
     });
+    if (options.reminders && this.codex.reminderClient && this.codex.enableReminderTool) {
+      try {
+        this.reminders = new ReminderService({
+          ...options.reminders, codex:this.codex, scheduler:this.turnScheduler, state:this.state, channels:this.channels,
+          logger:this.logger, cwd:this.cwd,
+          admin:(route,actor)=>!this.stopping && !this.groupAccess.error() && this.groupAccess.canManage(route,actor).allowed,
+        });
+      } catch {
+        this.logger.warn("定时服务初始化失败，请检查 Node.js 的 node:sqlite 支持及本机数据目录权限。");
+      }
+    }
     this.routeQueue = new BridgeRouteQueue({
+      reminders:this.reminders,
       preparePrompt: (message, input, sendFile) => this.prepareGroupPrompt(message, input, sendFile),
       codex: this.codex,
       state: this.state,
@@ -379,7 +395,7 @@ export class Bridge {
           if (!policy.commandPanels) return this.statusTextRenderer.helpText(message);
           const groupSwitch = FEISHU_GROUP_RECEIVE_PUBLICLY_ENABLED && isFeishuDirectMessage(message)
             && Boolean(options.channelCapabilities) && this.state.isRouteTrusted(message.routeKey);
-          return chatHelp(policy, groupSwitch);
+          return chatHelp(policy, groupSwitch, Boolean(this.reminders));
         },
         createNewSession: (message, target, args, rawText) => handleNewSessionCommand({
           delivery: this.delivery,
@@ -387,7 +403,14 @@ export class Bridge {
           routeQueue: this.routeQueue,
           routeSteering: this.routeSteering,
         }, message, target, args, rawText),
-        status: (message, full) => this.statusTextRenderer.statusText(message, full),
+        status: async (message, full) => {
+          const value = await this.statusTextRenderer.statusText(message, full);
+          const timers = this.reminders?.status(message);
+          if (!timers) return value;
+          if (typeof value === "string") return value+"\n"+timers;
+          value.sections.push({title:"提醒",lines:[timers]});
+          return value;
+        },
         sessions: async (message, args, commandName) => {
           const sessionId = this.state.getBinding(message.routeKey)?.sessionId;
           const list = await this.statusTextRenderer.sessionsText(message, args, commandName);
@@ -545,6 +568,7 @@ export class Bridge {
     );
     try {
       await this.channels.start();
+      this.reminders?.start();
     } catch (error) {
       this.stopBackgroundEvents?.();
       this.releaseGroupWriter?.();
@@ -570,7 +594,7 @@ export class Bridge {
     this.commentaryDelivery.clearAll();
     this.stopBackgroundEvents?.();
     this.stopBackgroundEvents = undefined;
-    try { await this.channels.stop(); await this.codex.stop?.(); }
+    try { await this.reminders?.stop(); await this.channels.stop(); await this.codex.stop?.(); }
     finally { this.releaseGroupWriter?.(); this.releaseGroupWriter = undefined; }
     this.logger.info("bridge stopped", { channels: this.channels.ids().join(",") });
   }
@@ -586,7 +610,7 @@ export class Bridge {
       if (this.groupAccess.isSenderBlocked(message)) return;
     }
     message = this.enrichMessageFromRouteHistory(message);
-    const text = message.text?.trim() ?? "";
+    let text = message.text?.trim() ?? "";
     const command = text ? parseCommand(text) : undefined;
     let attachments = classifyInboundAttachments(message.attachments);
     const hasInboundMedia = attachments.usable.length > 0 || attachments.failed.length > 0 || attachments.unsupported.length > 0;
@@ -627,6 +651,17 @@ export class Bridge {
     if (hasInboundMedia && text && !command?.isCommand &&
         (this.sessionFlow.hasSessionCwdSelection(message.routeKey) || this.sessionFlow.hasSessionSelection(message.routeKey))) {
       await this.delivery.sendText(target, "正在选择会话，图文未发送，也没有切换。请先选好会话，或发 /cancel 退出后重发图文。");
+      return;
+    }
+    if (this.reminders && !hasInboundMedia && text && (!command?.isCommand || command.name === "timer" || command.name === "status")) {
+      try { this.reminders.capture(message); }
+      catch { this.logger.warn("无法核对定时任务的账号或记录。"); }
+    }
+    if (command?.name === "timer") {
+      const answer = hasInboundMedia ? "请单独发送 /timer，附件未处理。"
+        : this.reminders ? await this.reminders.command(message,command.args)
+        : "定时服务未启用。请使用支持 node:sqlite 的 Node.js 和 Codex app-server 启动。";
+      await this.delivery.sendFinal(target,answer);
       return;
     }
     if (command?.name === "retry") {
@@ -714,6 +749,19 @@ export class Bridge {
       await this.sessionFlow.handleSessionSelectionReply(message, target, text);
       return;
     }
+    if (this.reminders && !hasInboundMedia && !this.pendingMedia.count(message.routeKey)) {
+      const binding = this.state.getBinding(message.routeKey);
+      const separate = this.routeQueue.isRouteBusy(message.routeKey) ||
+        (binding ? !this.codex.hasReminderTool?.(binding.sessionId) :
+          this.sessionFlow.shouldAskBeforeBindingSession(message) || this.sessionFlow.shouldConsumePendingInitialRouteBinding(message));
+      const result = await this.reminders.route(message,separate);
+      if (this.stopping) return;
+      if (result?.text) {
+        await this.delivery.sendFinal(target,result.text);
+        if (!result.remaining) return;
+        text = result.remaining;
+      }
+    }
     if (this.sessionFlow.shouldAskBeforeBindingSession(message)) {
       await this.routeQueue.enqueuePrompt(message, target, textWithQuotedMessage(message, text));
       return;
@@ -724,7 +772,10 @@ export class Bridge {
       ? "supplement"
       : "say";
     const input = withGroupConversationPromptPrefix(message, rawInput, groupPrefixMode);
-    if (await this.routeSteering.tryEnqueue(message, target, input)) return;
+    if (await this.routeSteering.tryEnqueue(message, target, input)) {
+      this.reminders?.steering(message.routeKey);
+      return;
+    }
     await this.routeQueue.enqueuePrompt(message, target, input);
   }
 

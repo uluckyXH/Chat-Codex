@@ -203,6 +203,18 @@ export class AppServerCodexAdapter implements CodexAdapter {
     await this.rpc.stop();
   }
 
+  private async reminderWorkConfig(cwd: string) {
+    // Empty tables merge with inherited configuration. Explicitly switch each
+    // inherited server off, then check the effective inventory before any input.
+    const {config} = await this.request<{config:Record<string,unknown>}>("config/read",{cwd,excludeOrigins:true});
+    const servers = Object.keys(objectValue(config.mcp_servers ?? config.mcpServers));
+    return {
+      mcp_servers:Object.fromEntries(servers.map(name=>[name,{enabled:false}])),
+      "features.apps":false, "features.plugins":false, "features.hooks":false,
+      "features.multi_agent":false, "features.multi_agent_v2":false,
+    };
+  }
+
   async startSession(input: StartSessionInput): Promise<CodexSession> {
     await this.ensureStarted();
     const modelPolicy = cloneModelPolicy(this.defaultModelPolicy);
@@ -215,7 +227,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
         "Route this message. Use manage_reminder only for actual scheduling requests. For ordinary chat return pass. Ask for missing details if necessary. Never claim an unsaved change."} : {}),
       ...(isolated ? {isolatedDynamicTools:true, environments:[], baseInstructions:"",
         dynamicTools:this.registerReminders ? [reminderTool] : []} : {}),
-      ...(role === "work" ? {config: {mcp_servers:{}, "features.apps":false}} : {}),
+      ...(role === "work" ? {config:await this.reminderWorkConfig(input.cwd)} : {}),
       model: modelPolicy.model,
       serviceTier: modelPolicy.serviceTier,
       cwd: input.cwd,
@@ -232,6 +244,25 @@ export class AppServerCodexAdapter implements CodexAdapter {
     const threadId = stringValue(thread.id);
     if (!threadId) throw new Error("Codex 未返回新会话 ID，请先核实会话列表。");
     if (this.registerReminders) this.reminderThreads.set(threadId,this.rpc.generation);
+    if (role === "work") {
+      const sandbox = objectValue(response.sandbox);
+      if (sandbox.type !== "readOnly" || sandbox.networkAccess !== false || response.approvalPolicy !== "on-request") {
+        throw new Error("无法确认定时检查的只读环境。");
+      }
+      const cursors = new Set<string>();
+      let cursor: string | undefined;
+      do {
+        const inventory = await this.request<{data:{runtimeStatus?:string;tools?:unknown}[];nextCursor?:string}>(
+          "mcpServerStatus/list",{threadId,detail:"toolsAndAuthOnly",limit:100,cursor});
+        if (!Array.isArray(inventory.data) || inventory.data.some(item=>
+          item.runtimeStatus !== "disabled" || Object.keys(objectValue(item.tools)).length > 0)) {
+          throw new Error("无法确认定时检查的工具范围。");
+        }
+        cursor = inventory.nextCursor;
+        if (cursor && cursors.has(cursor)) throw new Error("定时检查工具列表分页异常。");
+        if (cursor) cursors.add(cursor);
+      } while (cursor);
+    }
     const cwd = stringValue(response.cwd) ?? stringValue(thread.cwd) ?? input.cwd;
     const session: CodexSession = {
       id: threadId,

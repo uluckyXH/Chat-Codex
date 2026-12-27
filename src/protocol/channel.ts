@@ -107,6 +107,7 @@ export interface ChannelApprovalAction {
 export type QuestionCardStatus = "submitted" | "expired" | "unknown" | "skipped" | "partial" | "draft";
 
 export interface ChannelQuestion {
+  beforeSend?(): void;
   ref: string;
   blocking: boolean;
   context?: string;
@@ -127,6 +128,7 @@ export interface ChannelPanel {
 }
 
 export interface ChannelControls {
+  beforeSend?(): void;
   panel?: ChannelPanel;
   title: string;
   body: string;

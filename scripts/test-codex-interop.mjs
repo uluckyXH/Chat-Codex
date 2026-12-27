@@ -71,6 +71,10 @@ const server = http.createServer(async (req, res) => {
       arguments: JSON.stringify({ questions: asyncSheets[scenario]?.questions ?? questions }),
     };
   }
+  if (scenario === "timer-create" && n === 1) {
+    item = {type:"function_call",call_id:"create-real",name:"manage_reminder",
+      arguments:JSON.stringify({action:"create",kind:"after",seconds:180,instruction:"准备开会"})};
+  }
   if (n === 1 && ["reminder-route","reminder-main"].includes(scenario)) {
     item = {type:"function_call",call_id:"scheduler",name:"manage_reminder",arguments:JSON.stringify({action:"list"})};
   }
@@ -191,6 +195,63 @@ async function writerHandoff(session) {
   }
 }
 
+async function scheduledWeixin() {
+  const file = path.join(root,"reminders.sqlite");
+  const stateDir = path.join(root,"weixin");
+  const stateRoot = path.join(root,"bridge");
+  const sent = [];
+  const account = {accountId:"bot",token:"fixture",savedAt:"login",baseUrl:"https://example.invalid"};
+  const inbound = weixinMessageToChannelMessage("weixin-fixture","bot",{
+    message_id:"100",from_user_id:"peer",context_token:"test_weixin_context",
+    item_list:[{type:1,text_item:{text:"记得三分钟后叫我开会"}}],
+  });
+  let clock = Date.now();
+  function open() {
+    const channel = new WeixinAdapter({id:"weixin-fixture",accountId:"bot",pollOnStart:false,stateDir,
+      store:{loadAccount:()=>account,getDefaultAccount:()=>account,rootDir:stateDir},
+      outboundMinIntervalMs:0,
+      apiOptions:{fetch:async(url,init)=>{
+        if (String(url).endsWith("/sendmessage")) sent.push(JSON.parse(init.body).msg);
+        return Response.json({ret:0,message_id:"999",typing_ticket:"fixture"});
+      }}});
+    const state = new FileStateStore({rootDir:stateRoot});
+    if (!state.getTrustedRoute(inbound.routeKey)) {
+      const at = new Date(clock).toISOString();
+      state.trustRoute({routeKey:inbound.routeKey,channelId:channel.id,accountId:"bot",conversationKind:"direct",
+        conversationId:"peer",trustedAt:at,trustedBySenderId:"peer",trustMethod:"pairing_code",createdAt:at,updatedAt:at});
+    }
+    return new Bridge({state,codex:adapter(),channel,cwd,routeTrustMode:"real_channels",
+      reminders:{file,now:()=>clock,zone:"Asia/Shanghai"}});
+  }
+  reset("timer-create");
+  const first = open();
+  try {
+    await first.start();
+    await first.handleMessage(inbound);
+    await until(()=>sent.length>0,"timer receipt");
+    await first.waitForIdle();
+    assert.equal(sent.length,1);
+    assert.match(sent[0].item_list[0].text_item.text,/已设置/);
+    assert.equal(first.reminderOverview().length,1);
+  } finally { await first.stop(); }
+  clock+=180_000;
+  reset("timer-fired");
+  const second = open();
+  try {
+    await second.start();
+    await until(()=>sent.length===2,"scheduled result");
+    assert.equal(sent[1].item_list[0].text_item.text,"done-timer-fired");
+    assert.equal(sent[1].to_user_id,"peer");
+    assert.equal(sent[1].context_token,"test_weixin_context");
+    assert.equal(sent[1].run_id,undefined);
+    assert.equal(counter,1);
+    assert.ok(bodies[0].includes("This is a scheduled task."));
+    assert.ok(bodies[0].includes("准备开会"));
+    assert.doesNotMatch(bodies[0],/test_weixin_context|manage_reminder/);
+    console.log("weixin scheduled ok · tool → restart → new Codex turn → captured sendmessage");
+  } finally { await second.stop(); }
+}
+
 async function weixinCommentary(mode) {
   reset("summaries");
   // Send the real CLI a reasoning summary, three commentary items and an
@@ -307,6 +368,11 @@ stream_max_retries = 0
   );
   for (const role of ["route","main","reminder","work"]) {
     reset("reminder-"+role);
+    const configPath = path.join(home,"config.toml");
+    const original = fs.readFileSync(configPath);
+    if (role === "work") {
+      fs.appendFileSync(configPath,'\n[mcp_servers.test_chat_sender]\ncommand = "nonexistent-fixture"\n');
+    }
     const host = adapter();
     const client = role === "main" ? host : host.reminderClient(role);
     const management = role === "route" || role === "main";
@@ -330,8 +396,11 @@ stream_max_retries = 0
       assert.ok(bodies[0].includes("This is a scheduled task."));
       if (role === "reminder") assert.equal(JSON.parse(bodies[0]).tools?.length ?? 0,0);
     }
+    if (role === "work") fs.writeFileSync(configPath,original);
+    assert.ok(!bodies.some(body=>body.includes("test_chat_sender")));
     console.log(scenario,"ok",counter,"local requests");
   }
+  await scheduledWeixin();
   let session;
   for (const name of ["cold", "resume"]) {
     reset(name);

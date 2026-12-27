@@ -36,7 +36,8 @@ export class BridgeGroupController {
         "/name 名称  登记后即可发任务",
         "/whoami  查看身份    /help  查看帮助",
         "/q  重看待答问题，或在原卡片上提交",
-        "本群成员共享会话和附件。"),
+        "本群成员共享会话和附件。",
+        admin && "/timer  管理群提醒，确认后向全群发送"),
       section("审批", this.access.canApprove(message).allowed
         ? "点击对应审批卡片，或按提示发 /ok 编号、/no 编号"
         : "当前审批仅超管和管理员可处理。"),

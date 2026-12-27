@@ -318,6 +318,11 @@ export class FileStateStore extends MemoryStateStore {
     this.persistRoutes();
   }
 
+  /** Authorization for detached deliveries must also see revocations by another process. */
+  currentPairing(routeKey: string) {
+    return loadTrustedRoutes(this.trustedRoutesPath).get(routeKey);
+  }
+
   override trustRoute(record: TrustedRouteRecord): TrustedRouteRecord {
     const trusted = super.trustRoute(record);
     this.persistedTrustedRoutes.set(trusted.routeKey, trusted);
