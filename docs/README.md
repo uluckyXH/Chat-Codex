@@ -2,6 +2,12 @@
 
 这个目录存放 Chat-Codex 的设计和执行依据。后续开发时先读本文档，再进入具体需求或技术设计。
 
+## 2026-12-14 · 一句话提醒与定时任务
+
+[设计与分批计划](2026-12-14-natural-language-reminders.zh-CN.md) · [微信和飞书交互预览](prototypes/reminders.zh-CN.html) · [源码与协议核验](../reports/tests/2026-12-14-reminder-feasibility.md)
+
+设计阶段，尚未接入运行代码。私聊里一句话设置相对时间、固定时间或每周提醒。到点直接发给原聊天，只有需要工作时才运行 Codex。飞书可以主动新发消息，微信采用尽力投递、未确认记录和回聊补达。
+
 ## 2026-12-14 · 渠道适配与交互改进
 
 [微信、飞书与 Codex CLI 0.180 适配计划](2026-12-14-channel-adaptation-plan.zh-CN.md)已在主分支实现。[分批提交及最终验证](../reports/tests/2026-12-14-channel-implementation.md)列出 36 组场景的实施结果、912 项回归和真机验收范围。每批改动都按[所有交互的简化标准](2026-12-14-channel-adaptation-plan.zh-CN.md#所有交互的简化标准)验收。[手机端引导示例](2026-12-14-channel-adaptation-plan.zh-CN.md#用户看到的引导)说明数字与换行答题、跳过附件、逐题重看和审批异常。微信维持协议 `2.4.10`。
@@ -94,8 +100,7 @@
 - `channel-delivery-policy.zh-CN.md`
   中文渠道投递策略设计。说明 `ChannelDeliveryPolicy` 如何按渠道控制 task-start、progress、`/progress` 和 refresh 命令，避免 Bridge Core 写具体平台分支。
 
-- `scheduled-task-channel-delivery-design.zh-CN.md`
-  定时任务与精准渠道投递设计草案。区分 Codex App 原生 Scheduled tasks 与 app-server 边界，设计以动态工具触发、Chat-Codex 中间件持久化、route/session 精确绑定的多渠道定时任务；覆盖一次性/周期规则、task session 隔离、run-scoped 审批/输入路由、前台并发优先、`/timer` 编号详情、TUI 管理、重启恢复、精准投递，以及“调度核心 -> Codex 适配 -> 渠道 -> 命令/TUI”的完整开发计划。
+- [定时任务与精准渠道投递旧稿](scheduled-task-channel-delivery-design.zh-CN.md)保留原有的任务隔离与路由设计。当前方案见[一句话设置提醒与定时任务](2026-12-14-natural-language-reminders.zh-CN.md)。
 
 - `weixin-plugin-2.4.6-upgrade-assessment.zh-CN.md`
   微信插件 2.4.6 升级兼容性评估。说明本项目不直接依赖 OpenClaw 微信插件，盘点 2.4.4–2.4.6 的实际差异、当前已覆盖能力、必须适配的可中断长轮询、建议采用的服务端轮询超时，以及明确不纳入本轮的 OpenClaw 宿主和微信 progress 能力。

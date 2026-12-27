@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Chat-Codex · 一句话提醒</title>
+<style>
+:root{color-scheme:light;--ink:#172f2a;--sub:#50635b;--green:#145943;--border:#d9e0d7;font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:#f5f6f1}
+*{box-sizing:border-box}body{margin:0}button{font:inherit;color:inherit;border:0;background:transparent;cursor:pointer;border-radius:10px;transition:background-color .14s}button:focus-visible{outline:3px solid #d57931;outline-offset:3px}button:hover{background:#e0e9de}
+main{max-width:1060px;margin:auto;padding:26px 30px 35px}header,nav,.line,.top,.sim{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{border-bottom:1px solid var(--border);padding-bottom:20px}.brand{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:730;letter-spacing:-.5px}.brand svg{background:#194e3d;border-radius:10px;padding:7px}
+.tag{font-size:12px;letter-spacing:1px;font-weight:600;background:#e4eadf;color:#395847;padding:6px 11px;border-radius:20px}
+.grid{display:grid;grid-template-columns:minmax(0,.94fr) minmax(0,1.06fr);gap:56px;margin:36px 0 24px}
+h1{font-size:clamp(30px,4vw,44px);font-weight:720;letter-spacing:-1.8px;margin:6px 0 10px}p{margin:0;line-height:1.7;color:var(--sub);font-size:14px}
+#examples{display:grid;gap:7px;margin:25px 0 14px}.case{display:grid;grid-template-columns:30px 1fr 17px;align-items:center;text-align:left;column-gap:10px;padding:11px 12px;border:1px solid transparent;border-radius:12px;min-height:64px}.case span{grid-row:1/3;font:13px ui-monospace,monospace;color:#75867f}.case strong{font-size:15px;font-weight:600}.case small{font-size:12px;color:#66746c;padding-bottom:3px}.case b{grid-row:1/3;grid-column:3;font-size:18px;font-weight:400}
+.case[aria-pressed=true]{color:white;background:#184d3f;border-color:#184d3f;box-shadow:0 4px 9px #184d3f15}.case[aria-pressed=true] span,.case[aria-pressed=true] small{color:#c0e7d2}
+section{min-width:0}nav{padding:5px;gap:4px;background:#e6ebe3;border-radius:13px}nav button{padding:8px;flex:1;font-size:14px;font-weight:600}nav button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #183b301a}
+.panel{margin-top:13px;background:white;border:1px solid #d9dfd6;border-radius:20px;overflow:hidden;box-shadow:0 12px 40px #1f47320b}
+.top{padding:15px 18px;font-size:14px;font-weight:650}.time{font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}.top button{font-weight:500;color:var(--green);font-size:13px;padding:5px}
+#chat{display:flex;flex-direction:column;gap:14px;min-height:292px;padding:20px 16px;background:#eff1ed;border-block:1px solid #e5e9e3}#chat.lark{background:#f3f6fb}
+.bubble{font-size:15px;line-height:1.65;white-space:pre-line;max-width:94%;padding:11px 14px;background:white;border-radius:4px 14px 14px;color:#20322d;align-self:start;overflow-wrap:anywhere}.mine{background:#baeead;border-radius:14px 4px 14px 14px;align-self:end}.lark .mine{background:#d9e8ff}.lark .card{width:100%;padding:0;overflow:hidden;border:1px solid #dbe3f1;border-radius:12px}.card h2{font-size:15px;margin:0;background:#e4efff;color:#1d55a1;padding:11px 15px}.card p{padding:11px 15px;color:#213952;font-size:15px}.card footer{display:flex;padding:0 12px 11px;gap:6px;flex-wrap:wrap}.card button,.quick button{font-size:13px;border:1px solid #cbdbef;color:#195598;padding:6px 9px;background:white}.card button:hover{background:#f4f8ff}
+.stamp{font-size:12px;color:#5a6962;text-align:center;align-self:center}.quick{display:flex;gap:7px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--sub)}.quick button{color:#1a5c42;border-color:#bcd2c0}.quick button:hover{background:#edf8ef}
+.sim{flex-wrap:wrap;padding:14px 16px}.sim button{font-size:14px;flex-grow:1;padding:10px 12px;border:1px solid var(--border)}.sim .primary{background:#205d48;color:white;border-color:#205d48}.sim .primary:hover{background:#143d30}.sim:empty{display:none}
+#note{margin:14px 0 0;border-left:3px solid #c08b53;padding:0 12px;font-size:13px}.small{font-size:12px;line-height:1.65;color:var(--sub)}.bottom{border-top:1px solid var(--border);padding-top:16px}
+@media(max-width:800px){main{padding:18px}.grid{grid-template-columns:1fr;gap:15px;margin-top:20px}#examples{display:flex;overflow:auto;gap:5px;padding:4px 2px;scrollbar-width:thin;margin:13px 0 4px}.case{display:block;min-height:39px;min-width:max-content;padding:7px 11px;border-color:var(--border)}.case span,.case strong,.case b{display:none}.case small{font-size:14px;font-weight:550;color:var(--ink)}.case[aria-pressed=true] small{color:white}#chat{min-height:235px;padding:16px 12px}.bubble{font-size:14px}.time{font-size:11px}.top{padding:11px}.header{padding-bottom:12px}}
+@media(max-width:800px){#examples{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:3px 0;overflow:visible}.case{min-width:0;padding:6px;text-align:center}.case small{font-size:13px}.sim{gap:6px}.sim button{padding:9px 6px;font-size:13px}.panel{border-radius:15px}.top{gap:5px}.tag{letter-spacing:0}.brand{font-size:16px}}
+</style>
+<main>
+<header><div class="brand"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8.5"/><path d="M12 8v5l3 2M3 5l3-3m12 0 3 3"/></svg>Chat-Codex</div><span class="tag">离线交互预览</span></header>
+<div class="grid">
+<section><h1>一句话，定好提醒。</h1>
+<p>选个例子，快进到提醒时间。切换渠道可重看同一示例。</p>
+<div id="examples" role="group" aria-label="示例"></div>
+<p class="small">模拟时间固定为 12 月 14 日周一 14:20（北京时间）。</p>
+</section>
+<section>
+<nav aria-label="预览渠道"><button id="wx">微信私聊</button><button id="fs">飞书私聊</button></nav>
+<div class="panel">
+<div class="top"><span>Chat-Codex</span><span id="clock" class="time"></span><button id="reset">↺ 重看</button></div>
+<div id="chat" aria-live="polite"></div>
+<div id="controls" class="sim"></div>
+</div>
+<p id="note"></p>
+</section></div>
+<p class="small bottom">本页只演示预设场景。所有按钮均在本地切换示例，不联网、不创建真实任务，也不会发送任何消息。</p>
+</main>
+<script>
+"use strict";
+const cases = [
+ ["三分钟后","三分钟后提醒我喝水","喝水","今天 14:23","12/14 14:23","14:33"],
+ ["几个小时后","过两个半小时叫我收衣服","收衣服","今天 16:50","12/14 16:50","17:00"],
+ ["固定时间","明天上午九点提醒我交发票","交发票","明天 09:00","12/15 09:00","09:10"],
+ ["每周二","每周二下午三点提醒我发周报","发周报","每周二 15:00","12/15 15:00","15:10"],
+ ["少了时间","每周二提醒我发周报","发周报","每周二 15:00","12/15 15:00","15:10"],
+ ["到点执行","每周二上午九点帮我检查构建，失败再提醒我","检查构建","每周二 09:00","12/15 09:00","09:10"]
+];
+const byId=id=>document.getElementById(id);
+let index=0, lark=false;
+const chat=byId("chat"), controls=byId("controls");
+function element(parent,tag,text,cls=""){
+ const n=document.createElement(tag);n.className=cls;n.textContent=text;parent.append(n);return n;
+}
+function action(parent,text,fn,cls=""){
+ const b=element(parent,"button",text,cls);b.type="button";b.onclick=fn;return b;
+}
+function choose(i){
+ index=i;document.querySelectorAll(".case").forEach((b,k)=>b.setAttribute("aria-pressed",String(i===k)));render("start");
+}
+cases.forEach(([kind,text],i)=>{
+ const b=action(byId("examples"),"",()=>choose(i),"case");
+ element(b,"span","0"+(i+1));element(b,"small",kind);element(b,"strong",text);element(b,"b","→");
+});
+byId("wx").onclick=()=>{lark=false;choose(index)};
+byId("fs").onclick=()=>{lark=true;choose(index)};
+byId("reset").onclick=()=>choose(index);
+function render(stage) {
+ const [,text,content,when,due,snooze]=cases[index], weekly=index>=3, execution=index===5;
+ if(stage==="start")stage=index===4?"ask":execution?"confirm":"saved";
+ chat.classList.toggle("lark",lark);chat.replaceChildren();controls.replaceChildren();
+ byId("wx").setAttribute("aria-pressed",String(!lark));byId("fs").setAttribute("aria-pressed",String(lark));
+ const me=t=>element(chat,"div",t,"bubble mine");
+ const msg=(title,body,items=[])=>{
+  if(!lark){
+   element(chat,"div","【Chat-Codex · "+title+"】\n"+body,"bubble");
+   if(items.length){const line=element(chat,"div","模拟回复","quick");for(const [label,next] of items)action(line,label,()=>render(next))}
+  }else{
+   const card=element(chat,"div","","bubble card");element(card,"h2",title);element(card,"p",body);
+   if(items.length){const line=element(card,"footer","");for(const [label,next] of items)action(line,label,()=>render(next))}
+  }
+ };
+ const sim=(label,next,primary=false)=>action(controls,label,()=>render(next),primary?"primary":"");
+ const note=t=>byId("note").textContent=t;
+ byId("clock").textContent=["start","ask","confirm","saved","cancel"].includes(stage)?"12/14 14:20":stage==="later"?due.slice(0,6)+snooze:due;
+ me(text);
+ if(stage==="ask"){
+  msg("还差一个时间","每周二几点提醒你发周报？\n直接回时间，例如 15:00。",[["15:00","saved"],["算了","cancel"]]);
+  return note("只问缺少的时间。此时还没有创建提醒，不需要把整句话再发一遍。");
+ }
+ if(stage==="confirm"){
+  msg("待确认 · 尚未启用",when+" · 项目示例\n请 Codex 只读检查构建，失败才通知。无法完成检查也会告诉你。",[[lark?"确认启用":"确认任务","saved"],["算了","cancel"]]);
+  return note("这是一次定时执行。先展示工作目录、权限和通知条件，确认后才允许运行。");
+ }
+ if(stage==="cancel"){
+  const saved=!execution&&index!==4;
+  if(!lark)me(saved?"取消"+content+"的提醒":"算了");
+  msg(saved?"已取消":"未创建",saved?"已取消「"+content+"」提醒。":"没有启用这项计划。");
+  return note("取消只影响你选中的这一项。没有执行命令，也没有停止当前 Codex 任务。");
+ }
+ if(!lark&&index===4)me("下午三点");
+ if(!lark&&execution)me("确认任务");
+ if(stage==="saved"){
+  msg(execution?"已启用定时检查":"已设置提醒",when+" · "+content+(weekly?"\n下次 "+due:"")+(lark?"":"\n微信可能延迟，发「我的提醒」可查记录。"),
+      [[execution||index===4?"暂停":lark?"取消提醒":"取消"+content+"的提醒",execution||index===4?"pause":"cancel"]]);
+  sim(execution?"模拟检查失败":"模拟到点","due",true);
+  if(!lark&&!execution){sim("模拟微信拒收","blocked");sim("模拟回执不明","unknown")}
+  return note(execution?"确认后才启用，默认在独立会话运行。":lark?"到点在原聊天主动新发一张卡片。":"第一条是保存回执。到点才尝试发提醒。微信长时间无互动时可能无法主动送达。");
+ }
+ if(stage==="pause"){
+  byId("clock").textContent="12/14 14:20";
+  msg("已暂停",content+" · 之后不再自动触发。发「我的提醒」可恢复。");
+  return note("暂停保留规则，取消会结束这项计划。");
+ }
+ if(stage==="blocked"||stage==="unknown"){
+  element(chat,"div","到点后手机未收到可确认的提醒","stamp");
+  sim("模拟我发「我的提醒」","inbox-"+stage,true);
+  return note(stage==="blocked"?"模拟明确拒收。此时仅本机显示「待补达」。不能通过同一个失效通道通知你失败。":"模拟回执不明。消息可能已经到了，系统不会换一个编号反复重发。");
+ }
+ if(stage.startsWith("inbox-")){
+  me("我的提醒");msg("提醒记录",due+" · "+content+"\n"+(stage.endsWith("unknown")?"送达未确认，已停止自动重试。":"原提醒未送达，本次补给你。"));
+  return note("这里模拟用户重新发来消息后通道恢复。提醒记录与原来的聊天绑定。");
+ }
+ if(execution){
+  msg("构建检查失败","模拟结果 · 项目示例\n有 1 项构建未通过。下次 12/22 09:00。");
+  return note("这里展示失败通知。成功时保持安静，结果仍可查询。");
+ }
+ if(stage==="snooze"||stage==="later"){
+  if(stage==="snooze"){
+   if(!lark)me("十分钟后再提醒我");
+   msg("已延后","今天 "+snooze+" · "+content+(weekly?"\n下周二仍是 15:00。":""));
+   sim("快进十分钟","later",true);
+   return note("延后只影响本次，原周期不会漂移。");
+  }
+ }
+ if(stage==="done"){
+  msg("已处理",weekly?"下次 12/22 15:00 · 发周报":"这次提醒已结束。");
+  return note("普通提醒不需要回复。周期提醒按原计划继续。");
+ }
+ element(chat,"div",byId("clock").textContent+" · 模拟新消息","stamp");
+ msg("时间到了",content+(weekly?"\n下次 12/22 15:00":"")+
+     (!lark&&stage!=="later"?"\n需要延后就回「十分钟后再提醒我」。":""),
+     [...(stage==="later"?[]:[[lark?"延后 10 分钟":"十分钟后再提醒我","snooze"]]),...(lark?[["知道了","done"]]:[])]);
+ if(!lark)sim("再看创建提示","start");
+ note("纯提醒到点直接发消息，无需模型运行。真实送达取决于常驻服务、网络和渠道状态。");
+}
+choose(0);
+</script>
+</html>
