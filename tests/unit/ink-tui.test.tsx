@@ -1435,3 +1435,31 @@ test("TUI preserves every Weixin QR row or offers a complete fallback when too s
   assert.doesNotMatch(cleanFrame(view), /██/);
   view.unmount();
 });
+
+test("runtime reminder view fits narrow terminals, confirms mutations and returns to logs",async()=>{
+  const actions:string[]=[];
+  const view = render(<RuntimeLogView store={new RuntimeLogStore()} summary={{
+    title:"Chat-Codex 运行中",channels:["weixin-demo"],cwd:"/repo",
+    policy:{permissionMode:"approval"},routePolicy:"auto",
+    reminders:{
+      list:()=>[{id:"a",revision:2,title:"交周报🌦️".repeat(12),channel:"微信 · 个人",status:"active",
+        next:"2026-12-15 09:00 Asia/Shanghai",last:"送达待核实",retry:"run-1"}],
+      apply:(item,action)=>{actions.push(item.id+action);return "已安排补发";},
+    },
+  }} />);
+  await resize(view,42,15);
+  await press(view,"t");
+  assert.match(cleanFrame(view),/交周报/);
+  assertFits(view,42,15);
+  await press(view,"p");
+  assert.match(cleanFrame(view),/Enter 确认/);
+  await press(view,"\u001B");
+  assert.deepEqual(actions,[]);
+  await press(view,"f");
+  assert.match(cleanFrame(view),/可能重复/);
+  await press(view,"\r");
+  assert.deepEqual(actions,["aretry"]);
+  await press(view,"\u001B");
+  assert.match(cleanFrame(view),/实时/);
+  view.unmount();
+});

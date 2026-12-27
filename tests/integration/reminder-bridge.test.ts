@@ -87,7 +87,7 @@ async function fixture(t:TestContext,ask=false) {
     return channel.sentMessages.at(-1)?.text ?? "";
   };
   return {channel,model,send,state,file,routeKey,
-    overview:()=>bridge.reminderOverview()!,
+    overview:()=>bridge.reminderOverview()!,panel:()=>bridge.reminderPanel()!,
     async restart(delta=0){
       await bridge.stop();
       now += delta;
@@ -205,4 +205,17 @@ test("only a known refusal retries on the next trusted inbound, using the origin
   const db=new ReminderStore(f.file);
   try { assert.equal(db.recent(db.list()[0].id)[0].state,"sent"); } finally { db.close(); }
   assert.equal(f.model.roles.length,1);
+});
+
+test("local operator can pause/resume with the same revision checks as chat",async t=>{
+  const f=await fixture(t);
+  await f.send("喝水");
+  const panel=f.panel();
+  const first=panel.list()[0];
+  assert.equal(panel.apply(first,"pause"),"已暂停");
+  assert.match(panel.apply(first,"cancel"),/已变化/);
+  const paused=panel.list()[0];
+  assert.equal(panel.apply(paused,"resume"),"已恢复");
+  await f.restart(180000);
+  assert.deepEqual(f.model.roles,["reminder"]);
 });

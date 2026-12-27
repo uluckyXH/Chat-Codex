@@ -22,6 +22,7 @@ export interface RuntimeLogEntry {
 }
 
 export interface RuntimeLogSummary {
+  reminders?: import("../../reminders/service.js").ReminderPanel;
   title: string;
   channels: string[];
   cwd: string;

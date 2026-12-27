@@ -74,6 +74,7 @@ export async function startServeBridge(
       runtimeLogs.add("system", "退出", "按 Ctrl+C 停止服务。");
       await runRuntimeLogTui({
         title: `${chatCodexTitle()} 运行中`,
+        reminders:bridge.reminderPanel(),
         channels: adapters.map((adapter) => adapter.id),
         cwd: startup.cwd,
         policy: startup.policy,

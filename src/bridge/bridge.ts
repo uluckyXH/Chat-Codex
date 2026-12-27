@@ -108,6 +108,11 @@ export class Bridge {
   private readonly reminders?: ReminderService;
 
   reminderOverview() { return this.reminders?.overview(); }
+
+  reminderPanel(): import("../reminders/service.js").ReminderPanel | undefined {
+    const service = this.reminders;
+    if (service) return {list:()=>service.overview(),apply:(item,action)=>service.local(item,action)};
+  }
   private readonly channels: ChannelRegistry;
   private readonly codex: CodexAdapter;
   private readonly state: MemoryStateStore;

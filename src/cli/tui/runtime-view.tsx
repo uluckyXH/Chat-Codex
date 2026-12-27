@@ -6,6 +6,7 @@ import type { RuntimeLogEntry, RuntimeLogKind, RuntimeLogStore, RuntimeLogSummar
 import { Details } from "./details.js";
 import { displayWidth, padRight, plainText, truncate, wrapCells } from "./cells.js";
 import { Frame, Hints, Rule, THEME, formatPermission } from "./ui-components.js";
+import { ReminderView } from "./reminder-view.js";
 import { SearchBar, useSearch } from "./search.js";
 
 const groups = ["全部", "对话", "进度", "异常", "系统"];
@@ -70,6 +71,7 @@ function RuntimeDetails({ summary, help }: { summary: RuntimeLogSummary; help: b
         { title: "筛选与查找" },
         { label: "1–5 / Tab", value: "全部、对话、进度、异常、系统" },
         { label: "/", value: "搜索来源或正文，Enter 完成，Esc 清除" },
+        ...(summary.reminders ? [{label:"t",value:"查看定时任务和最近结果，暂停、恢复、取消或补发"}] : []),
         { label: "i", value: "查看渠道、工作目录、权限和 Codex CLI" },
         { title: "查看历史" },
         { label: "Space", value: "暂停或恢复显示，服务继续收发消息" },
@@ -109,7 +111,7 @@ export function RuntimeLogView({ summary, store, interactive = true }: {
   const [logs, setLogs] = useState(() => store.snapshot());
   const [paused, setPaused] = useState<PausedView>();
   const [group, setGroup] = useState(0);
-  const [panel, setPanel] = useState<"help" | "info">();
+  const [panel, setPanel] = useState<"help" | "info" | "reminders">();
   const search = useSearch();
   useEffect(() => {
     const update = () => setLogs(store.snapshot());
@@ -144,12 +146,14 @@ export function RuntimeLogView({ summary, store, interactive = true }: {
 
   const freeze = (offset: number): PausedView => ({ entries: logs, lastId: logs.at(-1)?.id ?? store.latestId, offset });
   useInput((input, key) => {
+    if (panel === "reminders") return;
     if (panel) {
       if (key.escape || key.return || input === "?" || input === "i" || input === "q") setPanel(undefined);
       return;
     }
     if (search.handle(input, key)) return;
-    if (input === "?" || input === "i") setPanel(input === "?" ? "help" : "info");
+    if (input === "t" && summary.reminders) setPanel("reminders");
+    else if (input === "?" || input === "i") setPanel(input === "?" ? "help" : "info");
     else if (key.tab || /^[1-5]$/.test(input)) {
       setGroup((value) => key.tab ? (value + (key.shift ? -1 : 1) + groups.length) % groups.length : Number(input) - 1);
       setPaused((prev) => prev && { ...prev, offset: 0 });
@@ -169,6 +173,7 @@ export function RuntimeLogView({ summary, store, interactive = true }: {
     }
   }, { isActive: interactive });
 
+  if (panel === "reminders" && summary.reminders) return <ReminderView panel={summary.reminders} close={()=>setPanel(undefined)} />;
   if (panel) return <RuntimeDetails summary={summary} help={panel === "help"} />;
   const version = summary.codexStatus?.version ?? "Codex CLI";
   const channels = summary.channels.join(" · ") || "无渠道";
@@ -178,7 +183,7 @@ export function RuntimeLogView({ summary, store, interactive = true }: {
   const remaining = width - displayWidth(compactSummary) - 7;
   const overview = remaining >= 12 ? `${compactSummary}   ·   ${truncate(summary.cwd, remaining, true)}` : truncate(compactSummary, width);
   const keys = search.editing ? ["Enter 完成", "Esc 清除", "Ctrl+C 停止服务"] : [
-    "Ctrl+C 停止服务", "/ 搜索", paused ? "End 实时" : "Space 暂停", "Tab 筛选", "i 详情", "? 帮助", "↑↓ 滚动", "c 清屏",
+    "Ctrl+C 停止服务", ...(summary.reminders ? ["t 定时任务"] : []), "/ 搜索", paused ? "End 实时" : "Space 暂停", "Tab 筛选", "i 详情", "? 帮助", "↑↓ 滚动", "c 清屏",
   ];
   return (
     <Box flexDirection="column">

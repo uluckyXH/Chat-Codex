@@ -13,7 +13,17 @@ import { ReminderEngine, resend } from "./engine.js";
 import { isolatedTurn } from "./execute.js";
 import { ScheduledInteractions, targetFor } from "./interactions.js";
 import { clockContext, type Actor, ReminderManager, requestKey, safeHint, nextLabel, states } from "./manager.js";
-import { ownerKey, ReminderStore, type Destination, type Run, type Result } from "./store.js";
+import { ownerKey, reference, ReminderStore, type Destination, type Run, type Result } from "./store.js";
+
+export type LocalAction = "pause" | "resume" | "cancel" | "retry";
+export interface LocalReminder {
+  id: string; revision: number; title: string; channel: string; status: string;
+  next: string; last: string; retry?: string; project?: string;
+}
+export interface ReminderPanel {
+  list(): LocalReminder[];
+  apply(item: LocalReminder, action: LocalAction): string;
+}
 
 export interface ReminderConfig {
   file: string;
@@ -302,11 +312,35 @@ export class ReminderService {
     return "定时任务  "+jobs.length+" 项生效"+(jobs[0] ? " · 下次 "+nextLabel(jobs[0]) : "")+" · /timer 查看";
   }
 
-  overview() {
+  local(item: LocalReminder, action: LocalAction) {
+    try {
+      const job = this.store.get(item.id);
+      requireInput(job && item.revision === job.revision && job.status !== "cancelled","任务已变化，请重新选择。");
+      if (action === "resume" || action === "retry") requireInput(this.authorize(job.destination),"账号、配对或管理权限已变化。");
+      if (action === "retry") {
+        this.store.atomic(()=>{
+          const run = this.store.recent(job.id,1)[0];
+          requireInput(run && run.id === item.retry,"结果已变化，请重新选择。");
+          resend(this.store,run,this.now(),true);
+        });
+      } else {
+        this.manager.manage({destination:job.destination,zone:job.zone,acceptedAt:this.now(),requestId:"local:"+reference(),
+          cwd:job.cwd ?? this.options.cwd,canManage:true},{id:job.id,revision:job.revision,action},true);
+      }
+      this.engine.wake();
+      return {pause:"已暂停",resume:"已恢复",cancel:"已取消",retry:"已安排补发"}[action];
+    } catch (e) { return safeHint(e); }
+  }
+
+  overview(): LocalReminder[] {
     if (this.lifetime.signal.aborted) return [];
     return this.store.list().filter(j=>j.status !== "cancelled").map(j=>{
       const run = this.store.recent(j.id,1)[0];
-      return {id:j.id,revision:j.revision,title:j.instruction,channel:j.destination.channelId,
+      const retry = run && (run.state === "failed" || run.state === "unknown") && run.page < run.pages.length &&
+        this.store.valid(run) ? run.id : undefined;
+      const route = this.options.state.getTrustedRoute(j.destination.routeKey);
+      const chat = route?.displayName || j.destination.conversationId;
+      return {id:j.id,revision:j.revision,title:j.instruction,channel:j.destination.channelId+" · "+chat,retry,project:j.cwd,
         status:j.status,next:nextLabel(j),last:run ? [states[run.state],run.note].filter(Boolean).join(" · ") : ""};
     });
   }
