@@ -352,3 +352,37 @@ test("privileged command rechecks authority after asynchronous busy/status looku
   assert.equal(f.codex.getRunPolicy(binding.sessionId).permissionMode, "approval");
   assert.match(f.channel.sentMessages.at(-1)!.text, /仅超级管理员/);
 });
+
+test("a Feishu group member steering an admin's turn cannot borrow their timer authority",async t=>{
+  let release!:()=>void;
+  const hold=new Promise<void>(r=>{release=r;});
+  let handle:import("../../src/codex/types.js").ReminderTurn|undefined;
+  let steered=false;
+  const turnId="group-steer";
+  class TimerModel extends MockCodexAdapter{
+    enableReminderTool(){}
+    hasReminderTool(){return true;}
+    override async getStatus(){return {type:"running" as const,turnId};}
+    async steer(){steered=true;}
+    override async *run(sessionId:string,_input:CodexPromptInput,options?:import("../../src/codex/types.js").CodexRunOptions):AsyncIterable<CodexEvent>{
+      yield {type:"turn.started",sessionId,turnId};
+      handle=options?.reminders;
+      await hold;
+      yield {type:"turn.completed",sessionId,turnId};
+    }
+  }
+  const f=await fixture(t,new TimerModel(),{steerDebounceMs:2,reminders:{file:":memory:"}});
+  Object.assign(f.channel,{reminderIdentity:()=>"fixture"});
+  try{
+    await f.emit("开始任务","ou_admin");
+    for(let i=0;i<100&&!handle;i++)await new Promise(r=>setTimeout(r,5));
+    assert.ok(handle?.invoke({action:"list"}).success);
+    await f.emit("补充","ou_member");
+    for(let i=0;i<100&&!steered;i++)await new Promise(r=>setTimeout(r,5));
+    assert.ok(steered);
+    assert.equal(handle!.invoke({action:"list"}).success,false);
+    assert.equal(handle!.invoke({action:"create",kind:"after",seconds:20,instruction:"unauthorized"}).success,false);
+  }finally{release();await f.bridge.waitForIdle();}
+  assert.equal(f.bridge.reminderOverview()!.length,0);
+  assert.equal(f.channel.sentMessages.filter(m=>m.text.includes("定时提示")).length,1);
+});

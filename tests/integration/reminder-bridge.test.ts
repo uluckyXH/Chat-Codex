@@ -120,6 +120,7 @@ async function fixture(t: TestContext, ask = false, logs?: RuntimeLogStore) {
     state,
     cwd: dir,
     progressMode: "silent" as const,
+    steerDebounceMs: 2,
     reminders: { file, now: () => now, zone: "Asia/Shanghai" },
     ...(ask ? { unboundRoutePolicy: "ask" as const } : {}),
   };
@@ -170,13 +171,15 @@ async function fixture(t: TestContext, ask = false, logs?: RuntimeLogStore) {
   };
 }
 
-test("a simple reminder keeps the Codex answer and the receipt, then fires once after restart", async (t) => {
+test("a simple reminder sends a receipt then a distinct Codex answer, and fires once after restart", async (t) => {
   const f = await fixture(t);
   const response = await f.send("过一小会记得叫我喝水", "request");
-  assert.match(response, /已设置.*\n喝水\n.*09:03/);
-  assert.match(response, /^⏰ 已设置，今天 09:03 提醒你喝水。\n\n【Chat-Codex · 已设置】/);
-  assert.equal(f.channel.sentMessages.filter((m) => m.text.includes("已设置")).length, 1);
-  assert.equal(response.match(/【Chat-Codex · 已设置】/g)?.length, 1);
+  assert.equal(response, "⏰ 已设置，今天 09:03 提醒你喝水。");
+  const messages = f.channel.sentMessages.filter((m) => m.text.includes("已设置"));
+  assert.equal(messages.length, 2);
+  assert.match(messages[0].text, /^【Chat-Codex · 已设置】\n喝水\n.*09:03/);
+  assert.doesNotMatch(messages[0].text, /⏰/);
+  assert.equal(messages[1].text, response);
   await f.send("重复入站", "request");
   assert.equal(f.model.calls.length, 1);
   assert.equal(f.overview().length, 1);
@@ -220,7 +223,8 @@ test("menu uses owner snapshots, rejects stale numbers, and project work require
     o.reminders!.invoke({ ...create, mode: "work" });
     return "检查项目需要你先确认。";
   };
-  assert.match(await f.send("三分钟后检查项目"), /尚未生效/);
+  assert.equal(await f.send("三分钟后检查项目"), "检查项目需要你先确认。");
+  assert.match(f.channel.sentMessages.at(-2)!.text, /尚未生效/);
   assert.equal(f.overview().length, 0);
   assert.match(await f.send("/timer confirm"), /已设置/);
   assert.match(await f.send("/timer"), /1\. 喝水/);
@@ -354,8 +358,11 @@ test("Feishu project confirmation is an owner-bound card, followed by a new sche
   const payload = factory.client.createPayloads[0].data;
   assert.equal(payload.msg_type, "interactive");
   const elements = JSON.parse(payload.content).body.elements;
-  assert.match(elements[0].text.content, /^确认后我会检查本次变更。\n\n/);
+  assert.doesNotMatch(elements[0].text.content, /确认后我会检查本次变更/);
   assert.match(elements[0].text.content, /尚未生效/);
+  const replies = factory.client.replyPayloads.filter((p) => p.data.content.includes("确认后我会检查本次变更"));
+  assert.equal(replies.length, 1);
+  assert.doesNotMatch(replies[0].data.content, /尚未生效/);
   const button = elements[1];
   assert.equal(button.text.content, "确认");
   const action = {
@@ -394,8 +401,47 @@ test("a change after a lookup also retains the answer without the compound flag"
     return "好的，这条提醒先暂停。";
   };
   const result = await f.send("暂停一下刚才那个");
-  assert.match(result, /^好的，这条提醒先暂停。\n\n【Chat-Codex · 已暂停】/);
+  assert.equal(result, "好的，这条提醒先暂停。");
+  assert.match(f.channel.sentMessages.at(-2)!.text, /^【Chat-Codex · 已暂停】/);
   assert.equal(f.overview()[0].status, "paused");
+});
+
+test("a committed change sends one receipt while Codex is still working, even after a tool retry", async (t) => {
+  const f = await fixture(t);
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  f.model.run = async function* (sessionId, _input, options): AsyncIterable<CodexEvent> {
+    const scope = { sessionId, turnId: "delayed" };
+    yield { ...scope, type: "turn.started" };
+    assert.ok(options?.reminders?.invoke(create).success);
+    assert.ok(options?.reminders?.invoke(create).success);
+    await hold;
+    yield { ...scope, type: "assistant.completed", text: "设置完了，继续处理的事情也做好了。" };
+    yield { ...scope, type: "turn.completed" };
+  };
+  const work = f.send("设置后继续处理");
+  try {
+    for (let i = 0; i < 100 && !f.channel.sentMessages.some((m) => m.text.includes("已设置")); i++) await wait(5);
+    assert.match(f.channel.sentMessages.at(-1)?.text ?? "", /^【Chat-Codex · 已设置】/);
+  } finally {
+    release();
+  }
+  assert.equal(await work, "设置完了，继续处理的事情也做好了。");
+  assert.equal(f.overview().length, 1);
+  assert.equal(f.channel.sentMessages.filter((m) => m.text.includes("已设置")).length, 1);
+});
+
+test("timer error and the model's explanation are distinct messages", async (t) => {
+  const f = await fixture(t);
+  f.model.step = (_, options) => {
+    assert.equal(options.reminders!.invoke({ ...create, seconds: -1 }).success, false);
+    return "需要你重新确认时间。";
+  };
+  assert.equal(await f.send("设置提醒"), "需要你重新确认时间。");
+  assert.match(f.channel.sentMessages.at(-2)!.text, /^【Chat-Codex · 定时提示】\n请提供有效的时长。/);
+  assert.equal(f.overview().length, 0);
 });
 
 test("an empty answer or verbatim receipt echo shows exactly one authoritative receipt", async (t) => {
@@ -408,6 +454,7 @@ test("an empty answer or verbatim receipt echo shows exactly one authoritative r
     };
     assert.equal(await f.send("叫我喝水"), receipt);
     assert.match(receipt, /【Chat-Codex · 已设置】/);
+    assert.equal(f.channel.sentMessages.filter((m) => m.text === receipt).length, 1);
     assert.equal(f.overview().length, 1);
   }
 });
@@ -421,9 +468,9 @@ test("a committed receipt survives a failed turn without presenting an unfinishe
     yield { ...ids, type: "assistant.delta", text: "未完成的回复" };
     yield { ...ids, type: "turn.failed", error: "fixture" };
   };
-  const receipt = await f.send("设置提醒");
-  assert.match(receipt, /^【Chat-Codex · 已设置】/);
-  assert.doesNotMatch(receipt, /未完成的回复/);
+  await f.send("设置提醒");
+  assert.equal(f.channel.sentMessages.filter((m) => m.text.startsWith("【Chat-Codex · 已设置】")).length, 1);
+  assert.ok(!f.channel.sentMessages.some((m) => m.text.includes("未完成的回复")));
   assert.equal(f.overview().length, 1);
 });
 
@@ -435,8 +482,8 @@ test("compound input keeps the unrelated answer, and model failure produces only
     return "普通问题的答案";
   };
   const text = await f.send("请帮我设置，还要回答问题");
-  assert.match(text, /已设置/);
-  assert.match(text, /普通问题的答案/);
+  assert.match(f.channel.sentMessages.at(-2)!.text, /已设置/);
+  assert.equal(text, "普通问题的答案");
   await f.restart(180000);
   const last = f.channel.sentMessages.at(-1)!;
   assert.match(last.text, /定时任务未完成/);
@@ -830,4 +877,95 @@ test("an ambiguous scheduled turn/start or an explicit interruption never sends 
     assert.match(f.overview()[0].last, timeout ? /提交结果待核实/ : /已中止/);
     assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 0);
   }
+});
+
+async function eventually(done: () => boolean) {
+  for (let i = 0; i < 200; i++) {
+    if (done()) return;
+    await wait(5);
+  }
+  assert.fail("expected bridge event did not arrive");
+}
+
+for (const native of [true, false]) {
+  test(`accepted supplement keeps the same user's ${native ? "native" : "CLI"} authorization and its own clock`, async (t) => {
+    const f = await fixture(t);
+    f.model.native = native;
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let handle: CodexRunOptions["reminders"];
+    let turns = 0;
+    let accepted: string | undefined;
+    const turnId = "supplement";
+    Object.assign(f.model, {
+      async getStatus() {
+        return { type: "running", turnId };
+      },
+      async steer(_id: string, _prompt: CodexPromptInput, id: string) {
+        accepted = id;
+      },
+    });
+    f.model.run = async function* (sessionId, _prompt, options): AsyncIterable<CodexEvent> {
+      turns++;
+      yield { type: "turn.started", sessionId, turnId };
+      handle = options?.reminders;
+      await hold;
+      yield { type: "assistant.completed", sessionId, turnId, text: "两件事已处理。" };
+      yield { type: "turn.completed", sessionId, turnId };
+    };
+    const foreground = f.send("第一件事", "msg-a");
+    try {
+      await eventually(() => !!handle);
+      const first = handle!.invoke;
+      f.advance(6000);
+      await f.channel.emitMessage({ senderId: "peer", conversationId: "peer", text: "15分钟后提醒我取件" });
+      await eventually(() => f.channel.sentMessages.some((m) => m.text.includes("已投递")));
+      assert.equal(accepted, turnId);
+      assert.match(first({ action: "context" }).text, /09:00:00/);
+      assert.match(handle!.invoke({ action: "context" }).text, /09:00:06/);
+      const change = { ...create, instruction: "取件", seconds: 900 };
+      for (const action of [change, { action: "context" }, { action: "list" }, change])
+        assert.equal(handle!.invoke(action).success, true);
+      await eventually(() => f.channel.sentMessages.some((m) => m.text.includes("已设置")));
+      assert.equal(f.channel.sentMessages.filter((m) => m.text.includes("已设置")).length, 1);
+      assert.equal(f.overview().length, 1);
+      assert.match(f.overview()[0].next, /09:15:06/);
+      assert.equal(turns, 1);
+    } finally {
+      release();
+      await foreground;
+    }
+    assert.equal(f.channel.sentMessages.at(-1)?.text, "两件事已处理。");
+  });
+}
+
+test("repeated tool failures alert immediately even in silent mode, without blocking a later success or the answer", async (t) => {
+  const f = await fixture(t);
+  let release!: () => void;
+  const hold = new Promise<void>((r) => {
+    release = r;
+  });
+  f.model.run = async function* (sessionId, _prompt, options): AsyncIterable<CodexEvent> {
+    const ids = { sessionId, turnId: "long-running" };
+    yield { ...ids, type: "turn.started" };
+    for (let i = 0; i < 4; i++) assert.equal(options!.reminders!.invoke({ ...create, seconds: -1 }).success, false);
+    await hold;
+    assert.ok(options!.reminders!.invoke(create).success);
+    yield { ...ids, type: "assistant.completed", text: "已纠正时间。" };
+    yield { ...ids, type: "turn.completed" };
+  };
+  const pending = f.send("设置一个提醒");
+  try {
+    await eventually(() => f.channel.sentMessages.some((m) => m.text.includes("定时提示")));
+    assert.equal(f.overview().length, 0);
+  } finally {
+    release();
+    await pending;
+  }
+  const texts = f.channel.sentMessages.map((m) => m.text);
+  assert.equal(texts.filter((m) => m.includes("定时提示")).length, 1);
+  assert.match(texts.at(-2)!, /已设置/);
+  assert.equal(texts.at(-1), "已纠正时间。");
 });

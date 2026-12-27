@@ -366,6 +366,7 @@ export class Bridge {
       hasRouteWorker: (routeKey) => this.routeQueue.hasWorker(routeKey),
     });
     this.routeSteering = new BridgeRouteSteering({
+      prepareTurn: (routeKey, sessionId, batch) => this.routeQueue.prepareSteer(routeKey, sessionId, batch),
       preparePrompt: (message, input) => this.prepareGroupPrompt(message, input, false),
       codex: this.codex,
       state: this.state,
@@ -791,10 +792,7 @@ export class Bridge {
       ? "supplement"
       : "say";
     const input = withGroupConversationPromptPrefix(message, rawInput, groupPrefixMode);
-    if (await this.routeSteering.tryEnqueue(message, target, input)) {
-      this.reminders?.steering(message.routeKey);
-      return;
-    }
+    if (await this.routeSteering.tryEnqueue(message, target, input)) return;
     await this.routeQueue.enqueuePrompt(message, target, input);
   }
 

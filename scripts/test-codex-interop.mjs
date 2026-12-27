@@ -272,8 +272,9 @@ async function legacyConversation() {
       if (phase === 2) reset("legacy-fired");
       await bridge.start();
       if (phase === 1) {
-        const receipt = await send("legacy-create", "三分钟后提醒我喝水");
-        assert.match(receipt, /^done-legacy-create\n\n【Chat-Codex · 已设置】/);
+        assert.equal(await send("legacy-create", "三分钟后提醒我喝水"), "done-legacy-create");
+        assert.match(channel.sentMessages.at(-2).text, /^【Chat-Codex · 已设置】/);
+        assert.doesNotMatch(channel.sentMessages.at(-2).text, /done-legacy-create/);
         assert.equal(bridge.reminderOverview().length, 1);
         assert.equal(await send("legacy-list", "我目前有哪些定时任务？"), "done-legacy-list");
         const output = JSON.parse(bodies[1]).input.filter(i=>i.type==="function_call_output").at(-1);
@@ -363,14 +364,19 @@ async function scheduledWeixin() {
     await first.handleMessage(inbound);
     await until(() => sent.length > 0, "timer receipt");
     await first.waitForIdle();
-    assert.equal(sent.length, 1);
-    assert.match(sent[0].item_list[0].text_item.text, /^done-timer-create\n\n【Chat-Codex · 已设置】/);
+    assert.equal(sent.length, 2);
+    assert.match(sent[0].item_list[0].text_item.text, /^【Chat-Codex · 已设置】/);
+    assert.doesNotMatch(sent[0].item_list[0].text_item.text, /done-timer-create/);
+    assert.equal(sent[1].item_list[0].text_item.text, "done-timer-create");
+    assert.notEqual(sent[0].client_id, sent[1].client_id);
+    assert.ok(sent.every((page) => page.to_user_id === "peer" && page.context_token === "test_weixin_context"));
     assert.equal(first.reminderOverview().length, 1);
   } finally {
     await first.stop();
   }
   const bound = new FileStateStore({ rootDir: stateRoot }).getBinding(inbound.routeKey)?.sessionId;
   assert.ok(bound);
+  sent.length = 0;
   clock += 180_000;
   reset("timer-fired");
   const logs = path.join(root, "timer-logs");
@@ -379,12 +385,12 @@ async function scheduledWeixin() {
   const second = open();
   try {
     await second.start();
-    await until(() => sent.length === 2, "scheduled result");
-    assert.equal(sent.length,2,"Weixin stays silent through scheduled commentary after restart");
-    assert.equal(sent[1].item_list[0].text_item.text, "done-timer-fired");
-    assert.equal(sent[1].to_user_id, "peer");
-    assert.equal(sent[1].context_token, "test_weixin_context");
-    assert.equal(sent[1].run_id, undefined);
+    await until(() => sent.length > 0, "scheduled result");
+    assert.equal(sent.length, 1, "Weixin stays silent through scheduled commentary after restart");
+    assert.equal(sent[0].item_list[0].text_item.text, "done-timer-fired");
+    assert.equal(sent[0].to_user_id, "peer");
+    assert.equal(sent[0].context_token, "test_weixin_context");
+    assert.equal(sent[0].run_id, undefined);
     assert.equal(counter, 1);
     assert.ok(bodies[0].includes("This is a scheduled task."));
     assert.ok(bodies[0].includes("准备开会"));
@@ -397,7 +403,7 @@ async function scheduledWeixin() {
       fs.readFileSync(path.join(privateDir, file), "utf8").trim().split("\n").map((line) => JSON.parse(line)));
     assert.deepEqual(messages.map(({ event, text }) => [event, text]), [
       ["reminder.input", prompt],
-      ["delivery.attempt", sent[1].item_list[0].text_item.text],
+      ["delivery.attempt", sent[0].item_list[0].text_item.text],
     ]);
     assert.doesNotMatch(JSON.stringify(messages), /test_weixin_context|记得三分钟后叫我开会|done-timer-create/);
     const db = new ReminderStore(file);

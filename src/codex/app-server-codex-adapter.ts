@@ -928,6 +928,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
       if (entry && params.threadId === entry.session && item.type === "commandExecution" && id) {
         if (notification.method === "item/completed") this.timerHost.finishCall(entry.session, id);
         else if (!entry.signal?.aborted && this.reminderCapability(entry.session) === "cli") {
+          const invoke = entry.handle.invoke;
           this.timerHost.open(entry.session, turnId, id, stringValue(item.command) ?? "", (args) => {
             if (
               entry.signal?.aborted ||
@@ -936,7 +937,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
               this.reminderCapability(entry.session) !== "cli"
             )
               return { success: false, text: "工具请求已失效。" };
-            return entry.handle.invoke(args);
+            return invoke(args);
           });
         }
       }

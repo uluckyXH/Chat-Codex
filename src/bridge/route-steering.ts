@@ -12,6 +12,10 @@ import {
 import type { BridgeDelivery } from "./delivery.js";
 
 export interface BridgeRouteSteeringOptions {
+  prepareTurn?(routeKey: string, sessionId: string, batch: QueuedSteer[]): {
+    turnId: string;
+    accepted(): void;
+  } | undefined;
   preparePrompt?(message: ChannelMessage, input: CodexPromptInput): CodexPromptInput | undefined;
   codex: CodexAdapter;
   state: MemoryStateStore;
@@ -25,6 +29,7 @@ export interface BridgeRouteSteeringOptions {
 }
 
 export class BridgeRouteSteering {
+  private readonly prepareTurn?: BridgeRouteSteeringOptions["prepareTurn"];
   private readonly preparePrompt?: BridgeRouteSteeringOptions["preparePrompt"];
   private readonly codex: CodexAdapter;
   private readonly state: MemoryStateStore;
@@ -38,6 +43,7 @@ export class BridgeRouteSteering {
   private readonly states = new Map<string, RouteSteerState>();
 
   constructor(options: BridgeRouteSteeringOptions) {
+    this.prepareTurn = options.prepareTurn;
     this.codex = options.codex;
     this.preparePrompt = options.preparePrompt;
     this.state = options.state;
@@ -189,7 +195,9 @@ export class BridgeRouteSteering {
       return input === undefined ? [] : [{ ...item, input }];
     });
     if (!batch.length) return;
-    await steer(binding.sessionId, composeSteerBatchInput(batch));
+    const turn = this.prepareTurn?.(routeKey, binding.sessionId, batch);
+    await steer(binding.sessionId, composeSteerBatchInput(batch), turn?.turnId);
+    turn?.accepted();
     await this.delivery.sendText(batch[batch.length - 1].target, steerAcceptedText(batch.length));
   }
 }

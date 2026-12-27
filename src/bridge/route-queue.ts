@@ -1,4 +1,5 @@
 import { scheduledContext, targetFor } from "../reminders/interactions.js";
+import type { Exchange } from "../reminders/service.js";
 import {
   LegacyWorkError,
   ReminderBusyError,
@@ -94,6 +95,7 @@ export class BridgeRouteQueue {
   private readonly queues = new Map<string, QueuedPrompt[]>();
   private readonly workers = new Map<string, Promise<void>>();
   private readonly scheduled = new Set<string>();
+  private readonly reminderTurns = new Map<string, { sessionId: string; turnId: string; exchange: Exchange }>();
   private readonly abortControllers = new Map<string, AbortController>();
 
   private readonly reminders?: BridgeRouteQueueOptions["reminders"];
@@ -187,6 +189,18 @@ export class BridgeRouteQueue {
 
   isScheduled(routeKey: string): boolean {
     return this.scheduled.has(routeKey);
+  }
+
+  prepareSteer(routeKey: string, sessionId: string, batch: QueuedSteer[]) {
+    const current = this.reminderTurns.get(routeKey);
+    if (current?.sessionId !== sessionId) return;
+    const accept = current.exchange.prepareSteer(batch);
+    return {
+      turnId: current.turnId,
+      accepted: () => {
+        if (this.reminderTurns.get(routeKey) === current) accept();
+      },
+    };
   }
 
   /** Reserve the same lane as foreground prompts. Never steer either turn into the other. */
@@ -445,6 +459,7 @@ export class BridgeRouteQueue {
         { signal },
       );
     } finally {
+      this.reminderTurns.delete(message.routeKey);
       await this.contextRefresh?.recordAfterRun(session.id);
       await this.progressDelivery.flushRoute(message.routeKey);
       await this.commentaryDelivery.flushRoute(message.routeKey);
@@ -484,7 +499,7 @@ export class BridgeRouteQueue {
     if (signal.aborted || this.state.getBinding(message.routeKey)?.sessionId !== session.id) return;
     const reminders =
       !scheduled && !sendFile && typeof prompt === "string"
-        ? this.reminders?.foreground(message, session, signal)
+        ? this.reminders?.foreground(message, target, session, signal)
         : undefined;
     let complete = false;
     const options = {
@@ -542,6 +557,13 @@ export class BridgeRouteQueue {
         diagnostic(event.type, { turn: event.turnId, session: event.sessionId });
       }
       if (event.type === "turn.started") {
+        if (reminders && event.sessionId === session.id) {
+          this.reminderTurns.set(message.routeKey, {
+            sessionId: session.id,
+            turnId: event.turnId,
+            exchange: reminders,
+          });
+        }
         currentTurnStartedAt = event.startedAt ?? new Date().toISOString();
         if (!scheduled) attachTurnRunId(target, event.turnId, deliveryPolicy);
         this.state.setSessionStatus(session.id, {
@@ -695,13 +717,11 @@ export class BridgeRouteQueue {
       requireInput(complete && !turnFailed, "Codex 执行失败或已中断。");
       return composedFinalText;
     }
-    if (this.reminders && (reminders?.change || reminders?.error)) {
-      if (!signal.aborted) {
-        const receipt = reminders.change?.message ?? reminders.error!;
-        const answer = complete && !turnFailed && reminders.change ? composedFinalText : "";
-        await this.reminders.deliverReceipt(message, target, receipt, answer);
-      }
-      return;
+    if (reminders?.delivery) {
+      await reminders.delivery;
+      // Let the usual Codex reply path send a separate message. Only skip a literal echo.
+      if (signal.aborted || !complete || turnFailed || !composedFinalText || reminders.echoes.has(composedFinalText))
+        return;
     }
     if (!turnFailed && composedFinalText) {
       const visibleText = sendFile ? stripBridgeSendFileRefs(composedFinalText) : composedFinalText;
