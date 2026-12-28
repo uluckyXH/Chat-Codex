@@ -558,7 +558,6 @@ export class BridgeRouteQueue {
     let finalText = "";
     let finalPlanText = "";
     let lastCommentary: CommentaryDeliveryResult | undefined;
-    const started = Date.now();
     let turnFailed = false;
     let currentTurnStartedAt: string | undefined;
     const prepared = !scheduled && this.preparePrompt ? this.preparePrompt(message, prompt, sendFile) : prompt;
@@ -620,7 +619,7 @@ export class BridgeRouteQueue {
             throw new ReminderInterrupted();
           }
         }
-        this.reminders?.logs.event(scheduled.run, event, started);
+        this.reminders?.logs.event(event);
       }
       if (
         event.type === "turn.started" ||

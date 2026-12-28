@@ -3,7 +3,6 @@ import type { CodexEvent } from "../codex/types.js";
 import type { Logger } from "../logging/logger.js";
 import { currentTrace, diagnostic, timerMessage, withTrace } from "../logging/runtime-events.js";
 import { displayTimerText, maskTimerText } from "../logging/timer-messages.js";
-import { displayTime } from "./calendar.js";
 import { nextLabel, states } from "./manager.js";
 import type { Destination, Job, Run } from "./store.js";
 
@@ -26,7 +25,6 @@ const title = (j: Job) =>
     .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
     .slice(0, 80);
 const task = (j: Job) => "T-" + timerRef(j);
-const elapsed = (ms: number) => (ms < 1000 ? Math.max(0, ms) + " ms" : (ms / 1000).toFixed(1) + " 秒");
 const operations: Record<string, string> = {
   context: "读取时间",
   list: "查询",
@@ -128,7 +126,6 @@ export class TimerDiagnostics {
       channelId: run.job.destination.channelId,
       route: run.job.destination.routeKey,
     });
-    log(this.logger, task(run.job), "当前会话 " + short(session) + " · 准备提交 · 等待 " + elapsed(delay));
   }
 
   submitted(run: Run, text: string) {
@@ -140,48 +137,21 @@ export class TimerDiagnostics {
     });
     log(
       this.logger,
-      task(run.job) + " · 已提交给 Codex",
-      "当前会话 " + short(run.thread) + "\n" + displayTimerText(maskTimerText(text)),
+      channel(run.job.destination) + " · " + task(run.job) + " · 已提交给 Codex",
+      `当前会话 ${short(run.thread)} · 排查号 ${runTrace(run)}\n${displayTimerText(maskTimerText(text))}`,
     );
   }
 
-  event(run: Run, event: CodexEvent, started: number) {
-    const subject = task(run.job) + " · 轮次 " + short(event.turnId);
+  // The normal turn pipeline owns live progress. Keep timer-specific events
+  // on disk for trace correlation, without replaying them in the terminal.
+  event(event: CodexEvent) {
     const fields = { session: event.sessionId, turn: event.turnId };
     switch (event.type) {
-      case "turn.started":
-        log(this.logger, subject, "Codex 开始执行 · 当前会话 " + short(event.sessionId));
-        break;
-      case "turn.completed":
-      case "turn.interrupted":
-      case "turn.failed": {
-        const ok = event.type === "turn.completed";
-        log(
-          this.logger,
-          subject,
-          "Codex " +
-            (ok ? "执行完成" : event.type === "turn.failed" ? "执行失败" : "执行中断") +
-            " · 用时 " +
-            elapsed(Date.now() - started),
-          !ok,
-        );
-        break;
-      }
       case "assistant.commentary":
         diagnostic("reminder.progress", { ...fields, phase: "commentary", bytes: Buffer.byteLength(event.text) });
         break;
       case "tool.progress":
         diagnostic("reminder.progress", { ...fields, phase: event.progress.phase });
-        log(
-          this.logger,
-          subject,
-          event.progress.phase === "start"
-            ? "工具执行开始"
-            : event.progress.status === "failed"
-              ? "工具执行失败"
-              : "工具执行结束",
-          event.progress.status === "failed",
-        );
         break;
       case "approval.requested":
       case "input.requested":
@@ -189,15 +159,9 @@ export class TimerDiagnostics {
           ...fields,
           phase: event.type === "approval.requested" ? "approval" : "question",
         });
-        log(this.logger, subject, event.type === "approval.requested" ? "等待审批" : "等待用户回答");
-        break;
-      case "input.resolved":
-      case "approval.resolved":
-        log(this.logger, subject, event.type === "approval.resolved" ? "审批请求已结束" : "问答请求已结束");
         break;
       case "turn.retrying":
         diagnostic("reminder.progress", { ...fields, phase: "retry" });
-        log(this.logger, subject, "Codex 正在重试");
         break;
     }
   }
@@ -226,7 +190,6 @@ export class TimerDiagnostics {
     switch (stage) {
       case "due":
         diagnostic("reminder.due", common);
-        log(this.logger, subject, "已到点 · " + displayTime(run.due, j.zone) + " · " + title(j) + " · " + trace);
         return;
       case "missed_notice":
         diagnostic("reminder.missed", { ...common, state: "missed" });
@@ -238,19 +201,9 @@ export class TimerDiagnostics {
           bytes: run.pages.reduce((acc, p) => acc + Buffer.byteLength(p), 0),
           phase: run.diagnostic ? "model" : undefined,
         });
-        log(
-          this.logger,
-          subject,
-          run.diagnostic ? "任务未完成 · " + run.note : "结果已保存 · 共 " + run.pages.length + " 页",
-          run.diagnostic,
-        );
+        if (run.diagnostic) log(this.logger, subject, "任务未完成 · " + run.note + " · " + trace, true);
         return;
       case "sending":
-        log(
-          this.logger,
-          subject,
-          `${run.retryAttempted ? "补发" : "发送"} · 第 ${run.page + 1}/${run.pages.length} 页`,
-        );
         if (run.retryAttempted) diagnostic("reminder.retry", { ...common, page: run.page + 1 });
         return;
       case "recovered":
@@ -260,7 +213,6 @@ export class TimerDiagnostics {
         diagnostic("reminder.quiet", common);
         break;
     }
-    const warn = ["unknown", "failed", "missed"].includes(run.state);
     diagnostic("reminder.finished", {
       ...common,
       phase:
@@ -274,10 +226,11 @@ export class TimerDiagnostics {
                 ? "delivery"
                 : "model",
     });
-    const result = run.state === "quiet" ? "无变化，按设置不通知" : states[run.state];
-    const pages = run.pages.length
-      ? `${run.diagnostic ? "系统提示 " : ""}${run.page}/${run.pages.length} 页已受理`
-      : undefined;
-    log(this.logger, subject, [result, run.note, pages, trace].filter(Boolean).join(" · "), warn);
+    // The original error was already reported when its notice was prepared.
+    // A failure to deliver that notice is a separate warning.
+    if (run.diagnostic && run.pages.length && run.page === run.pages.length) return;
+    if (run.state !== "unknown" && run.state !== "failed" && run.state !== "cancelled") return;
+    const pages = run.pages.length ? `${run.page}/${run.pages.length} 页已受理` : undefined;
+    log(this.logger, subject, [states[run.state], run.note, pages, trace].filter(Boolean).join(" · "), true);
   }
 }

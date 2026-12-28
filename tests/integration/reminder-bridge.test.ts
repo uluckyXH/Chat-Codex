@@ -855,10 +855,13 @@ test("a busy conversation never calls a second model for classification", async 
 });
 
 test("repeated Weixin refusal is shown for manual recovery without re-running or endless sends", async (t) => {
-  const f = await fixture(t);
+  const ui = new RuntimeLogStore();
+  const f = await fixture(t, false, ui);
   await f.send("喝水");
+  ui.clear();
   f.channel.reject = true;
   await f.restart(180000);
+  assert.ok(ui.snapshot().some((e) => e.kind === "warn" && /微信拒绝发送.*排查号/.test(e.message)));
   await f.send("/timer");
   await wait(12);
   assert.match(f.overview()[0].last, /手动补发/);
@@ -870,6 +873,7 @@ test("repeated Weixin refusal is shown for manual recovery without re-running or
   await wait(12);
   assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 1);
   assert.equal(f.model.calls.filter((c) => c.role === "reminder").length, 1);
+  assert.equal(ui.snapshot().filter((e) => e.kind === "timer").length, 1);
 });
 
 test("a natural query uses the list tool and Codex's own answer, only /timer opens a numbered menu", async (t) => {
@@ -1062,6 +1066,7 @@ test("TUI and timer logs show actual messages while ordinary diagnostics stay re
   const f = await fixture(t, false, ui);
   await withTrace(() => f.send("私有入站", "first"), "aa11223344");
   await withTrace(() => f.send("私有入站", "first"), "aa11223344");
+  const before = ui.latestId;
   await withTrace(() => f.restart(180000), "bb11223344");
   const log = ui
     .snapshot()
@@ -1069,21 +1074,20 @@ test("TUI and timer logs show actual messages while ordinary diagnostics stay re
     .join("\n");
   assert.equal(ui.snapshot().filter((x) => x.kind === "timer" && x.message.includes("已设置")).length, 1);
   assert.match(log, /已设置.*喝水.*09:03/);
-  assert.match(log, /已到点.*排查号/);
-  assert.match(log, /当前会话 .*准备提交/);
-  const submitted = ui.snapshot().filter((x) => x.kind === "timer" && x.source.includes("已提交给 Codex"));
+  const submitted = ui.snapshot().filter((x) => x.id > before && x.kind === "timer");
   assert.equal(submitted.length, 1);
+  assert.match(submitted[0].source, /微信.*T-.*已提交给 Codex/);
+  assert.match(submitted[0].message, /当前会话 .*排查号/);
   assert.match(
     submitted[0].message,
     /This is a scheduled task\.[\s\S]*Scheduled for:[\s\S]*Dispatched at:[\s\S]*│ 喝水/,
   );
-  assert.match(log, /Codex 开始执行/);
-  assert.match(log, /测试专用旁白/);
-  assert.match(log, /工具执行开始/);
-  assert.match(log, /执行完成.*用时/);
-  assert.match(log, /结果已保存/);
-  assert.match(log, /到喝水时间啦/);
-  assert.match(log, /1\/1 页已受理/);
+  assert.doesNotMatch(
+    log,
+    /已到点|准备提交|Codex 开始执行|工具执行开始|工具执行结束|执行完成.*用时|结果已保存|页已受理/,
+  );
+  assert.equal(ui.snapshot().filter((x) => x.kind === "commentary" && x.message.includes("测试专用旁白")).length, 1);
+  assert.equal(ui.snapshot().filter((x) => x.kind === "outbound" && x.message.includes("到喝水时间啦")).length, 1);
   assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 1);
   assert.ok(!f.channel.sentMessages.some((m) => m.text.includes("测试专用旁白")));
   const disk = logFiles(dir)
@@ -1100,6 +1104,11 @@ test("TUI and timer logs show actual messages while ordinary diagnostics stay re
   const due = rows.find((x) => x.event === "reminder.due");
   assert.equal(due.timerRef, saved[0].timerRef);
   assert.match(due.traceId, /^[0-9a-f]{10}$/);
+  assert.ok(submitted[0].message.includes(due.traceId));
+  assert.deepEqual(
+    rows.filter((x) => x.traceId === due.traceId && x.event === "reminder.progress").map((x) => x.phase),
+    ["commentary", "start", "end"],
+  );
   assert.notEqual(due.traceId, "aa11223344");
   assert.notEqual(due.traceId, "bb11223344");
   const chain = rows.filter((x) => x.traceId === due.traceId).map((x) => x.event);
@@ -1149,8 +1158,10 @@ test("TUI and timer logs show actual messages while ordinary diagnostics stay re
 
 for (const status of ["running", "waiting_input", "waiting_approval"] as const) {
   test(`a due trigger goes directly to an active ${status} turn and never sends the answer twice`, async (t) => {
-    const f = await fixture(t);
+    const ui = new RuntimeLogStore();
+    const f = await fixture(t, false, ui);
     await f.send("设置");
+    ui.clear();
     let release!: () => void;
     const hold = new Promise<void>((r) => {
       release = r;
@@ -1191,11 +1202,16 @@ for (const status of ["running", "waiting_input", "waiting_approval"] as const) 
     }
     assert.equal(f.channel.sentMessages.filter((m) => m.text === "已收到任务").length, 1);
     assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 0);
+    const timers = ui.snapshot().filter((x) => x.kind === "timer");
+    assert.equal(timers.length, 1);
+    assert.match(timers[0].message, /This is a scheduled task/);
+    assert.equal(ui.snapshot().filter((x) => x.kind === "outbound" && x.message.includes("已收到任务")).length, 1);
   });
 }
 
 test("scheduled stream ignores foreign turns and never promotes partial output after failure", async (t) => {
-  const f = await fixture(t);
+  const ui = new RuntimeLogStore();
+  const f = await fixture(t, false, ui);
   await f.send("设置");
   f.model.run = async function* (sessionId, input, options): AsyncIterable<CodexEvent> {
     options!.scheduled!.beforeStart();
@@ -1211,6 +1227,10 @@ test("scheduled stream ignores foreign turns and never promotes partial output a
   assert.doesNotMatch(sent, /partial-result|foreign-message|private failure detail/);
   assert.match(sent, /定时任务未完成/);
   assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 1);
+  const warnings = ui.snapshot().filter((x) => x.kind === "warn" && x.message.includes("定时 · "));
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0].message, /执行失败.*排查号/);
+  assert.doesNotMatch(warnings[0].message, /partial-result|private failure detail/);
 });
 
 test("an ambiguous scheduled turn/start or an explicit interruption never sends a false result or reruns", async (t) => {
@@ -1343,14 +1363,18 @@ test("repeated tool failures alert immediately even in silent mode, without bloc
 
 for (const recovery of ["restart", "suspend"] as const) {
   test(`Weixin ${recovery}: a missed one-shot issues a single warning, never a delayed Codex call`, async (t) => {
-    const f = await fixture(t);
+    const ui = new RuntimeLogStore();
+    const f = await fixture(t, false, ui);
     await f.send("设置");
+    ui.clear();
     if (recovery === "restart") await f.restart(180001);
     else {
       f.suspend(5 * 60_000);
       await f.pulse();
     }
     await eventually(() => f.overview()[0].last.includes("已错过"));
+    assert.equal(ui.snapshot().filter((x) => x.kind === "timer").length, 0);
+    assert.equal(ui.snapshot().filter((x) => x.kind === "warn" && x.message.includes("定时 · ")).length, 1);
     await f.restart();
     assert.equal(f.model.calls.length, 1);
     const warnings = f.channel.sentMessages.filter((m) => m.options?.scheduled);
