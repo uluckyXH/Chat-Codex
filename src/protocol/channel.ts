@@ -200,14 +200,14 @@ export interface ChannelToolProgress {
 
 export type ReminderCardHandler = (action: {
   ref: string; index: number; chat: string; messageId: string; actor: string;
-}) => { label: string; body: string; panel?: ChannelPanel } | undefined;
+}) => { label: string; body: string } | undefined;
 
 export interface ReminderCard {
   ref: string;
   recurring: boolean;
-  title?: string;
-  panel?: ChannelPanel;
 }
+
+export type TextPageFormat = "numbered" | "plain";
 
 export interface SendOptions {
   /** Internal only. Never use a reply target or a foreground correlation ID for a scheduled page. */
@@ -242,7 +242,7 @@ export interface ChannelAdapter {
   onReminderAction?(handler: ReminderCardHandler): void;
   readonly retriesTextInternally?: boolean;
   sendControls?(target: ChannelTarget, controls: ChannelControls): Promise<boolean>;
-  textPages?(target: ChannelTarget, text: string, questionRef?: string): string[];
+  textPages?(target: ChannelTarget, text: string, questionRef?: string, format?: TextPageFormat): string[];
   acceptContext?(message: ChannelMessage, sessionId?: string): void;
   /** Return the current pairing generation, or undefined when the route is untrusted. */
   setContextTrustScope?(resolve: (routeKey: string) => string | undefined): void;

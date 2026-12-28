@@ -23,6 +23,7 @@ import type {
   ChannelTarget,
   SendOptions,
   SendResult,
+  TextPageFormat,
 } from "../../protocol/channel.js";
 import type { ChannelDeliveryPolicy } from "../../protocol/delivery-policy.js";
 import { DEFAULT_CHANNEL_DELIVERY_POLICY } from "../../protocol/delivery-policy.js";
@@ -294,7 +295,7 @@ export class FeishuAdapter implements ChannelAdapter {
     };
   }
 
-  textPages(target: ChannelTarget, text: string, ref?: string) {
+  textPages(target: ChannelTarget, text: string, ref?: string, format?: TextPageFormat) {
     return textPages(
       text,
       (s) =>
@@ -308,6 +309,7 @@ export class FeishuAdapter implements ChannelAdapter {
         ) <= 24_000,
       24_000,
       ref,
+      format,
     );
   }
 

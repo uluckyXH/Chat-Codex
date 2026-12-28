@@ -206,14 +206,11 @@ test("a simple reminder sends a receipt then a distinct Codex answer, and fires 
   assert.equal(f.model.calls[1].sessionId, f.model.calls[0].sessionId);
   assert.match(f.model.calls[1].input, /^This is a scheduled task\./);
   const page = f.channel.sentMessages.at(-1)!;
-  assert.equal(
-    page.text,
-    "╭─【Chat-Codex · 到点提醒】\n│ 2026-12-14 周一 09:03:00\n╰─ 单次 · Asia/Shanghai\n\n到喝水时间啦",
-  );
+  assert.equal(page.text, "到喝水时间啦");
   assert.equal(page.target.context, undefined);
   assert.equal(page.target.routeKey, f.routeKey);
   assert.ok(page.options?.scheduled?.uuid);
-  assert.doesNotMatch(f.model.calls[1].input, /peer|bot|routeKey/);
+  assert.doesNotMatch(f.model.calls[1].input, /peer|bot|routeKey|当前会话|排查号|Chat-Codex/);
   await f.restart();
   assert.equal(f.model.calls.length, 2);
   assert.match(await f.send("/timer"), /平台已受理/);
@@ -277,10 +274,7 @@ test("a paired Weixin DM schedules a recurring web check immediately and preserv
   assert.equal(f.model.calls.length, 2);
   assert.equal(f.model.calls[1].sessionId, f.model.calls[0].sessionId);
   assert.ok(f.model.calls[1].input.endsWith(instruction + "\n\n" + condition));
-  assert.equal(
-    f.channel.sentMessages.at(-1)?.text,
-    "╭─【Chat-Codex · 定时任务结果】\n│ 2026-12-14 周一 09:05:00\n╰─ 每 5 分钟 · Asia/Shanghai\n\n示例服务已发布新公告。",
-  );
+  assert.equal(f.channel.sentMessages.at(-1)?.text, "示例服务已发布新公告。");
   assert.match(f.overview()[0].next, /09:10:00/);
   f.model.step = () => JSON.stringify({ status: "unchanged", summary: "同一份公告" });
   await f.restart(300000);
@@ -289,7 +283,7 @@ test("a paired Weixin DM schedules a recurring web check immediately and preserv
   assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 1);
 });
 
-test("Weixin budgets the reminder heading before splitting and retries only the saved continuation", async (t) => {
+test("Weixin splits long Codex results verbatim and retries only the saved continuation", async (t) => {
   const ui = new RuntimeLogStore();
   const f = await fixture(t, false, ui);
   const wx = new WeixinAdapter({ pollOnStart: false });
@@ -315,12 +309,7 @@ test("Weixin budgets the reminder heading before splitting and retries only the 
   assert.equal(pages.length, 3);
   assert.equal(pages[1], pages[2]);
   assert.ok(pages.every((page) => Buffer.byteLength(page) <= 4000));
-  const combined = pages
-    .slice(0, 2)
-    .map((page) => page.slice(page.indexOf("\n") + 1))
-    .join("");
-  assert.equal(combined.split("到点提醒").length, 2);
-  assert.ok(combined.endsWith("\n\n" + body));
+  assert.equal(pages.slice(0, 2).join(""), body);
   assert.equal(f.model.calls.length, 2);
   assert.equal(ui.snapshot().filter((e) => e.kind === "timer").length, 1);
 });
@@ -512,10 +501,9 @@ async function feishuProject(t: TestContext, quoted: boolean) {
   assert.equal(last.receive_id, "oc_direct");
   assert.equal(last.msg_type, "interactive");
   const delivered = JSON.parse(last.content);
-  assert.equal(delivered.header.template, "blue");
-  assert.match(delivered.header.title.content, /定时任务结果/);
+  assert.equal(delivered.header, undefined);
   assert.equal(delivered.body.elements[0].text.content, "已检查本次变更");
-  assert.match(last.content, /计划时间/);
+  assert.doesNotMatch(last.content, /计划时间|Chat-Codex|Asia\/Shanghai/);
   assert.doesNotMatch(last.content, /╭─|\/timer|检查变更"/);
   assert.match(last.content, /已检查本次变更/);
   assert.match(last.content, /延后 10 分钟/);
@@ -533,7 +521,7 @@ async function feishuProject(t: TestContext, quoted: boolean) {
   const updated = JSON.stringify(await factory.dispatcher.emitCardAction(click));
   assert.match(updated, /已知晓/);
   assert.match(updated, /已检查本次变更/);
-  assert.match(updated, /2026-12-14 周一 09:03:00/);
+  assert.doesNotMatch(updated, /计划时间|Chat-Codex|Asia\/Shanghai/);
   assert.doesNotMatch(updated, /╭─|延后 10 分钟/);
   assert.match(JSON.stringify(await factory.dispatcher.emitCardAction(click)), /失效/);
   assert.deepEqual(
@@ -673,9 +661,9 @@ for (const mode of ["reminder", "work"]) {
     const results = f.cards().filter((p) => p.data.content.includes(answer));
     assert.equal(results.length, 1);
     const card = JSON.parse(results[0].data.content);
-    assert.match(card.header.title.content, mode === "work" ? /定时任务结果/ : /到点提醒/);
+    assert.equal(card.header, undefined);
     assert.equal(card.body.elements[0].text.content, answer);
-    assert.match(results[0].data.content, /2026-12-14 周一 09:03:00/);
+    assert.doesNotMatch(results[0].data.content, /Chat-Codex|计划时间|09:03:00/);
     assert.equal(results[0].params.receive_id_type, "chat_id");
     assert.equal(results[0].data.receive_id, f.chat);
   });
@@ -698,7 +686,7 @@ test("Feishu without cards receives the receipt and a single timed post in the s
   assert.equal(results.length, 1);
   assert.equal(results[0].data.receive_id, f.chat);
   assert.equal(results[0].data.msg_type, "post");
-  assert.match(results[0].data.content, /到点提醒.*09:03:00/);
+  assert.equal(JSON.parse(results[0].data.content).zh_cn.content[0][0].text, "全群会议开始了。");
   assert.equal(f.cards().length, 0);
 });
 
@@ -1113,7 +1101,7 @@ test("directly scheduled work still waits for Codex execution approval and answe
     assert.match(answer, /question.*长/);
     await chat;
     await f.idle();
-    assert.equal(f.channel.sentMessages.filter((m) => m.text.endsWith("\n\n已按选择完成")).length, 1);
+    assert.equal(f.channel.sentMessages.filter((m) => m.text === "已按选择完成").length, 1);
   } finally {
     resolveApproval();
     resolveInput();
@@ -1306,6 +1294,7 @@ for (const status of ["running", "waiting_input", "waiting_approval"] as const) 
       f.advance(181000);
       await f.channel.emitText("/timer", { senderId: "peer", conversationId: "peer" });
       await eventually(() => steers.length === 1);
+      assert.doesNotMatch(steers[0], /当前会话|排查号|Chat-Codex|foreground/);
       assert.match(steers[0], /Scheduled for: .*09:03:00 Monday/);
       assert.match(steers[0], /Dispatched at: .*09:03:01 Monday/);
       await eventually(() => f.overview()[0].last.includes("已投递"));
@@ -1540,7 +1529,7 @@ test("simultaneous reminders are individually submitted in order, not limited by
     resume();
     await f.idle();
   }
-  await eventually(() => f.channel.sentMessages.some((m) => m.text.endsWith("\n\n四项统一回答")));
+  await eventually(() => f.channel.sentMessages.some((m) => m.text === "四项统一回答"));
   assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 1);
 });
 
@@ -1657,8 +1646,9 @@ for (const recovery of ["restart", "suspend"] as const) {
     await emit(2);
     await eventually(() => factory.client.createPayloads.some((p) => p.data.content.includes("本次检查完成")));
     const card = JSON.parse(factory.client.createPayloads.at(-1)!.data.content);
-    assert.match(card.header.title.content, /到点提醒/);
-    assert.match(JSON.stringify(card), /每 30 秒 · Asia\/Shanghai/);
+    assert.equal(card.header, undefined);
+    assert.equal(card.body.elements[0].text.content, "本次检查完成");
+    assert.doesNotMatch(JSON.stringify(card), /Chat-Codex|计划时间|Asia\/Shanghai/);
     assert.deepEqual(
       card.body.elements
         .filter((e: { tag: string }) => e.tag === "button")

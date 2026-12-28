@@ -13,6 +13,7 @@ import type {
   ChannelToolProgress,
   SendOptions,
   SendResult,
+  TextPageFormat,
 } from "../../protocol/channel.js";
 import type { ChannelDeliveryPolicy } from "../../protocol/delivery-policy.js";
 import fs from "node:fs/promises";
@@ -376,8 +377,8 @@ export class WeixinAdapter implements ChannelAdapter {
     ])).digest("hex");
   }
 
-  textPages(_target: ChannelTarget, text: string, ref?: string) {
-    return textPages(text, (s) => s.length <= 4000 && Buffer.byteLength(s) <= 4000, 4000, ref);
+  textPages(_target: ChannelTarget, text: string, ref?: string, format?: TextPageFormat) {
+    return textPages(text, (s) => s.length <= 4000 && Buffer.byteLength(s) <= 4000, 4000, ref, format);
   }
 
   async sendText(target: ChannelTarget, text: string, options?: SendOptions): Promise<SendResult> {

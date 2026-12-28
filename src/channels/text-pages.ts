@@ -1,9 +1,18 @@
+import type { TextPageFormat } from "../protocol/channel.js";
+
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** Fit the actual wire payload, reserving the title and page number before slicing. */
-export function textPages(text: string, fits: (s: string) => boolean, maxUnits: number, questionRef?: string): string[] {
+export function textPages(
+  text: string,
+  fits: (s: string) => boolean,
+  maxUnits: number,
+  questionRef?: string,
+  format: TextPageFormat = "numbered",
+): string[] {
   if (fits(text)) return [text];
   const header = (page: number, total: number) => {
+    if (format === "plain") return "";
     const label = questionRef ? `问题 ${questionRef}` : page === 1 ? "内容较长，已分段" : "续";
     return `【Chat-Codex ${label} · ${page}/${total}】\n`;
   };
@@ -29,5 +38,5 @@ export function textPages(text: string, fits: (s: string) => boolean, maxUnits: 
     pages.push(text.slice(offset, lo));
     offset = lo;
   }
-  return pages.map((body, i) => header(i + 1, pages.length) + body);
+  return format === "plain" ? pages : pages.map((body, i) => header(i + 1, pages.length) + body);
 }

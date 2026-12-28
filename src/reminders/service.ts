@@ -18,7 +18,7 @@ import { ReminderEngine, resend } from "./engine.js";
 import { TimerGuide, legacyGuide } from "./legacy.js";
 import { type RunInChat } from "./execute.js";
 import { targetFor } from "./interactions.js";
-import { createdNotice, resultCard, resultText } from "./presentation.js";
+import { createdNotice } from "./presentation.js";
 import { type Actor, ReminderManager, requestKey, safeHint, nextLabel, states } from "./manager.js";
 import { ownerKey, reference, ReminderStore, type Destination, type Run } from "./store.js";
 
@@ -96,8 +96,8 @@ export class ReminderService {
       authorize: (d) => this.authorize(d),
       pages: (run, text) => {
         const d = run.job.destination;
-        const body = run.diagnostic ? text : resultText(run, text);
-        return options.channels.require(d.channelId).textPages?.(targetFor(d), body) ?? [body];
+        const format = run.diagnostic ? "numbered" : "plain";
+        return options.channels.require(d.channelId).textPages?.(targetFor(d), text, undefined, format) ?? [text];
       },
       send: (run, guard) => this.deliver(run, guard),
       failureNotice: (run) =>
@@ -213,7 +213,7 @@ export class ReminderService {
     const uuid = requestKey(`page:${run.id}:${run.page}`).slice(0, 32);
     const card =
       !run.diagnostic && channel.onReminderAction && run.page + 1 === run.pages.length
-        ? { ref: requestKey("card:" + uuid).slice(0, 24), recurring: run.job.rule.kind !== "once", ...resultCard(run) }
+        ? { ref: requestKey("card:" + uuid).slice(0, 24), recurring: run.job.rule.kind !== "once" }
         : undefined;
     if (card) this.store.action("card:" + card.ref, run.id, this.now() + 7 * 86400_000);
     return this.options.delivery.deliverText(
@@ -267,7 +267,6 @@ export class ReminderService {
       return {
         label: ["已知晓", "已延后 10 分钟", "已暂停"][index],
         body: run.pages.at(-1)!,
-        panel: resultCard(run).panel,
       };
     } catch {
       return;

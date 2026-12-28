@@ -6,6 +6,13 @@ const plain = (content: string) => ({ tag: "plain_text", content });
 const actionType = "chat_codex_control";
 
 export function controlCard(controls: ChannelControls, ref: string, action = actionType) {
+  return {
+    ...contentCard(controls, ref, action),
+    header: { title: plain(`【Chat-Codex】${controls.title}`), template: controls.tone === "success" ? "green" : "blue" },
+  };
+}
+
+function contentCard(controls: Pick<ChannelControls, "panel" | "body" | "labels">, ref: string, action: string) {
   // Only static section names use Markdown. All chat, task and command
   // values remain plain text, including angle brackets and mentions.
   const paragraph = (content: string) => ({ tag: "div", text: plain(content) });
@@ -20,7 +27,6 @@ export function controlCard(controls: ChannelControls, ref: string, action = act
   return {
     schema: "2.0",
     config: { update_multi: true },
-    header: { title: plain(`【Chat-Codex】${controls.title}`), template: controls.tone === "success" ? "green" : "blue" },
     body: {
       elements: [
         ...content,
@@ -121,11 +127,7 @@ const reminderAction = "chat_codex_scheduled";
 export function reminderCard(body: string, card: ReminderCard) {
   const labels = ["知道了", "延后 10 分钟"];
   if (card.recurring) labels.push("暂停");
-  return controlCard(
-    { title: card.title ?? "定时任务", panel: card.panel, body, labels, invoke: () => undefined },
-    card.ref,
-    reminderAction,
-  );
+  return contentCard({ body, labels }, card.ref, reminderAction);
 }
 
 export function handleReminderAction(
@@ -161,19 +163,6 @@ export function handleReminderAction(
   if (!result) return invalid;
   return {
     toast: { type: "info", content: result.label },
-    card: {
-      type: "raw",
-      data: controlCard(
-        {
-          title: result.label,
-          body: result.body,
-          panel: result.panel,
-          tone: "success",
-          labels: [],
-          invoke: () => undefined,
-        },
-        ref,
-      ),
-    },
+    card: { type: "raw", data: contentCard({ body: result.body, labels: [] }, ref, reminderAction) },
   };
 }

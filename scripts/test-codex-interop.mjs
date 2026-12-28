@@ -344,7 +344,7 @@ async function legacyConversation() {
         assert.match(JSON.stringify(output),/revision/);
       } else {
         await until(() => channel.sentMessages.length > 0, "legacy timer");
-        assert.match(channel.sentMessages.at(-1).text, /^╭─【Chat-Codex · 到点提醒】[\s\S]*\n\ndone-legacy-fired$/);
+        assert.equal(channel.sentMessages.at(-1).text, "done-legacy-fired");
         assert.equal(counter, 1);
         assert.ok(bodies[0].includes("This is a scheduled task."));
         const db = new ReminderStore(file);
@@ -449,7 +449,7 @@ async function scheduledGroup(name) {
     assert.equal(counter, 1);
     assert.equal(scheduled().length, 1);
     assert.equal(scheduled()[0].target.routeKey, key);
-    assert.match(scheduled()[0].text, /^╭─【Chat-Codex · 定时任务结果】[\s\S]*\n\ndone-group-fired$/);
+    assert.equal(scheduled()[0].text, "done-group-fired");
     assert.equal(state.getBinding(key).sessionId, sessionId);
     assert.match(bodies[0], /This is a scheduled task/);
     assert.ok(bodies[0].includes("三分钟后在本群汇报项目变更"));
@@ -529,6 +529,9 @@ async function liveSteering() {
     assert.ok(bodies[1].includes("Sleep interrupted by new input"));
     assert.match(bodies[1], /Scheduled for: 2026-12-15 19:57:50 Tuesday/);
     assert.match(bodies[1], /Dispatched at: 2026-12-15 19:57:51 Tuesday/);
+    const supplement = JSON.parse(bodies[1]).input.filter((item) => item.role === "user").at(-1);
+    assert.match(JSON.stringify(supplement), /Scheduled for:/);
+    assert.doesNotMatch(JSON.stringify(supplement), /当前会话|排查号|Chat-Codex/);
     assert.equal(turns.length, 2);
     const db = new ReminderStore(file);
     try {
@@ -630,7 +633,7 @@ async function scheduledWeixin() {
     await second.start();
     await until(() => sent.length > 0, "scheduled result");
     assert.equal(sent.length, 1, "Weixin stays silent through scheduled commentary after restart");
-    assert.match(sent[0].item_list[0].text_item.text, /^╭─【Chat-Codex · 到点提醒】\n│ .* 周. .*\n╰─ 单次 · Asia\/Shanghai\n\ndone-timer-fired$/);
+    assert.equal(sent[0].item_list[0].text_item.text, "done-timer-fired");
     assert.equal(sent[0].to_user_id, "peer");
     assert.equal(sent[0].context_token, "test_weixin_context");
     assert.equal(sent[0].run_id, undefined);
@@ -641,6 +644,8 @@ async function scheduledWeixin() {
     assert.ok(bodies[0].includes("记得三分钟后叫我开会"), "bound history is available");
     const submitted = JSON.parse(bodies[0]).input.filter((item) => item.role === "user").at(-1);
     const prompt = submitted.content.map((part) => part.text).join("");
+    assert.doesNotMatch(prompt, /当前会话|排查号|Chat-Codex/);
+    assert.ok(!prompt.includes(bound.slice(-8)));
     const privateDir = path.join(logs, "timer-messages");
     const messages = fs.readdirSync(privateDir).flatMap((file) =>
       fs.readFileSync(path.join(privateDir, file), "utf8").trim().split("\n").map((line) => JSON.parse(line)));
@@ -715,7 +720,7 @@ async function scheduledWeixin() {
     assert.equal(sent.length, 1);
     assert.equal(sent[0].to_user_id, "peer");
     assert.equal(sent[0].context_token, "test_weixin_context");
-    assert.match(sent[0].item_list[0].text_item.text, /^╭─【Chat-Codex · 定时任务结果】[\s\S]*每 5 分钟 · Asia\/Shanghai\n\n模拟公告已更新。$/);
+    assert.equal(sent[0].item_list[0].text_item.text, "模拟公告已更新。");
     const request = JSON.parse(bodies[0]).input.filter((i) => i.role === "user").at(-1);
     assert.match(request.content.map((s) => s.text).join(""), /联网查看示例服务的额度重置公告\n\n仅在有新公告时通知$/);
     const db = new ReminderStore(file);

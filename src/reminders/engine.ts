@@ -147,8 +147,9 @@ export class ReminderEngine {
         } else {
           const text = scheduledResult(run, output);
           if (text !== undefined) {
-            if (run.job.condition) run.baseline = text.slice(0, 4000);
             run.pages = this.options.pages(run, text);
+            if (run.job.condition && (run.pages.length > 1 || run.pages[0] !== text))
+              run.baseline = text.slice(0, 4000);
             requireInput(run.pages.length && run.pages.every((p) => p.trim()), "没有可发送的内容。");
             run.state = "ready";
           } else run.state = "quiet";

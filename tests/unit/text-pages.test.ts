@@ -23,6 +23,10 @@ test("channel pages preserve graphemes, quote escapes and exact text within wire
   const wx = new WeixinAdapter({ pollOnStart: false });
   assert.deepEqual(wx.textPages(target, "short"), ["short"]);
   for (const adapter of [wx, new FeishuAdapter()]) {
+    const plain = adapter.textPages(target, text, undefined, "plain");
+    assert.ok(plain.length > 1);
+    assert.equal(plain.join(""), text);
+    assert.ok(plain.every((part) => !part.startsWith("【Chat-Codex")));
     const pages = adapter.textPages(target, text, "Qabc");
     assert.ok(pages.length > 1);
     for (const [i, page] of pages.entries()) {

@@ -186,7 +186,7 @@ A follow-up like “Remind me in 15 minutes” uses the time the follow-up arriv
 - Scheduled work stays in its original project and follows the bound session's permissions and execution approvals. Legacy checks pause if those permissions exceed their original read-only scope.
 - Press `t` on the live log screen to inspect results and manage tasks. Press `p` to pause or resume, `x` to cancel or `f` to resend unconfirmed pages. Verify ambiguous deliveries on the device first.
 - Keep the host awake, the service running and the channel connected. Model and network latency affect arrival. Intervals accept positive whole seconds. On restart or detected wake, Chat-Codex skips missed occurrences and sends one warning per affected task to the original chat. One-time tasks end. Recurring tasks resume on their original schedule.
-- Weixin shows the local date, weekday, time, frequency and time zone in a text block. Feishu uses a green card for a confirmed schedule and a blue card for results. You can acknowledge a reminder, snooze it for ten minutes or pause a recurring task. Platform acceptance does not guarantee a phone notification.
+- Setup receipts show local time and recurrence in a Weixin text block or green Feishu card. Successful runs send only the Codex answer as the message body. Feishu keeps its buttons for acknowledgement, snoozing for ten minutes and pausing a recurring task. Platform acceptance does not guarantee a phone notification.
 
 Protect `~/.chat-codex/state/bridge/reminders.sqlite`. It contains instructions, chat identifiers, run status, final results and page receipts. Run history is retained for 30 days. See the [design](docs/reminders/README.md) and [test report](reports/tests/bound-reminder-session.zh-CN.md) in Chinese.
 

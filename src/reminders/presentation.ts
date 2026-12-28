@@ -1,6 +1,6 @@
 import type { ChannelPanel } from "../protocol/channel.js";
 import { displayTime, ruleLabel } from "./calendar.js";
-import type { Job, Run } from "./store.js";
+import type { Job } from "./store.js";
 
 function schedule(job: Job, at: number, label: string) {
   const [date, time] = displayTime(at, job.zone).split(" ");
@@ -29,24 +29,4 @@ export function createdNotice(job: Job) {
     .filter(Boolean)
     .join("\n\n");
   return { title: job.cwd ? "定时任务已设置" : "提醒已设置", panel, text };
-}
-
-function resultHeading(run: Run) {
-  const title = run.job.cwd ? "定时任务结果" : "到点提醒";
-  const timing = schedule(run.job, run.due, "计划时间");
-  const prefix = `╭─【Chat-Codex · ${title}】\n│ ${timing.lines[0]}\n╰─ ${timing.lines[1]}\n\n`;
-  return { title, timing, prefix };
-}
-
-/** Reserve the heading before pagination so retries use the exact same wire text. */
-export function resultText(run: Run, answer: string) {
-  return resultHeading(run).prefix + answer;
-}
-
-/** Older pages and continuations keep their saved contents unchanged. */
-export function resultCard(run: Run) {
-  const { title, timing, prefix } = resultHeading(run);
-  const page = run.pages.at(-1)!;
-  if (run.pages.length !== 1 || !page.startsWith(prefix)) return { title };
-  return { title, panel: { headline: page.slice(prefix.length), sections: [timing] } };
 }

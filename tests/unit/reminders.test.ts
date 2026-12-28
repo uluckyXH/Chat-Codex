@@ -8,7 +8,7 @@ import { ownerKey, ReminderStore, type Job } from "../../src/reminders/store.js"
 import { ReminderManager, type Actor } from "../../src/reminders/manager.js";
 import { ReminderEngine, resend, type EngineOptions } from "../../src/reminders/engine.js";
 import { scheduledPrompt } from "../../src/reminders/execute.js";
-import { createdNotice, resultCard, resultText } from "../../src/reminders/presentation.js";
+import { createdNotice } from "../../src/reminders/presentation.js";
 import { controlCard, reminderCard } from "../../src/channels/feishu/feishu-action-card.js";
 import { TimerGuide } from "../../src/reminders/legacy.js";
 import { ChannelDeliveryUnknownError } from "../../src/protocol/channel.js";
@@ -66,21 +66,10 @@ test("timer layouts use the job's local day and keep task text out of Feishu Mar
   assert.ok(body.includes(JSON.stringify({ tag: "plain_text", content: instruction })));
   assert.ok(body.includes(JSON.stringify({ tag: "plain_text", content: condition })));
   assert.ok(!body.includes("/workspace"));
-  const run = {
-    job,
-    id: "test",
-    due: anchor,
-    state: "ready" as const,
-    pages: ["legacy answer"],
-    page: 0,
-    receipts: [],
-  };
-  assert.equal(resultCard(run).panel, undefined);
-  run.pages = [resultText(run, instruction)];
-  const notice = reminderCard(run.pages[0], { ...resultCard(run), ref: "test", recurring: false });
+  const notice = reminderCard(instruction, { ref: "test", recurring: false });
+  assert.ok(!("header" in notice));
   assert.ok(JSON.stringify(notice.body).includes(JSON.stringify({ tag: "plain_text", content: instruction })));
-  assert.doesNotMatch(JSON.stringify(notice), /example.invalid|\/workspace/);
-  assert.equal(resultCard({ ...run, pages: ["first", "continuation"] }).panel, undefined);
+  assert.doesNotMatch(JSON.stringify(notice), /example.invalid|\/workspace|Chat-Codex|计划时间/);
 });
 
 test("DST gap advances to first valid minute and a fold does not fire twice", () => {
