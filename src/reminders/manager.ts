@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { createdNotice } from "./presentation.js";
 import { displayTime, localTime, nextTime, readRule, requireInput, ruleLabel, TimerInputError } from "./calendar.js";
 import {
   ownerKey,
@@ -420,8 +421,10 @@ export class ReminderManager {
     if (previous) this.store.cancelOpen(job.id);
     if (previous && action === "cancel") this.store.action("undo:" + job.id, previous, now + 300_000);
     this.store.save(job);
+    if (action === "create") {
+      return { ref: job.id, version: job.revision, message: createdNotice(job).text };
+    }
     const label: Record<string, string> = {
-      create: "已设置",
       replace: "已更新",
       pause: "已暂停",
       cancel: "已取消",
@@ -438,7 +441,6 @@ export class ReminderManager {
         "【Chat-Codex · " + label[action] + "】",
         job.instruction,
         ruleLabel(job.rule) + " · " + nextLabel(job),
-        action === "create" && job.destination.kind === "group" ? "结果将发到本群。" : "",
         action === "move_once" && job.rule.kind !== "once"
           ? "之后按原计划  " +
             displayTime(

@@ -64,6 +64,8 @@ export interface Run {
   note?: string;
   receipts: string[];
   previous?: string;
+  /** Plain comparison text for conditional checks, independent of channel layout. */
+  baseline?: string;
   clientReceipt?: string;
   retryOnInbound?: boolean;
   retryAttempted?: boolean;
@@ -217,7 +219,8 @@ export class ReminderStore {
     const row = this.db
       .prepare("SELECT data FROM runs WHERE job=? AND revision=? AND state='sent' ORDER BY due DESC LIMIT 1")
       .get(job.id, job.revision);
-    return decode<Run>(row)?.pages.join("\n").slice(0, 4000);
+    const run = decode<Run>(row);
+    return run?.baseline ?? run?.pages.join("\n").slice(0, 4000);
   }
 
   recent(job: string, count = 3): Run[] {

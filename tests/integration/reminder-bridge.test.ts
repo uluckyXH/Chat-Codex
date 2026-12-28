@@ -20,6 +20,7 @@ import { ReminderStore } from "../../src/reminders/store.js";
 import { reminderTool } from "../../src/reminders/manager.js";
 import { timerHelp } from "../../src/reminders/timer-cli.js";
 import { FeishuAdapter } from "../../src/channels/feishu/feishu-adapter.js";
+import { WeixinAdapter } from "../../src/channels/weixin/weixin-adapter.js";
 import { FakeFeishuTransportFactory, sampleFeishuTextEvent } from "../helpers/feishu-fakes.js";
 
 const then = Date.parse("2026-12-14T09:00:00+08:00");
@@ -191,7 +192,10 @@ test("a simple reminder sends a receipt then a distinct Codex answer, and fires 
   assert.equal(response, "⏰ 已设置，今天 09:03 提醒你喝水。");
   const messages = f.channel.sentMessages.filter((m) => m.text.includes("已设置"));
   assert.equal(messages.length, 2);
-  assert.match(messages[0].text, /^【Chat-Codex · 已设置】\n喝水\n.*09:03/);
+  assert.equal(
+    messages[0].text,
+    "【Chat-Codex · 已设置】\n喝水\n\n╭─ 提醒时间\n│ 2026-12-14 周一 09:03:00\n╰─ 单次 · Asia/Shanghai\n\n发 /timer 查看或管理。",
+  );
   assert.doesNotMatch(messages[0].text, /⏰/);
   assert.equal(messages[1].text, response);
   await f.send("重复入站", "request");
@@ -202,7 +206,10 @@ test("a simple reminder sends a receipt then a distinct Codex answer, and fires 
   assert.equal(f.model.calls[1].sessionId, f.model.calls[0].sessionId);
   assert.match(f.model.calls[1].input, /^This is a scheduled task\./);
   const page = f.channel.sentMessages.at(-1)!;
-  assert.equal(page.text, "到喝水时间啦");
+  assert.equal(
+    page.text,
+    "╭─【Chat-Codex · 到点提醒】\n│ 2026-12-14 周一 09:03:00\n╰─ 单次 · Asia/Shanghai\n\n到喝水时间啦",
+  );
   assert.equal(page.target.context, undefined);
   assert.equal(page.target.routeKey, f.routeKey);
   assert.ok(page.options?.scheduled?.uuid);
@@ -255,6 +262,10 @@ test("a paired Weixin DM schedules a recurring web check immediately and preserv
   };
   await f.send("每五分钟帮我联网查一下额度重置公告，有新消息才通知我。", "web-check");
   assert.match(f.channel.sentMessages.at(-2)!.text, /^【Chat-Codex · 已设置】[\s\S]*09:05:00/);
+  assert.match(
+    f.channel.sentMessages.at(-2)!.text,
+    /下次执行[\s\S]*每 5 分钟 · Asia\/Shanghai[\s\S]*通知条件\n有新的重置消息时才通知/,
+  );
   assert.equal(f.channel.sentMessages.at(-1)?.text, "我会每五分钟检查一次。");
   assert.ok(!f.channel.sentMessages.some((m) => m.text.includes("/timer confirm")));
   await f.send("重复入站", "web-check");
@@ -266,8 +277,52 @@ test("a paired Weixin DM schedules a recurring web check immediately and preserv
   assert.equal(f.model.calls.length, 2);
   assert.equal(f.model.calls[1].sessionId, f.model.calls[0].sessionId);
   assert.ok(f.model.calls[1].input.endsWith(instruction + "\n\n" + condition));
-  assert.equal(f.channel.sentMessages.at(-1)?.text, "示例服务已发布新公告。");
+  assert.equal(
+    f.channel.sentMessages.at(-1)?.text,
+    "╭─【Chat-Codex · 定时任务结果】\n│ 2026-12-14 周一 09:05:00\n╰─ 每 5 分钟 · Asia/Shanghai\n\n示例服务已发布新公告。",
+  );
   assert.match(f.overview()[0].next, /09:10:00/);
+  f.model.step = () => JSON.stringify({ status: "unchanged", summary: "同一份公告" });
+  await f.restart(300000);
+  assert.ok(f.model.calls[2].input.endsWith("Previous result:\n示例服务已发布新公告。"));
+  assert.doesNotMatch(f.model.calls[2].input, /Chat-Codex|定时任务结果|╭─/);
+  assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 1);
+});
+
+test("Weixin budgets the reminder heading before splitting and retries only the saved continuation", async (t) => {
+  const ui = new RuntimeLogStore();
+  const f = await fixture(t, false, ui);
+  const wx = new WeixinAdapter({ pollOnStart: false });
+  Object.assign(f.channel, { textPages: wx.textPages.bind(wx) });
+  const body = "本周项目进展🙂".repeat(230);
+  const send = f.channel.sendText.bind(f.channel);
+  const pages: string[] = [];
+  f.channel.sendText = async (target, text, options) => {
+    if (options?.scheduled) {
+      pages.push(text);
+      if (pages.length === 2) throw Error("ret=-2");
+    }
+    return send(target, text, options);
+  };
+  await f.send("三分钟后提醒我");
+  ui.clear();
+  f.model.step = () => body;
+  await f.restart(180000);
+  assert.equal(pages.length, 2);
+  assert.match(f.overview()[0].last, /拒绝/);
+  await f.pulse();
+  await eventually(() => f.overview()[0].last.includes("已受理"));
+  assert.equal(pages.length, 3);
+  assert.equal(pages[1], pages[2]);
+  assert.ok(pages.every((page) => Buffer.byteLength(page) <= 4000));
+  const combined = pages
+    .slice(0, 2)
+    .map((page) => page.slice(page.indexOf("\n") + 1))
+    .join("");
+  assert.equal(combined.split("到点提醒").length, 2);
+  assert.ok(combined.endsWith("\n\n" + body));
+  assert.equal(f.model.calls.length, 2);
+  assert.equal(ui.snapshot().filter((e) => e.kind === "timer").length, 1);
 });
 
 test("menu uses owner snapshots, rejects stale numbers, and still handles quoted work drafts", async (t) => {
@@ -396,7 +451,7 @@ async function feishuProject(t: TestContext, quoted: boolean) {
     state,
     codex: model,
     cwd: dir,
-    reminders: { file: path.join(dir, "timers.sqlite"), now: () => clock.time },
+    reminders: { file: path.join(dir, "timers.sqlite"), now: () => clock.time, zone: "Asia/Shanghai" },
   };
   let bridge = new Bridge(options);
   t.after(async () => {
@@ -424,7 +479,7 @@ async function feishuProject(t: TestContext, quoted: boolean) {
   const replies = factory.client.replyPayloads.filter((p) => p.data.content.includes(answer));
   assert.equal(replies.length, 1);
   assert.doesNotMatch(replies[0].data.content, /尚未生效/);
-  const button = elements[1];
+  const button = elements.find((e: { tag: string }) => e.tag === "button");
   if (quoted) {
     assert.match(elements[0].text.content, /尚未生效/);
     assert.equal(button.text.content, "确认");
@@ -438,11 +493,16 @@ async function feishuProject(t: TestContext, quoted: boolean) {
     assert.equal(bridge.reminderOverview()?.length, 0);
     await factory.dispatcher.emitCardAction(action);
   } else {
-    assert.match(elements[0].text.content, /已设置/);
     assert.equal(button.text.content, "查看我的提醒");
     assert.doesNotMatch(payload.content, /尚未生效|\/timer confirm/);
   }
   assert.equal(bridge.reminderOverview()?.length, 1);
+  const active = JSON.parse(factory.client.createPayloads.at(-1)!.data.content);
+  assert.equal(active.header.template, "green");
+  assert.match(active.header.title.content, /定时任务已设置/);
+  assert.deepEqual(active.body.elements[0].text, { tag: "plain_text", content: "检查变更" });
+  assert.match(JSON.stringify(active.body.elements), /执行时间/);
+  assert.doesNotMatch(JSON.stringify(active), /╭─|\/timer|尚未生效/);
   await bridge.stop();
   clock.time += 180000;
   bridge = new Bridge(options);
@@ -451,8 +511,31 @@ async function feishuProject(t: TestContext, quoted: boolean) {
   const last = factory.client.createPayloads.at(-1)!.data;
   assert.equal(last.receive_id, "oc_direct");
   assert.equal(last.msg_type, "interactive");
+  const delivered = JSON.parse(last.content);
+  assert.equal(delivered.header.template, "blue");
+  assert.match(delivered.header.title.content, /定时任务结果/);
+  assert.equal(delivered.body.elements[0].text.content, "已检查本次变更");
+  assert.match(last.content, /计划时间/);
+  assert.doesNotMatch(last.content, /╭─|\/timer|检查变更"/);
   assert.match(last.content, /已检查本次变更/);
   assert.match(last.content, /延后 10 分钟/);
+  const buttons = delivered.body.elements.filter((e: { tag: string }) => e.tag === "button");
+  assert.deepEqual(
+    buttons.map((item: { text: { content: string } }) => item.text.content),
+    ["知道了", "延后 10 分钟"],
+  );
+  const click = {
+    open_chat_id: "oc_direct",
+    open_message_id: "om_create",
+    operator: { open_id: "ou_user" },
+    action: { value: buttons[0].behaviors[0].value },
+  };
+  const updated = JSON.stringify(await factory.dispatcher.emitCardAction(click));
+  assert.match(updated, /已知晓/);
+  assert.match(updated, /已检查本次变更/);
+  assert.match(updated, /2026-12-14 周一 09:03:00/);
+  assert.doesNotMatch(updated, /╭─|延后 10 分钟/);
+  assert.match(JSON.stringify(await factory.dispatcher.emitCardAction(click)), /失效/);
   assert.deepEqual(
     model.calls.map((c) => c.role),
     ["main", "work"],
@@ -460,13 +543,14 @@ async function feishuProject(t: TestContext, quoted: boolean) {
   assert.equal(model.calls[1].sessionId, model.calls[0].sessionId);
 }
 
-async function feishuGroup(t: TestContext) {
+async function feishuGroup(t: TestContext, cardsEnabled = true) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-group-reminders-"));
   const factory = new FakeFeishuTransportFactory();
   const channel = new FeishuAdapter({
     appId: "cli_group",
     appSecret: "fixture",
     accountId: "work",
+    questionCards: cardsEnabled,
     groupEnabled: true,
     transportFactory: factory,
   });
@@ -569,6 +653,10 @@ for (const mode of ["reminder", "work"]) {
     assert.equal(f.bridge.reminderOverview()!.length, 1);
     assert.equal(f.bridge.reminderOverview()![0].status, "active");
     const [receipt] = f.cards();
+    const setup = JSON.parse(receipt.data.content);
+    assert.equal(setup.header.template, "green");
+    assert.equal(setup.body.elements[0].text.content, instruction);
+    assert.match(setup.header.title.content, mode === "work" ? /定时任务已设置/ : /提醒已设置/);
     assert.equal(receipt.data.receive_id, f.chat);
     assert.match(receipt.data.content, /已设置/);
     assert.match(receipt.data.content, /结果将发到本群/);
@@ -584,10 +672,35 @@ for (const mode of ["reminder", "work"]) {
     assert.ok(f.model.calls[1].input.endsWith(instruction));
     const results = f.cards().filter((p) => p.data.content.includes(answer));
     assert.equal(results.length, 1);
+    const card = JSON.parse(results[0].data.content);
+    assert.match(card.header.title.content, mode === "work" ? /定时任务结果/ : /到点提醒/);
+    assert.equal(card.body.elements[0].text.content, answer);
+    assert.match(results[0].data.content, /2026-12-14 周一 09:03:00/);
     assert.equal(results[0].params.receive_id_type, "chat_id");
     assert.equal(results[0].data.receive_id, f.chat);
   });
 }
+
+test("Feishu without cards receives the receipt and a single timed post in the same group", async (t) => {
+  const f = await feishuGroup(t, false);
+  f.model.step = (role, o) => {
+    if (role !== "main") return "全群会议开始了。";
+    o.reminders!.invoke({ ...create, instruction: "提醒本群开会" });
+    return "已安排。";
+  };
+  await f.emit("三分钟后提醒本群开会");
+  await f.bridge.waitForIdle();
+  const texts = f.client.sentTexts().join("\n");
+  assert.match(texts, /已设置[\s\S]*提醒时间[\s\S]*结果将发到本群/);
+  await f.due();
+  await eventually(() => f.client.createPayloads.some((p) => p.data.content.includes("全群会议开始了")));
+  const results = f.client.createPayloads.filter((p) => p.data.content.includes("全群会议开始了"));
+  assert.equal(results.length, 1);
+  assert.equal(results[0].data.receive_id, f.chat);
+  assert.equal(results[0].data.msg_type, "post");
+  assert.match(results[0].data.content, /到点提醒.*09:03:00/);
+  assert.equal(f.cards().length, 0);
+});
 
 test("open approvals do not grant timer access and removing the admin role blocks the due turn", async (t) => {
   const f = await feishuGroup(t);
@@ -1000,7 +1113,7 @@ test("directly scheduled work still waits for Codex execution approval and answe
     assert.match(answer, /question.*长/);
     await chat;
     await f.idle();
-    assert.equal(f.channel.sentMessages.filter((m) => m.text === "已按选择完成").length, 1);
+    assert.equal(f.channel.sentMessages.filter((m) => m.text.endsWith("\n\n已按选择完成")).length, 1);
   } finally {
     resolveApproval();
     resolveInput();
@@ -1427,7 +1540,7 @@ test("simultaneous reminders are individually submitted in order, not limited by
     resume();
     await f.idle();
   }
-  await eventually(() => f.channel.sentMessages.some((m) => m.text === "四项统一回答"));
+  await eventually(() => f.channel.sentMessages.some((m) => m.text.endsWith("\n\n四项统一回答")));
   assert.equal(f.channel.sentMessages.filter((m) => m.options?.scheduled).length, 1);
 });
 
@@ -1543,6 +1656,15 @@ for (const recovery of ["restart", "suspend"] as const) {
     awake += 25000;
     await emit(2);
     await eventually(() => factory.client.createPayloads.some((p) => p.data.content.includes("本次检查完成")));
+    const card = JSON.parse(factory.client.createPayloads.at(-1)!.data.content);
+    assert.match(card.header.title.content, /到点提醒/);
+    assert.match(JSON.stringify(card), /每 30 秒 · Asia\/Shanghai/);
+    assert.deepEqual(
+      card.body.elements
+        .filter((e: { tag: string }) => e.tag === "button")
+        .map((e: { text: { content: string } }) => e.text.content),
+      ["知道了", "延后 10 分钟", "暂停"],
+    );
     assert.equal(alerts().length, 1);
     assert.equal(model.calls.length, 2);
     assert.equal(model.calls[0].sessionId, model.calls[1].sessionId);

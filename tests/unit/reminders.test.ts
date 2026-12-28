@@ -8,6 +8,8 @@ import { ownerKey, ReminderStore, type Job } from "../../src/reminders/store.js"
 import { ReminderManager, type Actor } from "../../src/reminders/manager.js";
 import { ReminderEngine, resend, type EngineOptions } from "../../src/reminders/engine.js";
 import { scheduledPrompt } from "../../src/reminders/execute.js";
+import { createdNotice, resultCard, resultText } from "../../src/reminders/presentation.js";
+import { controlCard, reminderCard } from "../../src/channels/feishu/feishu-action-card.js";
 import { TimerGuide } from "../../src/reminders/legacy.js";
 import { ChannelDeliveryUnknownError } from "../../src/protocol/channel.js";
 
@@ -50,6 +52,35 @@ test("timer math uses elapsed time and calendar days in the creator's time zone"
   assert.equal(when({ kind: "interval", seconds: 30 }), "2026-12-14T14:20:30");
   assert.throws(() => when({ kind: "interval", seconds: 0 }));
   assert.throws(() => when({ kind: "monthly", day: 31, time: "09:00" }));
+});
+
+test("timer layouts use the job's local day and keep task text out of Feishu Markdown", () => {
+  const instruction = "**检查**\n<at id=all></at>";
+  const condition = "[通知条件](https://example.invalid)";
+  const job = { ...task(), cwd: "/workspace", zone: "America/Los_Angeles", instruction, condition };
+  const setup = createdNotice(job);
+  assert.match(setup.text, /2026-12-13 周日 22:20:00/);
+  assert.match(setup.text, /▸ 通知条件/);
+  const card = controlCard({ ...setup, body: setup.text, labels: [], invoke: () => undefined }, "test");
+  const body = JSON.stringify(card.body);
+  assert.ok(body.includes(JSON.stringify({ tag: "plain_text", content: instruction })));
+  assert.ok(body.includes(JSON.stringify({ tag: "plain_text", content: condition })));
+  assert.ok(!body.includes("/workspace"));
+  const run = {
+    job,
+    id: "test",
+    due: anchor,
+    state: "ready" as const,
+    pages: ["legacy answer"],
+    page: 0,
+    receipts: [],
+  };
+  assert.equal(resultCard(run).panel, undefined);
+  run.pages = [resultText(run, instruction)];
+  const notice = reminderCard(run.pages[0], { ...resultCard(run), ref: "test", recurring: false });
+  assert.ok(JSON.stringify(notice.body).includes(JSON.stringify({ tag: "plain_text", content: instruction })));
+  assert.doesNotMatch(JSON.stringify(notice), /example.invalid|\/workspace/);
+  assert.equal(resultCard({ ...run, pages: ["first", "continuation"] }).panel, undefined);
 });
 
 test("DST gap advances to first valid minute and a fold does not fire twice", () => {
@@ -144,7 +175,7 @@ test("the tool changes only the calling user's task and replays an inbound event
   const m = new ReminderManager(db, () => anchor);
   try {
     const first = m.manage(actor("a"), create);
-    assert.match(first.message, /2026-12-15 17:45/);
+    assert.match(first.message, /2026-12-15 周二 17:45/);
     assert.ok(m.manage(actor("a"), create).duplicate);
     assert.equal(db.list().length, 1);
     assert.throws(() => m.manage(actor("b"), { ...create, to: "other" }));

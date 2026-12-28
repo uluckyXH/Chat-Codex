@@ -130,6 +130,7 @@ export interface ChannelPanel {
 export interface ChannelControls {
   beforeSend?(): void;
   panel?: ChannelPanel;
+  tone?: "success";
   title: string;
   body: string;
   labels: string[];
@@ -199,11 +200,18 @@ export interface ChannelToolProgress {
 
 export type ReminderCardHandler = (action: {
   ref: string; index: number; chat: string; messageId: string; actor: string;
-}) => { label: string; body: string } | undefined;
+}) => { label: string; body: string; panel?: ChannelPanel } | undefined;
+
+export interface ReminderCard {
+  ref: string;
+  recurring: boolean;
+  title?: string;
+  panel?: ChannelPanel;
+}
 
 export interface SendOptions {
   /** Internal only. Never use a reply target or a foreground correlation ID for a scheduled page. */
-  scheduled?: { uuid: string; card?: { ref: string; recurring: boolean } };
+  scheduled?: { uuid: string; card?: ReminderCard };
   /** Recheck authorization immediately before sending, including reply fallbacks. */
   beforeSend?(): void;
   replyToMessageId?: string;

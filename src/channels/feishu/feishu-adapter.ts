@@ -331,7 +331,7 @@ export class FeishuAdapter implements ChannelAdapter {
           (target.conversation.kind === "group" && !this.groupEnabled)) throw new Error("定时提醒的飞书目标不可用。");
       const card = options.scheduled.card;
       if (card && this.useQuestionCards) {
-        const content = JSON.stringify(reminderCard(text,card.ref,card.recurring));
+        const content = JSON.stringify(reminderCard(text, card));
         if (Buffer.byteLength(JSON.stringify({content,receive_id:target.conversation.id})) <= 23_800) {
           return this.sendFeishuMessage(target,"interactive",content,options);
         }

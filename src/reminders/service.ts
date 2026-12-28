@@ -18,6 +18,7 @@ import { ReminderEngine, resend } from "./engine.js";
 import { TimerGuide, legacyGuide } from "./legacy.js";
 import { type RunInChat } from "./execute.js";
 import { targetFor } from "./interactions.js";
+import { createdNotice, resultCard, resultText } from "./presentation.js";
 import { type Actor, ReminderManager, requestKey, safeHint, nextLabel, states } from "./manager.js";
 import { ownerKey, reference, ReminderStore, type Destination, type Run } from "./store.js";
 
@@ -93,8 +94,11 @@ export class ReminderService {
       monotonicNow: options.monotonicNow,
       inChat: options.inChat,
       authorize: (d) => this.authorize(d),
-      pages: ({ job: { destination: d } }, text) =>
-        options.channels.require(d.channelId).textPages?.(targetFor(d), text) ?? [text],
+      pages: (run, text) => {
+        const d = run.job.destination;
+        const body = run.diagnostic ? text : resultText(run, text);
+        return options.channels.require(d.channelId).textPages?.(targetFor(d), body) ?? [body];
+      },
       send: (run, guard) => this.deliver(run, guard),
       failureNotice: (run) =>
         [
@@ -209,7 +213,7 @@ export class ReminderService {
     const uuid = requestKey(`page:${run.id}:${run.page}`).slice(0, 32);
     const card =
       !run.diagnostic && channel.onReminderAction && run.page + 1 === run.pages.length
-        ? { ref: requestKey("card:" + uuid).slice(0, 24), recurring: run.job.rule.kind !== "once" }
+        ? { ref: requestKey("card:" + uuid).slice(0, 24), recurring: run.job.rule.kind !== "once", ...resultCard(run) }
         : undefined;
     if (card) this.store.action("card:" + card.ref, run.id, this.now() + 7 * 86400_000);
     return this.options.delivery.deliverText(
@@ -260,7 +264,11 @@ export class ReminderService {
         if (result.duplicate) return;
         this.engine.wake();
       }
-      return { label: ["已知晓", "已延后 10 分钟", "已暂停"][index], body: run.pages.at(-1)! };
+      return {
+        label: ["已知晓", "已延后 10 分钟", "已暂停"][index],
+        body: run.pages.at(-1)!,
+        panel: resultCard(run).panel,
+      };
     } catch {
       return;
     }
@@ -406,30 +414,37 @@ export class ReminderService {
   }
 
   async deliverReceipt(m: ChannelMessage, target: ChannelTarget, receipt: string) {
-    if (!(await this.offerReceipt(m, receipt))) await this.options.delivery.sendFinal(target, receipt);
+    const actor = this.actors.get(m);
+    if (!actor || !(await this.offerReceipt(actor, receipt))) await this.options.delivery.sendFinal(target, receipt);
   }
 
   /** Only the stored operation receipt can carry action buttons. */
-  private async offerReceipt(m: ChannelMessage, receipt: string) {
-    const actor = this.actors.get(m);
-    const channel = this.options.channels.get(m.channelId);
-    if (!actor || !channel?.sendControls || this.lifetime.signal.aborted) return false;
+  private async offerReceipt(actor: Actor, receipt: string) {
     const d = actor.destination;
+    const channel = this.options.channels.get(d.channelId);
+    if (!channel?.sendControls || this.lifetime.signal.aborted) return false;
     const result = this.store.receipt(ownerKey(d), actor.requestId);
     if (!result || result.message !== receipt || (!result.ref && !result.confirmation)) return false;
     const target = targetFor(d);
     const beforeSend = () => requireInput(this.authorize(d), "聊天授权已变化。");
     const draft = result.confirmation;
     try {
+      // A replay may refer to a task that has already fired or changed.
+      // Render the structured version only if it matches the saved receipt.
+      const job = result.version === 1 && result.ref ? this.store.get(result.ref) : undefined;
+      const notice = job?.revision === 1 && job.next !== null ? createdNotice(job) : undefined;
+      const created = notice?.text === receipt ? notice : undefined;
       return await channel.sendControls(target, {
-        title: draft ? "定时任务 · 请确认" : "定时任务",
+        title: created?.title ?? (draft ? "定时任务 · 请确认" : "定时任务"),
+        panel: created?.panel,
+        tone: created ? "success" : undefined,
         body: receipt,
         labels: draft ? ["确认", "放弃"] : [d.kind === "group" ? "查看我在本群的任务" : "查看我的提醒"],
         beforeSend,
         invoke: (index) => {
           try {
             beforeSend();
-            const binding = this.options.state.getBinding(m.routeKey);
+            const binding = this.options.state.getBinding(d.routeKey);
             const current = {
               ...actor,
               acceptedAt: this.now(),
@@ -440,9 +455,11 @@ export class ReminderService {
               ? this.manager.confirm(current, draft, index === 1).message
               : this.commands.list(current);
             this.engine.wake();
-            void this.options.channels
-              .sendText(target, reply, { beforeSend })
-              .catch(() => this.options.logger.warn("定时任务回执未确认，请发 /timer 核对。"));
+            const send = async () => {
+              if (draft && (await this.offerReceipt(current, reply))) return;
+              await this.options.channels.sendText(target, reply, { beforeSend });
+            };
+            void send().catch(() => this.options.logger.warn("定时任务回执未确认，请发 /timer 核对。"));
           } catch (error) {
             return safeHint(error);
           }

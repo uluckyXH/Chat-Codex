@@ -344,7 +344,7 @@ async function legacyConversation() {
         assert.match(JSON.stringify(output),/revision/);
       } else {
         await until(() => channel.sentMessages.length > 0, "legacy timer");
-        assert.equal(channel.sentMessages.at(-1).text, "done-legacy-fired");
+        assert.match(channel.sentMessages.at(-1).text, /^╭─【Chat-Codex · 到点提醒】[\s\S]*\n\ndone-legacy-fired$/);
         assert.equal(counter, 1);
         assert.ok(bodies[0].includes("This is a scheduled task."));
         const db = new ReminderStore(file);
@@ -449,7 +449,7 @@ async function scheduledGroup(name) {
     assert.equal(counter, 1);
     assert.equal(scheduled().length, 1);
     assert.equal(scheduled()[0].target.routeKey, key);
-    assert.equal(scheduled()[0].text, "done-group-fired");
+    assert.match(scheduled()[0].text, /^╭─【Chat-Codex · 定时任务结果】[\s\S]*\n\ndone-group-fired$/);
     assert.equal(state.getBinding(key).sessionId, sessionId);
     assert.match(bodies[0], /This is a scheduled task/);
     assert.ok(bodies[0].includes("三分钟后在本群汇报项目变更"));
@@ -630,7 +630,7 @@ async function scheduledWeixin() {
     await second.start();
     await until(() => sent.length > 0, "scheduled result");
     assert.equal(sent.length, 1, "Weixin stays silent through scheduled commentary after restart");
-    assert.equal(sent[0].item_list[0].text_item.text, "done-timer-fired");
+    assert.match(sent[0].item_list[0].text_item.text, /^╭─【Chat-Codex · 到点提醒】\n│ .* 周. .*\n╰─ 单次 · Asia\/Shanghai\n\ndone-timer-fired$/);
     assert.equal(sent[0].to_user_id, "peer");
     assert.equal(sent[0].context_token, "test_weixin_context");
     assert.equal(sent[0].run_id, undefined);
@@ -693,6 +693,7 @@ async function scheduledWeixin() {
     await second.waitForIdle();
     assert.equal(counter, 2);
     assert.match(sent[0].item_list[0].text_item.text, /^【Chat-Codex · 已设置】/);
+    assert.match(sent[0].item_list[0].text_item.text, /╭─ 下次执行[\s\S]*通知条件\n仅在有新公告时通知/);
     assert.equal(sent[1].item_list[0].text_item.text, "done-timer-web-create");
     assert.doesNotMatch(JSON.stringify(sent), /尚未生效|\/timer confirm/);
     const work = second.reminderOverview().filter((job) => job.status === "active");
@@ -714,7 +715,7 @@ async function scheduledWeixin() {
     assert.equal(sent.length, 1);
     assert.equal(sent[0].to_user_id, "peer");
     assert.equal(sent[0].context_token, "test_weixin_context");
-    assert.equal(sent[0].item_list[0].text_item.text, "模拟公告已更新。");
+    assert.match(sent[0].item_list[0].text_item.text, /^╭─【Chat-Codex · 定时任务结果】[\s\S]*每 5 分钟 · Asia\/Shanghai\n\n模拟公告已更新。$/);
     const request = JSON.parse(bodies[0]).input.filter((i) => i.role === "user").at(-1);
     assert.match(request.content.map((s) => s.text).join(""), /联网查看示例服务的额度重置公告\n\n仅在有新公告时通知$/);
     const db = new ReminderStore(file);
