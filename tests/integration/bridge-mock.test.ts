@@ -2404,7 +2404,7 @@ test("Bridge times out request_user_input as unanswered", async () => {
   assert.ok(channel.sentMessages.some((message) => message.text.includes("Codex 会自己决定下一步")));
 });
 
-test("Bridge auto-cancels MCP approval compatibility request_user_input", async () => {
+test("Bridge leaves an unverified MCP lookalike question unanswered", async () => {
   const channel = new MockChannelAdapter();
   const codex = new RequestUserInputCodexAdapter([{
     id: "mcp_tool_call_approval_1",
@@ -2425,7 +2425,7 @@ test("Bridge auto-cancels MCP approval compatibility request_user_input", async 
   await bridge.stop();
 
   assert.deepEqual(codex.resolvedInputs[0]?.response.answers.mcp_tool_call_approval_1.answers, []);
-  assert.ok(channel.sentMessages.some((message) => message.text.includes("不支持 MCP/app tool 授权")));
+  assert.ok(channel.sentMessages.some((message) => message.text.includes("无法核实这项旧版审批")));
   assert.equal(channel.sentMessages.some((message) => message.text.includes("Codex 暂停了当前任务，需要你确认后继续")), false);
 });
 
@@ -2452,7 +2452,7 @@ test("Bridge does not auto-cancel ordinary allow cancel request_user_input choic
   await bridge.stop();
 
   assert.deepEqual(codex.resolvedInputs[0]?.response.answers.confirm_operation.answers, ["Allow"]);
-  assert.equal(channel.sentMessages.some((message) => message.text.includes("不支持 MCP/app tool 授权")), false);
+  assert.equal(channel.sentMessages.some((message) => message.text.includes("无法核实这项旧版审批")), false);
 });
 
 test("Bridge does not add duplicate synthetic other choice when option already asks for suggestions", async () => {

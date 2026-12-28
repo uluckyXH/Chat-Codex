@@ -2,6 +2,10 @@
 
 这个目录存放 Chat-Codex 的设计和执行依据。后续开发时先读本文档，再进入具体需求或技术设计。
 
+## MCP 工具审批
+
+[微信和飞书的 MCP 工具审批](mcp-tool-approvals.zh-CN.md)说明如何批准、拒绝、处理过期请求，以及哪些交互保留在本机。新旧协议均复用普通审批队列。
+
 ## 2026-12-14 · 定时任务回到当前会话
 
 [设计首页](reminders/README.md) · [消息直达、旧会话一次引导与 CLI](reminders/01-conversation-and-tools.zh-CN.md) · [到点投递](reminders/02-delivery.zh-CN.md) · [终端与磁盘日志](reminders/03-logs.zh-CN.md) · [开发与验收](reminders/04-implementation-and-tests.zh-CN.md) · [忙时提交、补充消息和休眠告警](reminders/05-live-dispatch.zh-CN.md)
@@ -211,7 +215,7 @@
   Codex app-server 重连提示独立通知设计。说明如何把 `Reconnecting... n/m` 从普通 progress 中结构化识别出来，保留本地进度可见性，并在最后一次重连尝试时通过 `codex.notification kind=connection` 主动通知微信/飞书。
 
 - `codex-request-user-input-design.zh-CN.md`
-  Codex `item/tool/requestUserInput` 聊天交互设计。说明 `/a数字` 短命令、单选加补充说明、群聊发起人回答、pending input 锁、30 分钟超时和 secret 拒绝；MCP 仍暂不适配，仅对 MCP/app tool approval 兼容路径做识别和自动取消，防止误授权。
+  Codex `item/tool/requestUserInput` 聊天交互设计。说明 `/a数字` 短命令、单选加补充说明、群聊发起人回答、pending input 锁、30 分钟超时和 secret 拒绝；MCP 工具审批现已[单独接入](mcp-tool-approvals.zh-CN.md)。
 
 - `session-list-pagination-design.zh-CN.md`
   Session 列表展示与分页设计。说明 `/sessions`、`/session`、`/sessions all`、`/resume` 和 `/use` 如何统一列表格式、排序、分页和编号选择交互，避免历史 session 很多时刷屏。

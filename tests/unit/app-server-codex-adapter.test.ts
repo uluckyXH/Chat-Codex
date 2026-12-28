@@ -456,6 +456,21 @@ rl.on("line", (line) => {
       send({ method: "item/tool/requestUserInput", id: "input-1", params: { threadId, turnId, itemId: "input-item-1", questions: [{ id: "confirm_path", header: "确认路径", question: "是否继续？", isOther: true, isSecret: false, options: [{ label: "Yes (Recommended)", description: "继续当前方案。" }, { label: "No", description: "停止并重新考虑。" }] }] } });
       return;
     }
+    if (prompt.includes("mcp tool fixture")) {
+      const params = {
+        threadId: prompt.includes("other thread") ? "foreign-thread" : threadId,
+        turnId: prompt.includes("other turn") ? "foreign-turn" : turnId,
+        serverName: "test-notes", mode: "form", message: "Run edit?",
+        requestedSchema: { type: "object", properties: {} },
+        _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "edit_note" },
+      };
+      send({ method: "mcpServer/elicitation/request", id: "mcp-1", params });
+      if (prompt.includes("expired")) {
+        send({ method: "serverRequest/resolved", params: { threadId, requestId: "mcp-1" } });
+        send({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: "completed", items: [] } } });
+      }
+      return;
+    }
     if (prompt.includes("mcp elicitation unsupported")) {
       send({ method: "mcpServer/elicitation/request", id: "mcp-1", params: { threadId, turnId, serverName: "private-app", mode: "url", message: "需要授权", url: "https://example.test/auth", elicitationId: "elicitation-1", _meta: null } });
       return;
@@ -530,6 +545,7 @@ rl.on("line", (line) => {
     return;
   }
   if (message.id === "mcp-1") {
+    fs.writeFileSync(${JSON.stringify(path.join(root,"mcp-action"))}, message.result.action);
     send({ method: "item/completed", params: { threadId, turnId, completedAtMs: Date.now(), item: { type: "agentMessage", id: "msg-1", text: "mcp action " + message.result.action, phase: null, memoryCitation: null } } });
     send({ method: "turn/completed", params: { threadId, turn: { id: turnId, items: [], itemsView: "complete", status: "completed", error: null, startedAt: 1778716800, completedAt: 1778716801, durationMs: 1000 } } });
     return;
@@ -716,7 +732,7 @@ test("AppServerCodexAdapter resolves request_user_input through bridge answers",
   await assert.rejects(() => adapter.resolveUserInput("input-1", { answers: {} }), /未找到/);
 });
 
-test("AppServerCodexAdapter cancels MCP elicitation and dynamic tool calls without enabling tools", async (t) => {
+test("AppServerCodexAdapter cancels external MCP URLs and unsupported dynamic tool calls", async (t) => {
   const root = tempDir();
   const adapter = new AppServerCodexAdapter({ codexBin: fakeCodexBin(root) });
   t.after(() => adapter.stop());
@@ -735,10 +751,68 @@ test("AppServerCodexAdapter cancels MCP elicitation and dynamic tool calls witho
     toolEvents.push(event);
   }
 
-  assert.ok(mcpEvents.some((event) => event.type === "assistant.progress" && event.text.includes("MCP elicitation")));
+  assert.ok(mcpEvents.some((event) => event.type === "codex.notification" && event.notification.text.includes("MCP 外部链接授权")));
+  assert.doesNotMatch(JSON.stringify(mcpEvents), /example.test|private-app/);
   assert.ok(mcpEvents.some((event) => event.type === "assistant.completed" && event.text === "mcp action cancel"));
   assert.ok(toolEvents.some((event) => event.type === "assistant.progress" && event.text.includes("动态工具")));
   assert.ok(toolEvents.some((event) => event.type === "assistant.completed" && event.text === "tool success false"));
+});
+
+test("MCP approvals cannot be attached to an unrelated session or an unknown turn", { timeout: 10000 }, async (t) => {
+  const root = tempDir();
+  const adapter = new AppServerCodexAdapter({ codexBin: fakeCodexBin(root) });
+  t.after(async () => {
+    await adapter.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const session = await adapter.startSession({ routeKey: "route-1", cwd: root });
+  for (const suffix of ["other thread", "other turn"]) {
+    const events: CodexEvent[] = [];
+    for await (const event of adapter.run(session.id, "mcp tool fixture " + suffix)) events.push(event);
+    assert.ok(!events.some((e) => e.type === "approval.requested"));
+    assert.ok(events.some((e) => e.type === "assistant.completed" && e.text === "mcp action cancel"));
+  }
+});
+
+test("interrupting a turn cancels the open MCP tool request and invalidates its ID", { timeout: 10000 }, async (t) => {
+  const root = tempDir();
+  const adapter = new AppServerCodexAdapter({ codexBin: fakeCodexBin(root) });
+  t.after(async () => {
+    await adapter.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const session = await adapter.startSession({ routeKey: "route-1", cwd: root });
+  let pending = false;
+  for await (const event of adapter.run(session.id, "mcp tool fixture")) {
+    if (event.type === "approval.requested") {
+      pending = true;
+      await adapter.cancel(session.id);
+      await assert.rejects(adapter.resolveApproval(event.approval.adapterApprovalId!, "approve"), /未找到/);
+    }
+  }
+  assert.equal(pending, true);
+  // Interrupt closes the local turn immediately. Observe the child receiving
+  // the actual response before reading its record, even under concurrent load.
+  const record = path.join(root, "mcp-action");
+  await waitForUnit(() => !!fs.statSync(record, { throwIfNoEntry: false })?.size);
+  assert.equal(fs.readFileSync(record, "utf8"), "cancel");
+});
+
+test("server expiry closes the MCP approval and late approvals cannot write back", { timeout: 10000 }, async (t) => {
+  const root = tempDir();
+  const adapter = new AppServerCodexAdapter({ codexBin: fakeCodexBin(root) });
+  t.after(async () => {
+    await adapter.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const session = await adapter.startSession({ routeKey: "route-1", cwd: root });
+  const events: CodexEvent[] = [];
+  for await (const event of adapter.run(session.id, "mcp tool fixture expired")) events.push(event);
+  const request = events.find((e) => e.type === "approval.requested");
+  assert.ok(request?.approval.kind === "mcp_tool");
+  const key = request.approval.adapterApprovalId!;
+  assert.ok(events.some((e) => e.type === "approval.resolved" && e.adapterApprovalId === key));
+  await assert.rejects(adapter.resolveApproval(key, "approve"), /未找到/);
 });
 
 test("AppServerCodexAdapter clears pending approvals when app-server resolves request elsewhere", async () => {

@@ -1276,11 +1276,11 @@ export class AppServerCodexAdapter implements CodexAdapter {
         : { id: request.id, error: { code: -32602, message: "currentTime/read requires threadId" } });
       return;
     }
-    if (request.method === "item/tool/requestUserInput") {
+    const approval = approvalFromServerRequest(request.method, request.id, params);
+    if (request.method === "item/tool/requestUserInput" && !approval) {
       this.handleUserInputServerRequest(request, params);
       return;
     }
-    const approval = approvalFromServerRequest(request.method, request.id, params);
     if (!approval) {
       const fallback = unsupportedServerRequestResponse(request.method, params);
       if (fallback.notice) this.emitRequestNotice(request.method, fallback.notice);
@@ -1295,6 +1295,12 @@ export class AppServerCodexAdapter implements CodexAdapter {
     approval.adapterApprovalId = adapterApprovalId;
     const turnId = approval.turnId;
     const sessionId = this.sessionStore.resolveThreadSession(approval.sessionId);
+    if (approval.kind === "mcp_tool" && (!this.sessionStore.has(sessionId) ||
+        this.turns.isClosed(turnId) || this.turns.get(turnId)?.sessionId !== sessionId)) {
+      // Never attach an uncorrelated tool approval to a different or newly-created turn.
+      this.writeMessage({ id: request.id, result: responseForApprovalDecision(request.method, params, "cancel") });
+      return;
+    }
     if (this.turns.isClosed(turnId) || (approval.kind === "human_command"
       && (!this.sessionStore.has(sessionId) || !approval.command?.trim() || turnId === "unknown-turn"))) {
       this.writeMessage({ id: request.id, error: { code: -32602, message: "approval has no active or displayable target" } });

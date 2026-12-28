@@ -222,8 +222,8 @@ test("app-server unsupported server request mapper fails closed with visible not
     message: "需要授权",
   });
   assert.deepEqual(elicitation.result, { action: "cancel", content: null, _meta: null });
-  assert.match(elicitation.notice?.text ?? "", /MCP elicitation/);
-  assert.equal(elicitation.notice?.kind, "tool");
+  assert.match(elicitation.notice?.text ?? "", /MCP 外部链接授权/);
+  assert.equal(elicitation.notice?.kind, "warning");
 
   const toolCall = unsupportedServerRequestResponse("item/tool/call", {
     threadId: "thread-1",

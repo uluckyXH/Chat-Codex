@@ -38,6 +38,7 @@ export function chatHelp(policy: ChannelDeliveryPolicy, canToggleGroups: boolean
       "文字题  直接回复。多道文字题和混合题每题一行，一起发送",
       "暂停题和可选题按提示回答。也可用 /a 2 1 3，/a0 跳过当前题",
       "/OK  允许一次    /NO  按提示拒绝或中止",
+      "MCP 工具审批也用 /OK 或 /NO，飞书可点卡片",
       "/P  仅在审批提示允许时，本会话内同类操作通过",
       "/retry 编号  补发未送达的结果"),
     section("进度与设置",

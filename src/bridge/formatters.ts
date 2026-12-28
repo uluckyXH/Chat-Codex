@@ -662,6 +662,7 @@ export function formatApprovalKindForUser(kind: string): string {
     case "file_change": return "文件变更";
     case "permissions": return "权限变更";
     case "network": return "网络访问";
+    case "mcp_tool": return "MCP 工具调用";
     case "legacy_exec": return "旧版命令审批";
     case "legacy_patch": return "旧版补丁审批";
     default: return kind;

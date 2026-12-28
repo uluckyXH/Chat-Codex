@@ -224,10 +224,11 @@ export const APP_SERVER_PROTOCOL_CAPABILITIES: AppServerProtocolCapability[] = [
     "applyPatchApproval",
     "execCommandApproval",
     "item/tool/requestUserInput",
+    // Codex tool approvals only. Data entry, verification and URL flows stay local.
+    "mcpServer/elicitation/request",
     "currentTime/read",
   ]),
   ...cap("server_request", "unsupported_visible", "adapter", [
-    "mcpServer/elicitation/request",
     "item/tool/call",
     "account/chatgptAuthTokens/refresh",
     "attestation/generate",

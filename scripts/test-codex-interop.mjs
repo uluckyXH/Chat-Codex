@@ -6,6 +6,10 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { ApprovalManager } from "../dist/src/approvals/approval-manager.js";
+import { FeishuAdapter } from "../dist/src/channels/feishu/feishu-adapter.js";
+import { FakeFeishuTransportFactory, sampleFeishuCardActionEvent, sampleFeishuTextEvent } from "../dist/tests/helpers/feishu-fakes.js";
 import { AppServerCodexAdapter } from "../dist/src/codex/app-server-codex-adapter.js";
 import { WeixinAdapter, weixinMessageToChannelMessage } from "../dist/src/channels/weixin/weixin-adapter.js";
 import { ReminderStore } from "../dist/src/reminders/store.js";
@@ -70,6 +74,15 @@ const server = http.createServer(async (req, res) => {
       call_id: `ask-${scenario}`,
       name: scenario === "rpc" ? "request_user_input" : "request_user_input_async",
       arguments: JSON.stringify({ questions: asyncSheets[scenario]?.questions ?? questions }),
+    };
+  }
+  if (n === 1 && scenario.startsWith("mcp-")) {
+    item = {
+      type: "function_call",
+      namespace: "mcp__fixture",
+      name: "edit_note",
+      call_id: "mock_edit",
+      arguments: JSON.stringify({ label: "fixture-private-value" }),
     };
   }
   if (scenario === "timer-create" && n === 1) {
@@ -550,6 +563,129 @@ async function liveSteering() {
   }
 }
 
+async function mcpApproval(platform, native, allow) {
+  const name = ["mcp", platform, native ? "form" : "legacy", allow ? "allow" : "deny"].join("-");
+  const dir = path.join(root, name);
+  const factory = new FakeFeishuTransportFactory();
+  const sent = [];
+  const account = { accountId: "bot", token: "fixture", savedAt: "login", baseUrl: "https://example.invalid" };
+  const weixin = platform === "weixin";
+  const channel = weixin
+    ? new WeixinAdapter({
+        id: "weixin-fixture",
+        accountId: "bot",
+        pollOnStart: false,
+        stateDir: dir,
+        outboundMinIntervalMs: 0,
+        store: { loadAccount: () => account, getDefaultAccount: () => account, rootDir: dir },
+        apiOptions: {
+          fetch: async (url, init) => {
+            if (String(url).endsWith("/sendmessage")) sent.push(JSON.parse(init.body).msg.item_list[0].text_item.text);
+            return Response.json({ ret: 0, message_id: "wx-" + sent.length, typing_ticket: "test" });
+          },
+        },
+      })
+    : new FeishuAdapter({
+        accountId: "bot",
+        appId: "cli_1234567890abcdef",
+        appSecret: "fixture",
+        transportFactory: factory,
+      });
+  const state = new FileStateStore({ rootDir: dir });
+  const approvals = new ApprovalManager();
+  const chat = weixin ? "peer" : "oc_direct";
+  const key = channel.id + ":bot:direct:" + chat;
+  const at = new Date().toISOString();
+  state.trustRoute({
+    routeKey: key,
+    channelId: channel.id,
+    accountId: "bot",
+    conversationKind: "direct",
+    conversationId: chat,
+    trustedAt: at,
+    trustedBySenderId: weixin ? "peer" : "ou_user",
+    trustMethod: "pairing_code",
+    createdAt: at,
+    updatedAt: at,
+  });
+  const bridge = new Bridge({
+    channel,
+    codex: adapter(),
+    state,
+    approvals,
+    cwd,
+    routeTrustMode: "real_channels",
+    progressMode: "silent",
+  });
+  let seq = 0;
+  const send = (text) =>
+    weixin
+      ? bridge.handleMessage(
+          weixinMessageToChannelMessage(channel.id, "bot", {
+            message_id: String(++seq),
+            create_time_ms: Date.now(),
+            from_user_id: "peer",
+            context_token: "wx_fixture",
+            item_list: [{ type: 1, text_item: { text } }],
+          }),
+        )
+      : factory.dispatcher.emitReceive(sampleFeishuTextEvent({ message: { content: JSON.stringify({ text }) } }));
+  try {
+    reset(name);
+    await bridge.start();
+    await send("只调用本机测试工具");
+    await until(() => approvals.list(key)[0]?.presentation?.phase === "ready" || counter > 1, name + " approval");
+    const [pending] = approvals.list(key);
+    assert.equal(pending?.kind, "mcp_tool", name);
+    assert.equal(counter, 1);
+    if (weixin) {
+      const prompt = sent.find((s) => s.includes("MCP 工具审批"));
+      assert.match(prompt, /fixture[\s\S]*edit_note[\s\S]*\/OK[\s\S]*\/NO/);
+      assert.doesNotMatch(prompt, /fixture-private-value|\/P /);
+      await send("/p");
+      assert.equal(approvals.list(key).length, 1);
+      await send(allow ? "/ok" : "/no");
+    } else {
+      const [card] = [...factory.client.replyPayloads, ...factory.client.createPayloads].filter(
+        (p) => p.data.msg_type === "interactive",
+      );
+      const data = JSON.parse(card.data.content);
+      assert.equal(data.header.title.content, "MCP 工具审批");
+      assert.match(card.data.content, /fixture.*edit_note/);
+      assert.doesNotMatch(card.data.content, /fixture-private-value/);
+      const buttons = data.elements.find((e) => e.tag === "action").actions;
+      assert.deepEqual(
+        buttons.map((b) => b.value.decision),
+        ["approve", "deny"],
+      );
+      const event = sampleFeishuCardActionEvent({ action: { value: buttons[allow ? 0 : 1].value } });
+      const click = (input) => factory.dispatcher.emitCardAction(input);
+      await click({ ...event, operator: { open_id: "ou_elsewhere" } });
+      assert.equal(approvals.list(key).length, 1);
+      const result = await click(event);
+      assert.equal(result.toast.type, "success");
+      assert.notEqual((await click(event)).toast.type, "success");
+    }
+    await until(() => counter === 2, name + " response");
+    await bridge.waitForIdle();
+    const output = JSON.stringify(
+      JSON.parse(bodies[1])
+        .input.filter((i) => i.type === "function_call_output")
+        .at(-1),
+    );
+    if (allow) assert.match(output, /MOCK_NOTE_EDIT_1/);
+    else {
+      assert.doesNotMatch(output, /MOCK_NOTE_EDIT/);
+      assert.match(output, /user (rejected|cancelled) MCP tool call/);
+    }
+    assert.equal(approvals.open(key).length, 0);
+    assert.equal((weixin ? sent : factory.client.sentTexts()).filter((s) => s.includes("done-" + name)).length, 1);
+    console.log(name, "ok · scoped approval and tool outcome");
+  } finally {
+    await bridge.stop();
+  }
+}
+
 async function scheduledWeixin() {
   const file = path.join(root, "reminders.sqlite");
   const stateDir = path.join(root, "weixin");
@@ -854,6 +990,29 @@ stream_max_retries = 0
 `,
   );
   const originalConfig=fs.readFileSync(path.join(home,"config.toml"));
+  const configFile = path.join(home, "config.toml");
+  const toolPath = fileURLToPath(new URL("./fixtures/approval-mcp.mjs", import.meta.url));
+  try {
+    for (const native of [true, false]) {
+      fs.writeFileSync(
+        configFile,
+        [
+          originalConfig.toString(),
+          "[mcp_servers.fixture]",
+          "command = " + JSON.stringify(process.execPath),
+          "args = " + JSON.stringify([toolPath]),
+          'default_tools_approval_mode = "prompt"',
+          "required = true",
+          "[features]",
+          "tool_call_mcp_elicitation = " + native,
+        ].join("\n"),
+      );
+      for (const platform of ["weixin", "feishu"])
+        for (const allow of [true, false]) await mcpApproval(platform, native, allow);
+    }
+  } finally {
+    fs.writeFileSync(configFile, originalConfig);
+  }
   await legacyConversation();
   await scheduledGroup("group-native");
   await scheduledGroup("group-cli");

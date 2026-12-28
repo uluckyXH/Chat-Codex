@@ -13,6 +13,7 @@ type ApprovalDecisionSource = Pick<ApprovalRequest, "kind" | "availableDecisions
 
 export function availableApprovalDecisions(approval: ApprovalDecisionSource): ApprovalDecision[] {
   const configured = approval.availableDecisions;
+  if (approval.kind === "mcp_tool" && !configured) return ["deny", "cancel"];
   if (approval.kind === "human_command") {
     const once: ApprovalDecision[] = ["approve", "deny", "cancel"];
     return configured ? once.filter((decision) => configured.includes(decision)) : once;
@@ -38,6 +39,7 @@ export function unsupportedApprovalDecisionText(
   approval: ApprovalDecisionSource,
   requested: ApprovalDecision,
 ): string {
+  if (approval.kind === "mcp_tool") return "这项 MCP 审批不支持该操作。请用 /OK 仅允许本次，或用 /NO 拒绝。";
   if (approval.kind === "terminal_input" && requested === "approve-session") {
     return "这是终端输入审批，只支持 /OK 本次允许或 /NO 取消并中止当前任务；不支持 /P 本会话通过。";
   }

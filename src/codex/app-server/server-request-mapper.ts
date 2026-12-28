@@ -39,7 +39,7 @@ export function unsupportedServerRequestResponse(
       notice: {
         ...context,
         text: mcpElicitationNotice(params),
-        kind: "tool",
+        kind: "warning",
       },
     };
   }
@@ -147,14 +147,10 @@ function unsupportedError(message: string): { code: number; message: string } {
 }
 
 function mcpElicitationNotice(params: Record<string, unknown>): string {
-  const serverName = stringValue(params.serverName);
-  const mode = stringValue(params.mode);
-  const message = stringValue(params.message);
-  return [
-    `Codex 请求 MCP elicitation${serverName ? `（${serverName}）` : ""}${mode ? `：${mode}` : ""}。`,
-    message ? `摘要：${message}` : undefined,
-    "Chat-Codex 当前不处理 MCP 交互，本次请求已取消。",
-  ].filter(Boolean).join("\n");
+  const kind = params.mode === "url" ? "外部链接授权"
+    : params.mode === "openai/userVerification" ? "设备验证"
+    : "表单或无法核实的授权";
+  return `MCP ${kind}需要在本机 Codex 处理。本次请求已取消，未授权。`;
 }
 
 function dynamicToolNotice(params: Record<string, unknown>): string {

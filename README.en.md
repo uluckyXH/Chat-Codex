@@ -186,7 +186,7 @@ A follow-up like “Remind me in 15 minutes” uses the time the follow-up arriv
 - Scheduled work stays in its original project and follows the bound session's permissions and execution approvals. Legacy checks pause if those permissions exceed their original read-only scope.
 - Press `t` on the live log screen to inspect results and manage tasks. Press `p` to pause or resume, `x` to cancel or `f` to resend unconfirmed pages. Verify ambiguous deliveries on the device first.
 - Keep the host awake, the service running and the channel connected. Model and network latency affect arrival. Intervals accept positive whole seconds. On restart or detected wake, Chat-Codex skips missed occurrences and sends one warning per affected task to the original chat. One-time tasks end. Recurring tasks resume on their original schedule.
-- Setup receipts show local time and recurrence in a Weixin text block or green Feishu card. Successful runs send only the Codex answer as the message body. Feishu keeps its buttons for acknowledgement, snoozing for ten minutes and pausing a recurring task. Platform acceptance does not guarantee a phone notification.
+- Setup receipts show local time and recurrence in a Weixin text block or green Feishu card. Successful runs send only the Codex answer as the message body. On Feishu, snoozing adds a run ten minutes later and preserves the original schedule. You can also acknowledge the result or pause future occurrences of a recurring task. Platform acceptance does not guarantee a phone notification.
 
 Protect `~/.chat-codex/state/bridge/reminders.sqlite`. It contains instructions, chat identifiers, run status, final results and page receipts. Run history is retained for 30 days. See the [design](docs/reminders/README.md) and [test report](reports/tests/bound-reminder-session.zh-CN.md) in Chinese.
 
@@ -331,6 +331,8 @@ During `/resume` selection, `1`, `/use 1` and `/resume 1` all select the first i
 Feishu supports buttons, multi-question forms, plan actions and single-use group approvals. Subscribe to `card.action.trigger` for button callbacks. Set `CHAT_CODEX_FEISHU_QUESTION_CARDS=0` to use text for questions and controls. Mandatory human decisions require fresh approval each time.
 
 Weixin presents one approval at a time. Review it and send `/ok` or `/no` on its own. Wait for the next prompt before replying again. Use `/status` for the queue size and `/status full` for the current request. Feishu keeps separate cards that you can handle in any order. With several pending requests, click the relevant card, quote the matching message or use the exact command offered for that item.
+
+**MCP tool approvals** show the server and tool. Use `/ok` once or `/no` to decline on Weixin, or use the Feishu card. In DMs, `/p` is available only when Codex offers a session grant. Groups keep their existing approval policy and permit only single-use decisions. Argument values stay out of the prompt. If unsure, decline and check the operation first. Forms that need input, browser authorization and device verification require local interaction. See the [MCP approval guide](docs/mcp-tool-approvals.zh-CN.md) in Chinese.
 
 Network approvals show the target host, protocol and port when provided. The prompt also lists extra network and file permissions. If Chat-Codex cannot interpret the target or permission scope, check Codex locally.
 

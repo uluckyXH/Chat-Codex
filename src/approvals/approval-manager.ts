@@ -163,6 +163,16 @@ export class ApprovalManager {
   formatForChannel(pending: PendingApproval): string {
     const command = formatApprovalCommandForDisplay(pending);
     const decisions = availableApprovalDecisions(pending);
+    if (pending.kind === "mcp_tool") {
+      return [
+        "MCP 工具审批",
+        ...(pending.accessDetails ?? []),
+        "",
+        ...(decisions.includes("approve") ? ["/OK 仅允许本次"] : []),
+        ...(decisions.includes("approve-session") ? ["/P 本会话允许此工具"] : []),
+        "/NO 拒绝本次调用",
+      ].join("\n");
+    }
     if (pending.kind === "terminal_input") {
       const lines = [
         "Codex 请求终端输入审批",

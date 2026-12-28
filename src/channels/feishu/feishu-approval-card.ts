@@ -147,6 +147,7 @@ function approvalButton(request: ChannelApprovalRequest, decision: ChannelApprov
 }
 
 function approvalCardBody(request: ChannelApprovalRequest): string {
+  if (request.kind === "mcp_tool") return (request.accessDetails ?? []).join("\n");
   if (request.kind === "terminal_input") {
     const lines = [
       requiredApprovalLine("类型", approvalKindForCard(request)),
@@ -193,6 +194,11 @@ function approvalDecisionPresentation(request: ChannelApprovalRequest, decision:
   label: string;
   type: "primary" | "default" | "danger";
 } {
+  if (request.kind === "mcp_tool") {
+    if (decision === "approve") return { label: "仅允许本次", type: "primary" };
+    if (decision === "approve-session") return { label: "本会话允许此工具", type: "default" };
+    if (decision === "deny") return { label: "拒绝本次调用", type: "danger" };
+  }
   if (request.kind === "network") {
     if (decision === "approve") return { label: "仅本次允许", type: "primary" };
     if (decision === "approve-session") return { label: "本会话允许此主机", type: "default" };
@@ -225,6 +231,7 @@ function approvalDecisionTemplate(decision: ChannelApprovalDecision): string {
 }
 
 function approvalCardTitle(request: ChannelApprovalRequest): string {
+  if (request.kind === "mcp_tool") return "MCP 工具审批";
   if (request.kind === "network") return "Codex 请求网络访问审批";
   if (request.kind === "human_command") return "【Chat-Codex 提示】需本人单次确认";
   return request.kind === "terminal_input" ? "Codex 请求终端输入审批" : "Codex 请求审批";
@@ -249,6 +256,7 @@ export function approvalTextCommandHint(request: ChannelApprovalRequest, group: 
 }
 
 function approvalKindForCard(request: ChannelApprovalRequest): string {
+  if (request.kind === "mcp_tool") return "MCP 工具调用";
   if (request.kind === "network") return "网络访问";
   if (request.kind === "human_command") return "人工确认（仅本次）";
   return request.kind === "terminal_input" ? "终端输入（不会启动新命令）" : request.kind;

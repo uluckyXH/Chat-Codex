@@ -169,7 +169,7 @@ export class BridgePendingInputManager {
         input.target,
         [
           "Codex 请求 MCP/app tool 授权确认。",
-          "Chat-Codex 当前不支持 MCP/app tool 授权；本次请求已按未回答处理，不会授权外部工具。",
+          "无法核实这项旧版审批的工具或选项。已按未回答处理，请在本机 Codex 核对。",
         ].join("\n"),
       );
       return;

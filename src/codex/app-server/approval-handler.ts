@@ -3,8 +3,10 @@ import { terminalInputApprovalDetailsFromCommand } from "./terminal-input-approv
 import { arrayValue, stringValue } from "./value-parsers.js";
 import { supportedPermissionProfile } from "./permission-profile.js";
 import { commandApprovalAccess } from "./approval-access.js";
+import { isMcpApprovalTransport, mcpApproval, mcpResponse } from "./mcp-approval.js";
 
 export function approvalKindForMethod(method: string, params: Record<string, unknown> = {}): ApprovalKind | undefined {
+  if (isMcpApprovalTransport(method)) return mcpApproval(method, params)?.kind;
   if (method === "item/commandExecution/requestApproval") {
     if (params.kind === "humanCommand") return "human_command";
     if (params.kind === "writeStdin") return "terminal_input";
@@ -18,6 +20,7 @@ export function approvalKindForMethod(method: string, params: Record<string, unk
 }
 
 export function responseForApprovalDecision(method: string, params: Record<string, unknown>, decision: ApprovalDecision): Record<string, unknown> {
+  if (isMcpApprovalTransport(method)) return mcpResponse(method, params, decision);
   if (params.kind === "humanCommand" && decision === "approve-session") {
     throw new Error("本次操作必须由用户单独确认。");
   }
@@ -41,6 +44,7 @@ export function approvalFromServerRequest(
   requestId: string | number,
   params: Record<string, unknown>,
 ): ApprovalRequest | undefined {
+  if (isMcpApprovalTransport(method)) return mcpApproval(method, params, requestId);
   const kind = approvalKindForMethod(method, params);
   if (!kind) return undefined;
   const threadId = stringValue(params.threadId) ?? stringValue(params.conversationId) ?? "unknown-thread";

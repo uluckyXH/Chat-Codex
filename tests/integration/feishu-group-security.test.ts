@@ -13,6 +13,7 @@ import { MemoryStateStore } from "../../src/state/memory-state-store.js";
 import { GroupAccessService } from "../../src/group-access/service.js";
 import { LimitedTurnScheduler } from "../../src/bridge/turn-scheduler.js";
 import { FakeFeishuTransportFactory, sampleFeishuTextEvent } from "../helpers/feishu-fakes.js";
+import { McpApprovalStream } from "../helpers/approval-stream.js";
 
 const group = { conversationKind: "group" as const, conversationId: "oc_room" };
 const local = { kind: "local" as const };
@@ -96,6 +97,32 @@ test("group confirmation binds actor, route and revision; regular admins may blo
   const invalid = f.channel.sentMessages.at(-1)!.text.match(/confirm ([a-f0-9]+)/)![1];
   await f.emit(`/group confirm ${invalid}`, "ou_admin");
   assert.equal(f.service.roleForSender(f.routeKey, "ou_super"), "super_admin");
+});
+
+test("Feishu group MCP approvals require the right operator and target and never allow session grants", async (t) => {
+  const codex = new McpApprovalStream();
+  const f = await fixture(t, codex);
+  try {
+    await f.emit("检查两条笔记", "ou_member");
+    await codex.ended.promise;
+    const [first, second] = f.approvals.list(f.routeKey);
+    const text = f.channel.sentMessages.map((m) => m.text).join("\n");
+    assert.match(text, /MCP 工具审批/);
+    assert.doesNotMatch(text, /fixture-private-body|\/P /);
+    await f.emit("/ok", "ou_admin");
+    await f.emit(`/ok ${first.approvalKey}`, "ou_member");
+    await f.emit(`/p ${second.approvalKey}`, "ou_super");
+    assert.equal(codex.resolvedApprovals.length, 0);
+    await f.emit(`/no ${second.approvalKey}`, "ou_admin");
+    await f.emit(`/ok ${first.approvalKey}`, "ou_super");
+    assert.deepEqual(codex.resolvedApprovals, [
+      { approvalKey: "remove_note", decision: "deny" },
+      { approvalKey: "edit_note", decision: "approve" },
+    ]);
+  } finally {
+    codex.gate.resolve();
+    await f.bridge.waitForIdle();
+  }
 });
 
 test("group approval IDs are preserved, multiple pending requires ID and cross-route IDs fail", async (t) => {
