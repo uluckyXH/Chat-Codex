@@ -109,12 +109,12 @@ Select an image to open it at full size.
 
 ## Installation
 
-[Chat-Codex v0.2.0](https://github.com/uluckyXH/Chat-Codex/releases/tag/v0.2.0) is [available on npm](https://www.npmjs.com/package/chat-codex/v/0.2.0). It includes multi-question forms, Feishu group approval cards, a searchable terminal interface, log queries and delivery retries. Weixin defaults to silent mode. Feishu combines nearby commentary messages.
+Install Chat-Codex from [npm](https://www.npmjs.com/package/chat-codex) or read the [latest release notes](https://github.com/uluckyXH/Chat-Codex/releases/latest). Starting with `0.3.0`, you can schedule tasks, approve MCP tool calls and answer several questions in one message from Weixin or Feishu.
 
 Use Node.js 22 or later. Before upgrading, press `Ctrl+C` to stop the running service. Then install, check the version and start Chat-Codex.
 
 ```bash
-npm install -g chat-codex@latest
+npm install -g chat-codex
 chat-codex --version
 chat-codex
 ```
@@ -168,7 +168,7 @@ The pairing survives restarts. Pair each Weixin contact, Feishu DM, and Feishu g
 
 ## Scheduled tasks
 
-Available on the main branch. The published npm version 0.2.0 predates this feature. Use the [development setup](#development-quick-start), the default Codex app-server adapter and a Node.js build with `node:sqlite`. Node 22.13 or later is recommended. Local protocol checks use Codex CLI 0.180.0.
+Scheduled tasks require the default `codex app-server` adapter and a Node.js build with `node:sqlite`. Node 22.13 or later is recommended. Local protocol checks use Codex CLI 0.180.0.
 
 In a paired Weixin or Feishu chat, say “Tell me when my tea has steeped for three minutes” or “Every Tuesday at 9 AM, remind me to submit my report.” You can follow up with “Move that to ten” or “Skip this week.” Chat-Codex immediately sends a separate receipt for changes, using text on Weixin and an action card when available on Feishu. The Codex answer follows separately. Errors are reported even in silent mode. Check the time and zone on the receipt. The host time zone is the default.
 
@@ -319,8 +319,6 @@ The command table below covers **Weixin and Feishu DMs**. See [Feishu Group Chat
 Use the default `codex app-server` mode for two-way input. Optional questions let work continue. In Weixin and Feishu DMs, follow the prompt to reply with `2` for the second option or `1 2` to choose the first option for question one and the second for question two. If several sets are open or you just answered another set, quote the relevant message when prompted.
 
 You can reply with a unique option label or type your answer to a single open-ended question. Numbers and percentages are sent as written. For several text questions or a mix of choices and text, send **one message with one line per question**. Use `跳过` on a line to skip that question when offered. Feishu forms accept custom answers directly. Text entered alongside a selected option is a note.
-
-These shortcuts and the approval queue are available on `main`. On npm `0.2.0`, follow the prompts shown by your installed version.
 
 Follow a screenshot with a caption or a task using `/plan`, `/code` or `/sendfile`. If the prompt associates the screenshot with a question, send the caption to answer, `跳过` to skip without sending the image, or `/cancel` to discard the image and keep the question. Check `/status` for the staged count. Weixin acknowledges the first file immediately and groups reminders for two seconds.
 

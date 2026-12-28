@@ -1,6 +1,6 @@
 # Chat-Codex 终端操作指南
 
-安装 [Chat-Codex v0.2.0](releases/v0.2.0.zh-CN.md) 后，运行 `chat-codex` 即可打开终端界面。开发者也可在仓库根目录执行 `npm run chat-codex`。切换版本前请先停止使用相同机器人的旧服务，避免两个进程同时接收消息。下图使用示例数据，保留了开发时的版本号。配色和字形取决于终端。
+安装 [Chat-Codex 最新版](https://github.com/uluckyXH/Chat-Codex/releases/latest) 后，运行 `chat-codex` 即可打开终端界面。开发者也可在仓库根目录执行 `npm run chat-codex`。切换版本前请先停止使用相同机器人的旧服务，避免两个进程同时接收消息。下图使用示例数据，保留了开发时的版本号。配色和字形取决于终端。
 
 ## 从首页启动
 

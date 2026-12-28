@@ -110,12 +110,12 @@ Chat-Codex 把微信和飞书连接到你电脑上的 Codex CLI。你可以在�
 
 ## 安装使用
 
-[Chat-Codex v0.2.0](https://github.com/uluckyXH/Chat-Codex/releases/tag/v0.2.0) 已[发布到 npm](https://www.npmjs.com/package/chat-codex/v/0.2.0)，包含多题问答、飞书群审批卡片、可搜索的终端界面、日志查询和回复补发。微信默认静默，飞书默认合并旁白。
+从 [npm](https://www.npmjs.com/package/chat-codex) 安装 Chat-Codex，或查看 [GitHub 最新发布说明](https://github.com/uluckyXH/Chat-Codex/releases/latest)。从 `0.3.0` 起，可直接在微信和飞书设置定时任务、审批 MCP 工具调用，也可以用一条消息回答多道题。
 
 使用 Node.js 22 或更高版本。升级前先按 `Ctrl+C` 停止旧服务，安装后确认版本并重新启动。
 
 ```bash
-npm install -g chat-codex@latest
+npm install -g chat-codex
 chat-codex --version
 chat-codex
 ```
@@ -173,7 +173,7 @@ Chat-Codex 对真实微信/飞书聊天默认启用配对保护。第一次从�
 
 ## 定时任务
 
-> 主分支新功能，已发布的 npm 0.2.0 尚未包含。可按[开发快速开始](#开发快速开始)运行。使用默认的 Codex app-server 和支持 `node:sqlite` 的 Node.js，建议 Node 22.13 以上。本机验证使用 Codex CLI 0.180.0。
+> 定时任务需要默认的 `codex app-server` 和支持 `node:sqlite` 的 Node.js。建议使用 Node.js 22.13 或更高版本。本机验证使用 Codex CLI 0.180.0。
 
 在已配对的微信或飞书私聊里直接说「我去泡茶，三分钟后叫我回来」「两个半小时后提醒我取快递」或「每周二上午九点提醒我交周报」。还可以接着说「刚才那个改到十点」「这周先跳过」。设置或修改后，**Chat-Codex 先单独发操作回执，Codex 的回答随后另发**。微信发文字，飞书优先发带按钮的卡片。操作失败会单独提示，静默模式也能收到。请核对回执里的时间和时区，默认使用运行服务的电脑所在时区。
 
@@ -395,7 +395,6 @@ Codex CLI / Codex app-server
 ```
 
 - **飞书表单**允许自填时可直接输入。选「其他」需要说明时，卡片会提示必填。漏填时按提示补齐对应题目，再点提交。开始用文字逐题回答后，发 `/q` 继续，之前的答案会保留。
-- **版本提示**　本文介绍 `main` 的交互。npm `0.2.0` 尚未包含本次简化问答与排队审批，请以实际收到的提示为准。
 - **等待回答**表示任务暂停。私聊按提示直接回数字或文字，例如 `2 1 3`。旧命令 `/a 2 1 3`、逐题 `/a2` 和跳过当前题 `/a0` 仍可用。超时只提交已答内容。若提示结果待核实，请先查看本机 Codex。
 - **特殊输入**　选「其他」时可按提示写 `3 你的建议`。选项本身叫「跳过」时用序号选它。文字题答案以斜杠开头时用 `/a1 /路径`。
 - **重看和指定题组**可用 `/q` 查看待答列表，`/q Q编号` 查看完整题干。用 `/a@Q编号 2 1 3` 指定整组，用 `/q Q编号 2 文本 2027` 给第二题填数字。用消息中实际显示的编号替换 `Q编号`。
@@ -431,7 +430,7 @@ Codex CLI / Codex app-server
 
 微信旁白通过普通文字发送，仍受平台限制。设置按聊天保存，重启后保留。可用 `CHAT_CODEX_WEIXIN_PROGRESS=brief` 为没有单独设置的聊天开启旁白。飞书设置在本次服务运行期间生效，群聊由超级管理员设置。详见[渠道旁白投递说明](docs/chat-commentary.zh-CN.md)。
 
-在主分支中，已配对的微信私聊收到新消息时，会将微信下发的最新 `context_token` 加密缓存在该账号的 `accounts/<账号>/context-tokens/`。默认位于 `~/.chat-codex/state/channels/weixin/<渠道实例>/` 下，跟随渠道状态目录配置。重启后按原账号、配对和收件人恢复。此缓存不保存消息正文或 Codex 对话历史。
+已配对的微信私聊收到新消息时，会将微信下发的最新 `context_token` 加密缓存在该账号的 `accounts/<账号>/context-tokens/`。默认位于 `~/.chat-codex/state/channels/weixin/<渠道实例>/` 下，跟随渠道状态目录配置。重启后按原账号、配对和收件人恢复。此缓存不保存消息正文或 Codex 对话历史。
 
 升级后收到第一条带令牌的微信消息才会建立缓存。也可发 `/fff` 静默刷新，不触发 Codex 或重发旧消息。撤销配对会清除对应聊天的缓存，重新扫码换凭据后旧缓存失效。请保护整个状态目录，其中也保存着登录凭据。
 

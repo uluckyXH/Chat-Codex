@@ -2,6 +2,10 @@
 
 这个目录存放 Chat-Codex 的设计和执行依据。后续开发时先读本文档，再进入具体需求或技术设计。
 
+## Chat-Codex v0.3.0
+
+[发布说明](releases/v0.3.0.zh-CN.md) · [GitHub Release](https://github.com/uluckyXH/Chat-Codex/releases/tag/v0.3.0) · [npm 安装包](https://www.npmjs.com/package/chat-codex/v/0.3.0) · [发布验证](../reports/tests/release-0.3.0.zh-CN.md)
+
 ## MCP 工具审批
 
 [微信和飞书的 MCP 工具审批](mcp-tool-approvals.zh-CN.md)说明如何批准、拒绝、处理过期请求，以及哪些交互保留在本机。新旧协议均复用普通审批队列。
