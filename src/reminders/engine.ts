@@ -25,6 +25,7 @@ interface Lease {
 export class ReminderEngine {
   private running = false;
   private timer?: NodeJS.Timeout;
+  private completionWake?: Promise<void>;
   private readonly active = new Set<Lease>();
   private pruned = -Infinity;
   private sample?: { wall: number; monotonic: number };
@@ -65,7 +66,11 @@ export class ReminderEngine {
   }
 
   async drain() {
-    while (this.active.size) await Promise.allSettled(Array.from(this.active, (l) => l.done));
+    while (this.active.size || this.completionWake) {
+      const work = Array.from(this.active, (lease) => lease.done);
+      if (this.completionWake) work.push(this.completionWake);
+      await Promise.allSettled(work);
+    }
   }
 
   /** Also called after mutations, on channel recovery and after each state transition. */
@@ -83,23 +88,13 @@ export class ReminderEngine {
       for (const { run, controller } of this.active) {
         if (!store.valid(run) || (elapsed > 20_000 && !store.renew(run, now()))) controller.abort();
       }
-      // Yield to the event loop on a large backlog, never wait for an earlier model reply.
-      for (let count = 0; count < 64; count++) {
-        const run = store.claim(now(), (ended) =>
-          withRunTrace(ended, () => report(ended.state === "unknown" ? "recovered" : ended.state, ended)),
-        );
-        if (!run) break;
-        const controller = new AbortController();
-        const lease: Lease = { run, controller, done: Promise.resolve() };
-        this.active.add(lease);
-        lease.done = withRunTrace(run, () => this.process(run, controller))
-          .catch(() => report("storage_error"))
-          .finally(() => {
-            this.active.delete(lease);
-            this.wake();
-          });
+      // An idle heartbeat needs only an indexed read. claim() still rechecks
+      // ownership inside its transaction when a job or lease actually falls due.
+      let next = store.nextWake();
+      if (next !== undefined && next <= now()) {
+        this.startDue();
+        next = store.nextWake();
       }
-      const next = store.nextWake();
       if (next !== undefined) delay = Math.max(10, Math.min(delay, next - now()));
     } catch {
       report("storage_error");
@@ -108,6 +103,31 @@ export class ReminderEngine {
     this.nextPoll = Date.now() + delay;
     this.timer = setTimeout(() => this.wake(), delay);
     this.timer.unref();
+  }
+
+  private startDue() {
+    const { store, now, report } = this.options;
+    for (let count = 0; count < 64; count++) {
+      const run = store.claim(now(), (ended) =>
+        withRunTrace(ended, () => report(ended.state === "unknown" ? "recovered" : ended.state, ended)),
+      );
+      if (!run) break;
+      const controller = new AbortController();
+      const lease: Lease = { run, controller, done: Promise.resolve() };
+      this.active.add(lease);
+      lease.done = withRunTrace(run, () => this.process(run, controller))
+        .catch(() => report("storage_error"))
+        .finally(() => {
+          this.active.delete(lease);
+          // Completions in the same turn share one scan. Mutations and timer
+          // callbacks still wake immediately, without waiting for model replies.
+          if (!this.running || this.completionWake) return;
+          this.completionWake = Promise.resolve().then(() => {
+            this.completionWake = undefined;
+            this.wake();
+          });
+        });
+    }
   }
 
   private async process(run: Run, controller: AbortController) {
@@ -124,10 +144,7 @@ export class ReminderEngine {
     }, 20_000);
     const guard = () => {
       signal.throwIfAborted();
-      requireInput(
-        store.valid(run) && store.run(run.id)?.state === from && authorize(run.job.destination),
-        "配对、登录或任务已变更，已停止。",
-      );
+      requireInput(store.valid(run, from) && authorize(run.job.destination), "配对、登录或任务已变更，已停止。");
     };
     const checkpoint = () => {
       guard();

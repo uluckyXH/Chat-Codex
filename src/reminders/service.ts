@@ -120,7 +120,7 @@ export class ReminderService {
   }
 
   canContinue(run: Run) {
-    return this.authorize(run.job.destination) && this.store.valid(run) && this.store.run(run.id)?.state === "running";
+    return this.authorize(run.job.destination) && this.store.valid(run, "running");
   }
 
   stamp(run: Run, session: string) {

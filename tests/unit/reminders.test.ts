@@ -98,12 +98,15 @@ test("a job survives reopen, has one owner per run and interrupted execution isn
     fs.rmSync(dir, { recursive: true, force: true });
   });
   if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.equal(b.nextWake(), anchor);
   assert.equal(a.claim(anchor - 1), undefined);
   const run = a.claim(anchor)!;
   assert.equal(run.state, "running");
+  assert.equal(b.nextWake(), anchor + 120000);
   assert.equal(b.claim(anchor), undefined);
   assert.equal(b.claim(anchor + 120001), undefined);
   assert.equal(b.run(run.id)?.state, "unknown");
+  assert.equal(a.nextWake(), undefined);
   assert.equal(a.update({ ...run, state: "ready" }, "running", anchor), false);
   assert.equal(a.recent("job").length, 1);
 });
@@ -347,6 +350,55 @@ function clockTest(t: test.TestContext, patch: Partial<EngineOptions> = {}) {
     },
   };
 }
+
+test("empty and future-only polls stay read-only and wake exactly on the next due time", async (t) => {
+  const f = clockTest(t);
+  await f.tick();
+  const transaction = t.mock.method(f.store, "atomic");
+  await f.tick(5000);
+  const at = anchor + 60500;
+  f.store.save({ ...task(), next: at, rule: { kind: "once", at } });
+  for (let n = 0; n < 11; n++) await f.tick(5000);
+  await f.tick(499);
+  assert.equal(transaction.mock.callCount(), 0);
+  assert.equal(f.calls.length, 0);
+  await f.tick(1);
+  assert.equal(f.calls.length, 1);
+  assert.deepEqual(f.pages, ["answer", "1"]);
+  assert.equal(f.store.nextWake(), undefined);
+});
+
+test("one wake handles simultaneous completions without dropping or merging due inputs", async (t) => {
+  const f = clockTest(t, { pages: (_, text) => [text] });
+  const names = Array.from({ length: 150 }, (_, i) => "task-" + i);
+  for (const name of names) f.store.save({ ...task(), id: name, instruction: name });
+  const polls = t.mock.method(f.engine, "wake");
+  await f.tick();
+  assert.deepEqual(
+    f.calls.map((text) => text.split("\n").at(-1)),
+    names,
+  );
+  assert.deepEqual(
+    f.pages,
+    names.map((_, i) => "answer " + (i + 1)),
+  );
+  assert.ok(polls.mock.callCount() < names.length, "completion checks should be shared");
+  assert.ok(names.every((id) => f.store.recent(id)[0].state === "sent"));
+  assert.equal(f.store.nextWake(), undefined);
+});
+
+test("idle checks still recover an expired lease without resubmitting or rereading a saved result", async (t) => {
+  const f = clockTest(t);
+  f.store.save(task());
+  const started = f.store.claim(anchor)!;
+  await f.tick();
+  await f.tick(119999);
+  assert.equal(f.store.run(started.id)?.state, "running");
+  await f.tick(1);
+  assert.equal(f.store.run(started.id)?.state, "unknown");
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.pages.length, 0);
+});
 
 test("every due time starts a separate Codex turn and delivers only its final result", async (t) => {
   const { store, tick, calls, pages } = clockTest(t);

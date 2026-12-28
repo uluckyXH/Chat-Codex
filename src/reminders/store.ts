@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
 import { nextTime, requireInput, type Rule } from "./calendar.js";
@@ -90,6 +90,9 @@ function dueAt(j: Job): number | null {
 /** Each synchronous transaction is short. Never hold the database across a model or network await. */
 export class ReminderStore {
   private readonly db: DatabaseSync;
+  private readonly wakeDeadline: StatementSync;
+  private readonly jobById: StatementSync;
+  private readonly runInState: StatementSync;
 
   constructor(file: string) {
     // Optional until enabled: older Node builds can still run the ordinary bridge.
@@ -112,6 +115,12 @@ export class ReminderStore {
       CREATE TABLE IF NOT EXISTS receipts (owner TEXT, request TEXT, data TEXT, created INTEGER, PRIMARY KEY(owner,request));
       CREATE TABLE IF NOT EXISTS drafts (owner TEXT, id TEXT PRIMARY KEY, expires INTEGER, data TEXT);
       CREATE TABLE IF NOT EXISTS actions (id TEXT PRIMARY KEY, expires INTEGER, data TEXT);`);
+    // Reuse the queries, never their results: another process may change a job or lease.
+    this.wakeDeadline = this.db.prepare(`SELECT min(due) AS due FROM (
+      SELECT min(due) AS due FROM jobs UNION ALL
+      SELECT min(lease) AS due FROM runs WHERE state IN ('queued','ready','running','sending'))`);
+    this.jobById = this.db.prepare("SELECT data FROM jobs WHERE id=?");
+    this.runInState = this.db.prepare("SELECT 1 FROM runs WHERE id=? AND state=?");
   }
 
   close() {
@@ -131,7 +140,7 @@ export class ReminderStore {
   }
 
   get(id: string) {
-    return decode<Job>(this.db.prepare("SELECT data FROM jobs WHERE id=?").get(id));
+    return decode<Job>(this.jobById.get(id));
   }
 
   list(owner?: string): Job[] {
@@ -189,13 +198,7 @@ export class ReminderStore {
   }
 
   nextWake(): number | undefined {
-    const row = this.db
-      .prepare(
-        `SELECT min(due) AS due FROM (
-      SELECT min(due) AS due FROM jobs UNION ALL
-      SELECT min(lease) AS due FROM runs WHERE state IN ('queued','ready','running','sending'))`,
-      )
-      .get();
+    const row = this.wakeDeadline.get();
     return typeof row?.due === "number" ? row.due : undefined;
   }
 
@@ -239,10 +242,13 @@ export class ReminderStore {
     );
   }
 
-  valid(run: Run): boolean {
+  valid(run: Run, expectedState?: Run["state"]): boolean {
     const job = this.get(run.job.id);
     return (
-      job?.revision === run.job.revision && job.status !== "cancelled" && (job.status !== "paused" || !!run.pauseNotice)
+      job?.revision === run.job.revision &&
+      job.status !== "cancelled" &&
+      (job.status !== "paused" || !!run.pauseNotice) &&
+      (!expectedState || !!this.runInState.get(run.id, expectedState))
     );
   }
 
