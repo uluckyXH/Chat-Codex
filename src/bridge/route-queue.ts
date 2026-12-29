@@ -252,7 +252,7 @@ export class BridgeRouteQueue {
       const scope = (current: CodexSession) => {
         check();
         requireInput(current.id === id, "当前会话已变化。");
-        requireInput(!run.job.cwd || run.job.cwd === current.cwd, "当前绑定项目已改变，请重新确认项目。");
+        requireInput(!run.job.cwd || run.job.cwd === current.cwd, "当前绑定项目已改变，本次未执行。请切回原项目，或在当前项目新建任务。");
         const policy = this.codex.getRunPolicy?.(id);
         if (run.job.cwd && !run.job.boundWork && (policy?.sandbox !== "read-only" || policy.permissionMode === "full"))
           throw new LegacyWorkError();

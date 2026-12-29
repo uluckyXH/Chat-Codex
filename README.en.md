@@ -170,6 +170,8 @@ The pairing survives restarts. Pair each Weixin contact, Feishu DM, and Feishu g
 
 Scheduled tasks require the default `codex app-server` adapter and a Node.js build with `node:sqlite`. Node 22.13 or later is recommended. Local protocol checks use Codex CLI 0.180.0.
 
+> On `main`, clear scheduling requests and edits take effect in one step. The published npm package `0.3.0` still asks for confirmation for some edits. See the [development setup](#development-quick-start) to run from source.
+
 In a paired Weixin or Feishu chat, say “Tell me when my tea has steeped for three minutes” or “Every Tuesday at 9 AM, remind me to submit my report.” You can follow up with “Move that to ten” or “Skip this week.” Chat-Codex immediately sends a separate receipt for changes, using text on Weixin and an action card when available on Feishu. The Codex answer follows separately. Errors are reported even in silent mode. Check the time and zone on the receipt. The host time zone is the default.
 
 Ordinary messages go directly to the bound Codex conversation. New sessions register `manage_reminder`. For an older session without the tool, the first eligible text receives one short English hint about `chat-codex timer`. Restarting or switching sessions does not repeat it. Use `/timer guide` to explicitly request another hint.
@@ -180,11 +182,11 @@ A follow-up like “Remind me in 15 minutes” uses the time the follow-up arriv
 
 “已投递到当前轮次” means Codex accepted an input during an active turn. Check channel receipts separately. The terminal shows one timer entry for each successful submission. Regular progress and message logs continue as usual. To inspect scheduled runs from source, use `node dist/src/cli.js logs --timer`. Add a displayed `T-` reference to filter by task. The timer view shows the actual scheduled prompt and outgoing message pages. Check the delivery events for acceptance. Use `--no-text` before sharing output.
 
-- Send `/timer` for tasks, pending confirmations and delivery status. Use the latest list numbers with `/timer show 1`, `/timer pause 1`, `/timer resume 1`, `/timer skip 1` and `/timer cancel 1`. Cancellations can be undone for five minutes.
-- In a paired Weixin or Feishu DM, a clear request for a new web lookup or project check takes effect when you receive the “已设置” receipt. No extra `/timer confirm` is needed. Quoted requests and possible duplicates still need confirmation.
+- Send `/timer` for tasks and delivery status. Use the latest list numbers with `/timer show 1`, `/timer pause 1`, `/timer resume 1`, `/timer skip 1` and `/timer cancel 1`. Cancellations can be undone for five minutes.
+- In a paired chat, you can create, edit, move, snooze, pause, resume, skip, cancel or undo a cancellation in one step. Quotes provide context. Only your own instructions authorize changes. A matching active task with the same schedule is reused.
 - In a paired Feishu group, an admin or super admin can say “@Bot Remind everyone here to join the meeting in three minutes” or “@Bot Check the project every Tuesday at 9 AM and post the changes here.” Clear requests for the whole group take effect immediately. Results go only to that group. Use a DM for personal reminders.
 - Scheduled work stays in its original project and follows the bound session's permissions and execution approvals. Legacy checks pause if those permissions exceed their original read-only scope.
-- Press `t` on the live log screen to inspect results and manage tasks. Press `p` to pause or resume, `x` to cancel or `f` to resend unconfirmed pages. Verify ambiguous deliveries on the device first.
+- Press `t` on the live log screen to inspect results and manage tasks. Press `p` to pause or resume, `x` to cancel or `f` to resend unconfirmed pages. These shortcuts and `/timer retry <id>` act immediately. Verify ambiguous deliveries on the device first to avoid duplicates.
 - Keep the host awake, the service running and the channel connected. Model and network latency affect arrival. Intervals accept positive whole seconds. On restart or detected wake, Chat-Codex skips missed occurrences and sends one warning per affected task to the original chat. One-time tasks end. Recurring tasks resume on their original schedule.
 - Setup receipts show local time and recurrence in a Weixin text block or green Feishu card. Successful runs send only the Codex answer as the message body. On Feishu, snoozing adds a run ten minutes later and preserves the original schedule. You can also acknowledge the result or pause future occurrences of a recurring task. Platform acceptance does not guarantee a phone notification.
 

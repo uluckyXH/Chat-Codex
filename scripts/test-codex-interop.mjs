@@ -49,7 +49,7 @@ const asyncSheets = {
   "async-text": { questions: [note], hint: "直接回复文字即可", input: "还剩 42%", answers: ["还剩 42%"] },
 };
 const summaries = ["核对当前协议。", "整理这次变更。", "检查测试结果。", "准备最终说明。"];
-let scenario, counter, bodies, release;
+let scenario, counter, bodies, release, groupJob;
 const server = http.createServer(async (req, res) => {
   if (req.method !== "POST" || !req.url.endsWith("/responses")) return res.writeHead(404).end();
   const chunks = [];
@@ -127,6 +127,28 @@ const server = http.createServer(async (req, res) => {
       call_id: scenario + "-" + n,
       name: scenario === "group-native" ? "manage_reminder" : "exec_command",
       arguments: JSON.stringify(scenario === "group-cli" ? { cmd } : n === 1 ? { action } : { action, ...task }),
+    };
+  }
+  if (["group-native-update", "group-cli-update"].includes(scenario) && n <= 2) {
+    const update = {
+      id: groupJob.id,
+      revision: groupJob.revision,
+      kind: "after",
+      seconds: 120,
+      mode: "work",
+      instruction: "在本群汇报最新项目变更",
+    };
+    const cmd =
+      n === 1
+        ? "chat-codex timer list"
+        : "chat-codex timer update --stdin <<'JSON'\n" + JSON.stringify(update) + "\nJSON";
+    item = {
+      type: "function_call",
+      call_id: scenario + "-" + n,
+      name: scenario === "group-native-update" ? "manage_reminder" : "exec_command",
+      arguments: JSON.stringify(
+        scenario === "group-cli-update" ? { cmd } : n === 1 ? { action: "list" } : { action: "replace", ...update },
+      ),
     };
   }
   if (scenario === "legacy-work" && n === 1) {
@@ -454,8 +476,19 @@ async function scheduledGroup(name) {
     const sessionId = state.getBinding(key).sessionId;
     if (name === "group-cli") assert.equal(sessionId, setup.getBinding(key).sessionId);
     assert.equal(bridge.reminderOverview()[0].status, "active");
+    groupJob = bridge.reminderOverview()[0];
+    reset(name + "-update");
+    await channel.emitText("改成两分钟后，汇报最新变更", peer);
+    await bridge.waitForIdle();
+    assert.equal(counter, 3);
+    assert.ok(bodies[1].includes(groupJob.id));
+    assert.equal(bridge.reminderOverview().length, 1);
+    assert.equal(bridge.reminderOverview()[0].id, groupJob.id);
+    assert.equal(bridge.reminderOverview()[0].revision, groupJob.revision + 1);
+    assert.ok(channel.sentMessages.some((m) => m.text.includes("已更新")));
+    assert.ok(!channel.sentMessages.some((m) => /\/timer confirm|尚未生效/.test(m.text)));
     reset("group-fired");
-    now += 180000;
+    now += 120000;
     await channel.emitText("/timer", peer);
     const scheduled = () => channel.sentMessages.filter((m) => m.options?.scheduled);
     await until(() => bridge.reminderOverview()[0].last.includes("已受理"), "scheduled group delivery");
@@ -466,7 +499,9 @@ async function scheduledGroup(name) {
     assert.equal(state.getBinding(key).sessionId, sessionId);
     assert.match(bodies[0], /This is a scheduled task/);
     assert.ok(bodies[0].includes("三分钟后在本群汇报项目变更"));
-    console.log(name, "ok · scoped group context, immediate work activation and delivery to the same group");
+    const due = JSON.parse(bodies[0]).input.filter((message) => message.role === "user").at(-1);
+    assert.ok(JSON.stringify(due).includes("在本群汇报最新项目变更"));
+    console.log(name, "ok · immediate group schedule creation, update and delivery to the same group");
   } finally {
     await bridge.stop();
   }

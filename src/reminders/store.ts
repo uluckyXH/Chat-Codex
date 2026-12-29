@@ -75,8 +75,8 @@ export interface Run {
   acknowledged?: boolean;
 }
 
-export type Change = { job: Job; previous?: Job; action: string };
-export type Result = { message: string; ref?: string; version?: number; confirmation?: string; duplicate?: boolean };
+export type Result = { message: string; ref?: string; version?: number; duplicate?: boolean };
+export const legacyDraftMessage = "旧版定时确认入口已停用。本次没有更改任务，发 /timer 查看现状，需要调整时直接说。";
 export const reference = () => randomBytes(6).toString("hex");
 type Row = { data: string };
 function decode<T>(row: unknown): T | undefined {
@@ -113,7 +113,6 @@ export class ReminderStore {
         due INTEGER NOT NULL, state TEXT NOT NULL, lease INTEGER, data TEXT NOT NULL, UNIQUE(job,revision,due));
       CREATE INDEX IF NOT EXISTS runs_state ON runs(state,lease);
       CREATE TABLE IF NOT EXISTS receipts (owner TEXT, request TEXT, data TEXT, created INTEGER, PRIMARY KEY(owner,request));
-      CREATE TABLE IF NOT EXISTS drafts (owner TEXT, id TEXT PRIMARY KEY, expires INTEGER, data TEXT);
       CREATE TABLE IF NOT EXISTS actions (id TEXT PRIMARY KEY, expires INTEGER, data TEXT);`);
     // Reuse the queries, never their results: another process may change a job or lease.
     this.wakeDeadline = this.db.prepare(`SELECT min(due) AS due FROM (
@@ -161,7 +160,11 @@ export class ReminderStore {
   }
 
   receipt(owner: string, request: string) {
-    return decode<Result>(this.db.prepare("SELECT data FROM receipts WHERE owner=? AND request=?").get(owner, request));
+    const saved = decode<Result & { confirmation?: string }>(
+      this.db.prepare("SELECT data FROM receipts WHERE owner=? AND request=?").get(owner, request),
+    );
+    // Keep old input IDs consumed without replaying an obsolete confirmation prompt.
+    return saved?.confirmation ? { message: legacyDraftMessage } : saved;
   }
 
   writeOnce(owner: string, request: string, now: number, change: () => Result): Result {
@@ -172,21 +175,6 @@ export class ReminderStore {
       this.db.prepare("INSERT INTO receipts VALUES(?,?,?,?)").run(owner, request, JSON.stringify(result), now);
       return result;
     });
-  }
-
-  draft(owner: string, id: string, change: Change, expires: number) {
-    this.db.prepare("INSERT INTO drafts VALUES(?,?,?,?)").run(owner, id, expires, JSON.stringify(change));
-  }
-
-  drafts(owner: string, now: number) {
-    return this.db
-      .prepare("SELECT id,data FROM drafts WHERE owner=? AND expires>? ORDER BY expires DESC")
-      .all(owner, now)
-      .map((row) => ({ id: String(row.id), change: decode<Change>(row)! }));
-  }
-
-  removeDraft(owner: string, id: string) {
-    this.db.prepare("DELETE FROM drafts WHERE owner=? AND id=?").run(owner, id);
   }
 
   action(id: string, payload: unknown, expires: number) {
@@ -391,7 +379,10 @@ export class ReminderStore {
   prune(now: number) {
     const cutoff = now - 30 * 86400_000;
     this.atomic(() => {
-      for (const table of ["drafts", "actions"]) this.db.prepare(`DELETE FROM ${table} WHERE expires<=?`).run(now);
+      this.db.prepare("DELETE FROM actions WHERE expires<=?").run(now);
+      // Never activate an uncommitted draft from an earlier release.
+      if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='drafts'").get())
+        this.db.prepare("DELETE FROM drafts WHERE expires<=?").run(now);
       this.db.prepare("DELETE FROM receipts WHERE created<?").run(cutoff);
       this.db
         .prepare("DELETE FROM runs WHERE due<? AND state NOT IN ('queued','running','ready','sending')")

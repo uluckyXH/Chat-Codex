@@ -4,14 +4,10 @@ import type { LocalAction, LocalReminder, ReminderPanel } from "../../reminders/
 import { truncate } from "./cells.js";
 import { Frame, Hints, Rule, THEME } from "./ui-components.js";
 
-const labels = { pause: "暂停", resume: "恢复", cancel: "取消", retry: "补发未确认的内容，可能重复" };
-type Confirmation = { item: LocalReminder; action: LocalAction };
-
 export function ReminderView({ panel, close }: { panel: ReminderPanel; close(): void }): React.JSX.Element {
   const { columns, rows } = useWindowSize();
   const [items, setItems] = useState<LocalReminder[]>([]);
   const [selected, select] = useState<string>();
-  const [confirm, setConfirm] = useState<Confirmation>();
   const [info, setInfo] = useState("");
   const width = Math.max(10, columns - 4);
   const count = Math.max(1, Math.floor((rows - 10) / 2));
@@ -19,7 +15,7 @@ export function ReminderView({ panel, close }: { panel: ReminderPanel; close(): 
     0,
     items.findIndex((i) => i.id === selected),
   );
-  const current = confirm?.item ?? items[index];
+  const current = items[index];
   const first = Math.floor(index / count) * count;
   const refresh = () => {
     try {
@@ -34,16 +30,11 @@ export function ReminderView({ panel, close }: { panel: ReminderPanel; close(): 
     const timer = setInterval(refresh, 5000);
     return () => clearInterval(timer);
   }, [panel]);
+  const apply = (item: LocalReminder, action: LocalAction) => {
+    setInfo(panel.apply(item, action));
+    refresh();
+  };
   useInput((input, key) => {
-    if (confirm) {
-      if (key.escape) setConfirm(undefined);
-      if (key.return) {
-        setInfo(panel.apply(confirm.item, confirm.action));
-        setConfirm(undefined);
-        refresh();
-      }
-      return;
-    }
     if (key.escape || input === "t" || input === "q") return close();
     if (!current) return;
     setInfo("");
@@ -57,10 +48,10 @@ export function ReminderView({ panel, close }: { panel: ReminderPanel; close(): 
             ? 1
             : 0;
     if (step) select(items[Math.max(0, Math.min(items.length - 1, index + step))]?.id);
-    else if (input === "x") setConfirm({ item: current, action: "cancel" });
-    else if (input === "f" && current.retry) setConfirm({ item: current, action: "retry" });
+    else if (input === "x") apply(current, "cancel");
+    else if (input === "f" && current.retry) apply(current, "retry");
     else if (input === "p" && ["active", "paused"].includes(current.status)) {
-      setConfirm({ item: current, action: current.status === "active" ? "pause" : "resume" });
+      apply(current, current.status === "active" ? "pause" : "resume");
     }
   });
   return (
@@ -90,26 +81,19 @@ export function ReminderView({ panel, close }: { panel: ReminderPanel; close(): 
             </Text>
           </>
         )}
-        <Text color={confirm ? THEME.warning : THEME.success}>
-          {truncate(
-            confirm ? labels[confirm.action] + "「" + confirm.item.title + "」？" : info || "每次到点都会调用 Codex",
-            width,
-          )}
+        <Text color={!info && current?.retry ? THEME.warning : THEME.success}>
+          {truncate(info || (current?.retry ? "补发可能重复，请先核对收件记录" : "每次到点都会调用 Codex"), width)}
         </Text>
       </Frame>
       <Hints
-        keys={
-          confirm
-            ? ["Enter 确认", "Esc 放弃"]
-            : [
-                "Esc 返回",
-                "↑↓ 选择",
-                ...(current?.retry ? ["f 补发"] : []),
-                ...(current?.status === "active" ? ["p 暂停"] : current?.status === "paused" ? ["p 恢复"] : []),
-                ...(current ? ["x 取消"] : []),
-                "PgUp/PgDn 翻页",
-              ]
-        }
+        keys={[
+          "Esc 返回",
+          "↑↓ 选择",
+          ...(current?.retry ? ["f 补发"] : []),
+          ...(current?.status === "active" ? ["p 暂停"] : current?.status === "paused" ? ["p 恢复"] : []),
+          ...(current ? ["x 取消"] : []),
+          "PgUp/PgDn 翻页",
+        ]}
       />
     </Box>
   );

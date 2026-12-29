@@ -83,9 +83,7 @@ export class ReminderService {
     this.zone = options.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     this.store = new ReminderStore(options.file);
     this.logs = new TimerDiagnostics(options.logger, this.now);
-    this.manager = new ReminderManager(this.store, this.now, (job, action, pending) =>
-      this.logs.saved(job, action, pending),
-    );
+    this.manager = new ReminderManager(this.store, this.now, (job, action) => this.logs.saved(job, action));
     this.commands = new ReminderCommands(this.manager);
     this.guide = new TimerGuide(this.store, options.codex.reminderScope?.() ?? "default");
     this.engine = new ReminderEngine({
@@ -105,7 +103,7 @@ export class ReminderService {
           run.unconfirmed ? "【Chat-Codex · 定时任务待核实】" : "【Chat-Codex · 定时任务未完成】",
           "任务 T-" + timerRef(run.job),
           run.note,
-          run.unconfirmed ? "请先核对原会话，避免重复执行。" : "发 /timer 查看记录，确认后可重新安排。",
+          run.unconfirmed ? "请先核对原会话，避免重复执行。" : "发 /timer 查看记录，需要时可重新安排。",
         ].join("\n"),
       report: (stage, run) => this.logs.report(stage, run),
     });
@@ -190,7 +188,6 @@ export class ReminderService {
       requestId: requestKey(m.id),
       zone: this.zone,
       canManage: this.authorize(destination),
-      quoted: !!m.quotedMessage,
       acceptedAt: this.options.now
         ? this.now()
         : this.now() - Math.max(0, Math.round(performance.now() - (m.receivedAt ?? performance.now()))),
@@ -200,7 +197,7 @@ export class ReminderService {
     if (!actor.canManage) return;
     // Only explicit rejections qualify. Never automatically replay an uncertain delivery.
     const run = this.store.rejected(ownerKey(destination), this.now());
-    if (run && this.store.valid(run)) {
+    if (run?.state === "failed" && run.retryOnInbound && this.store.valid(run)) {
       resend(this.store, run, this.now());
       this.engine.wake();
     }
@@ -259,7 +256,6 @@ export class ReminderService {
             canManage: true,
           },
           { action: index === 1 ? "snooze" : "pause", id: job.id, revision: job.revision, seconds: 600 },
-          true,
         );
         if (result.duplicate) return;
         this.engine.wake();
@@ -318,7 +314,7 @@ export class ReminderService {
             notify("receipt", result.message);
             this.engine.wake();
           }
-          return { success: true, text: result.ref || result.confirmation ? JSON.stringify(result) : result.message };
+          return { success: true, text: result.ref ? JSON.stringify(result) : result.message };
         } catch (e) {
           this.logs.rejected(session.id, e);
           const hint = safeHint(e);
@@ -350,8 +346,7 @@ export class ReminderService {
           ambiguous = true;
           return () => {};
         }
-        const actor = { ...next, quoted: actors.some((a) => a?.quoted) };
-        const invoke = bind(actor, latest.message, {
+        const invoke = bind(next, latest.message, {
           ...latest.target,
           context: { ...latest.target.context, sessionId: session.id },
         });
@@ -379,7 +374,7 @@ export class ReminderService {
       !signal.aborted &&
       this.options.state.getBinding(m.routeKey)?.sessionId === session.id;
     const exchange = this.exchange(actor, m, target, session, mode, valid);
-    if (mode === "cli" && !actor.quoted && !m.attachments?.length && !m.text?.trim().startsWith("/")) {
+    if (mode === "cli" && !m.quotedMessage && !m.attachments?.length && !m.text?.trim().startsWith("/")) {
       const update = (fn: () => void) => {
         if (this.lifetime.signal.aborted) return;
         try {
@@ -423,42 +418,29 @@ export class ReminderService {
     const channel = this.options.channels.get(d.channelId);
     if (!channel?.sendControls || this.lifetime.signal.aborted) return false;
     const result = this.store.receipt(ownerKey(d), actor.requestId);
-    if (!result || result.message !== receipt || (!result.ref && !result.confirmation)) return false;
+    if (!result?.ref || result.message !== receipt) return false;
     const target = targetFor(d);
     const beforeSend = () => requireInput(this.authorize(d), "聊天授权已变化。");
-    const draft = result.confirmation;
     try {
       // A replay may refer to a task that has already fired or changed.
       // Render the structured version only if it matches the saved receipt.
-      const job = result.version === 1 && result.ref ? this.store.get(result.ref) : undefined;
+      const job = result.version === 1 ? this.store.get(result.ref) : undefined;
       const notice = job?.revision === 1 && job.next !== null ? createdNotice(job) : undefined;
       const created = notice?.text === receipt ? notice : undefined;
       return await channel.sendControls(target, {
-        title: created?.title ?? (draft ? "定时任务 · 请确认" : "定时任务"),
+        title: created?.title ?? "定时任务",
         panel: created?.panel,
         tone: created ? "success" : undefined,
         body: receipt,
-        labels: draft ? ["确认", "放弃"] : [d.kind === "group" ? "查看我在本群的任务" : "查看我的提醒"],
+        labels: [d.kind === "group" ? "查看我在本群的任务" : "查看我的提醒"],
         beforeSend,
-        invoke: (index) => {
+        invoke: () => {
           try {
             beforeSend();
-            const binding = this.options.state.getBinding(d.routeKey);
-            const current = {
-              ...actor,
-              acceptedAt: this.now(),
-              requestId: "button:" + actor.requestId,
-              cwd: (binding && this.options.state.getSession(binding.sessionId)?.session.cwd) || this.options.cwd,
-            };
-            const reply = draft
-              ? this.manager.confirm(current, draft, index === 1).message
-              : this.commands.list(current);
-            this.engine.wake();
-            const send = async () => {
-              if (draft && (await this.offerReceipt(current, reply))) return;
-              await this.options.channels.sendText(target, reply, { beforeSend });
-            };
-            void send().catch(() => this.options.logger.warn("定时任务回执未确认，请发 /timer 核对。"));
+            const reply = this.commands.list(actor);
+            void this.options.channels
+              .sendText(target, reply, { beforeSend })
+              .catch(() => this.options.logger.warn("定时任务列表未送达，请发 /timer 重试。"));
           } catch (error) {
             return safeHint(error);
           }
@@ -513,7 +495,7 @@ export class ReminderService {
         this.store.atomic(() => {
           const run = this.store.recent(job.id, 1)[0];
           requireInput(run && run.id === item.retry, "结果已变化，请重新选择。");
-          resend(this.store, run, this.now(), true);
+          resend(this.store, run, this.now());
         });
       } else {
         this.manager.manage(
@@ -526,7 +508,6 @@ export class ReminderService {
             canManage: true,
           },
           { id: job.id, revision: job.revision, action },
-          true,
         );
       }
       this.engine.wake();

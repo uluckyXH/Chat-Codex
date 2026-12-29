@@ -210,7 +210,7 @@ export class ReminderEngine {
               ? "提交结果待核实，请先查看绑定会话的历史。"
               : "执行中断，结果待核实";
       else if (error instanceof LegacyWorkError) {
-        run.note = "旧项目任务已暂停，当前会话权限超出原只读范围。请重新确认任务。";
+        run.note = "旧项目任务已暂停，当前会话权限超出原只读范围。请切回只读会话或重新设置任务。";
         run.pauseNotice = true;
         store.atomic(() => {
           const job = store.get(run.job.id);
@@ -246,15 +246,11 @@ export class ReminderEngine {
   }
 }
 
-/** Requeue saved pages only. An ambiguous request needs a second explicit choice. */
-export function resend(store: ReminderStore, run: Run, now: number, confirmed = false) {
+/** Explicit retries send only the saved, unacknowledged pages. */
+export function resend(store: ReminderStore, run: Run, now: number) {
   requireInput(
     store.valid(run) && run.page < run.pages.length && (run.state === "failed" || run.state === "unknown"),
     "没有可补发的结果，请发 /timer 核对。",
-  );
-  requireInput(
-    confirmed || run.state !== "unknown",
-    "送达情况未知，可能重复。核对后发 /timer retry " + run.id + " confirm 补发。",
   );
   const next: Run = {
     ...run,

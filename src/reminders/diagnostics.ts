@@ -37,7 +37,6 @@ const operations: Record<string, string> = {
   resume: "恢复",
   cancel: "取消",
   undo: "撤销取消",
-  discard: "放弃",
   acknowledge: "已知晓",
 };
 
@@ -89,10 +88,10 @@ export class TimerDiagnostics {
     log(this.logger, "会话 " + short(session), "定时操作未提交，请核对任务状态或操作权限。", true);
   }
 
-  saved(job: Job, operation: string, pending: boolean) {
+  saved(job: Job, operation: string) {
     const d = job.destination;
     const next = Math.min(job.next ?? Infinity, job.extra ?? Infinity);
-    diagnostic(pending ? "reminder.pending" : "reminder.saved", {
+    diagnostic("reminder.saved", {
       timerRef: timerRef(job),
       operation,
       revision: job.revision,
@@ -100,21 +99,12 @@ export class TimerDiagnostics {
       channelId: d.channelId,
       nextAt: job.status === "active" && Number.isFinite(next) ? next : undefined,
     });
-    const label =
-      operation === "discard"
-        ? "已放弃草稿"
-        : pending
-          ? "待确认 · 尚未生效"
-          : operation === "create"
-            ? "已设置"
-            : "已" + (operations[operation] ?? "更新");
+    const label = operation === "create" ? "已设置" : "已" + (operations[operation] ?? "更新");
     const trace = currentTrace();
     log(
       this.logger,
       channel(d) + " · " + task(job),
-      [label, title(job), operation !== "discard" && nextLabel(job), trace && "排查号 " + trace]
-        .filter(Boolean)
-        .join(" · "),
+      [label, title(job), nextLabel(job), trace && "排查号 " + trace].filter(Boolean).join(" · "),
     );
   }
 

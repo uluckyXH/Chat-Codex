@@ -5,6 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import { nextTime, readRule, localTime } from "../../src/reminders/calendar.js";
 import { ownerKey, ReminderStore, type Job } from "../../src/reminders/store.js";
+import { ReminderCommands } from "../../src/reminders/commands.js";
 import { ReminderManager, type Actor } from "../../src/reminders/manager.js";
 import { ReminderEngine, resend, type EngineOptions } from "../../src/reminders/engine.js";
 import { scheduledPrompt } from "../../src/reminders/execute.js";
@@ -199,18 +200,17 @@ test("direct work is active on the first request and repeated deliveries cannot 
     assert.throws(() => m.manage({ ...user, canManage: false }, work));
     assert.throws(() => m.manage(user, { ...work, cwd: "/other" }));
     const receipt = m.manage(user, work);
-    assert.equal(receipt.confirmation, undefined);
+    assert.ok(!("confirmation" in receipt));
     assert.match(receipt.message, /^【Chat-Codex · 已设置】/);
     const job = db.get(receipt.ref!)!;
     assert.equal(job.status, "active");
     assert.equal(job.cwd, user.cwd);
     assert.equal(job.boundWork, true);
     assert.equal(job.condition, work.condition);
-    assert.equal(db.drafts(ownerKey(user.destination), anchor).length, 0);
     assert.equal(m.manage(user, work).ref, receipt.ref);
     const repeated = m.manage(actor("another-message"), work);
-    assert.ok(repeated.confirmation);
-    assert.match(repeated.message, /已有相似任务/);
+    assert.equal(repeated.ref, receipt.ref);
+    assert.match(repeated.message, /已有相同任务/);
     assert.deepEqual(db.list(), [job]);
   } finally {
     db.close();
@@ -241,7 +241,7 @@ for (const mode of ["reminder", "work"]) {
       assert.throws(() => m.manage({ ...admin, canManage: false }, request));
       assert.throws(() => m.manage(admin, { ...request, conversationId: "oc_elsewhere" }));
       const receipt = m.manage(admin, request);
-      assert.equal(receipt.confirmation, undefined);
+      assert.ok(!("confirmation" in receipt));
       assert.match(receipt.message, /已设置[\s\S]*本群/);
       assert.doesNotMatch(receipt.message, /\/timer confirm|尚未生效/);
       const job = db.get(receipt.ref!)!;
@@ -249,15 +249,14 @@ for (const mode of ["reminder", "work"]) {
       assert.equal(job.boundWork, mode === "work" ? true : undefined);
       assert.equal(job.cwd, mode === "work" ? admin.cwd : undefined);
       assert.deepEqual(job.destination, admin.destination);
-      assert.equal(db.drafts(ownerKey(admin.destination), anchor).length, 0);
       assert.equal(m.manage(admin, request).ref, job.id);
       const other = groupActor("other");
       other.destination.actor = "ou_other";
       assert.deepEqual(m.list(other), []);
       assert.throws(() => m.manage(other, { action: "cancel", id: job.id, revision: 1 }));
       const duplicate = m.manage(groupActor("second-message"), request);
-      assert.ok(duplicate.confirmation);
-      assert.match(duplicate.message, /已有相似任务/);
+      assert.equal(duplicate.ref, job.id);
+      assert.match(duplicate.message, /已有相同任务/);
       assert.deepEqual(db.list(), [job]);
     } finally {
       db.close();
@@ -265,24 +264,108 @@ for (const mode of ["reminder", "work"]) {
   });
 }
 
-test("quoted work in direct and group chats still requires a scoped unexpired confirmation", () => {
+for (const owner of [actor, groupActor])
+  for (const mode of ["reminder", "work"]) {
+    test(`${owner("scope").destination.kind} ${mode} changes take effect with one authorized request each`, () => {
+      const db = new ReminderStore(":memory:");
+      const changes: string[] = [];
+      const manager = new ReminderManager(
+        db,
+        () => anchor,
+        (_, op) => changes.push(op),
+      );
+      try {
+        const first = manager.manage(owner("create"), { ...create, mode });
+        const id = first.ref!;
+        const update = (action: string, args: Record<string, unknown> = {}) => {
+          const revision = db.get(id)!.revision;
+          const payload = { ...args, action, id, revision };
+          const user = owner("request-" + revision);
+          const result = manager.manage(user, payload);
+          assert.equal(result.version, revision + 1);
+          assert.equal(result.ref, id);
+          assert.doesNotMatch(result.message, /尚未生效|\/timer confirm|\/timer discard/);
+          assert.ok(manager.manage(user, payload).duplicate);
+          assert.throws(() => manager.manage(owner("stale-" + revision), payload), /已更新/);
+          return db.get(id)!;
+        };
+        const replacement = update("replace", { ...create, mode, time: "18:00", instruction: "写总结" });
+        assert.equal(replacement.instruction, "写总结");
+        assert.equal(localTime(replacement.next!, zone), "2026-12-15T18:00:00");
+        assert.equal(update("move_once", { kind: "after", seconds: 30 }).extra, anchor + 30000);
+        assert.equal(update("skip").extra, undefined);
+        assert.equal(update("snooze", { seconds: 10 }).extra, anchor + 10000);
+        assert.equal(update("pause").status, "paused");
+        assert.equal(update("resume").status, "active");
+        assert.equal(update("cancel").status, "cancelled");
+        const restored = update("undo");
+        assert.equal(restored.status, "active");
+        assert.equal(restored.cwd, mode === "work" ? "/project" : undefined);
+        assert.equal(restored.boundWork, mode === "work" ? true : undefined);
+        assert.deepEqual(changes, [
+          "create",
+          "replace",
+          "move_once",
+          "skip",
+          "snooze",
+          "pause",
+          "resume",
+          "cancel",
+          "undo",
+        ]);
+        assert.doesNotMatch(new ReminderCommands(manager).list(owner("list")), /待确认|\/timer confirm/);
+      } finally {
+        db.close();
+      }
+    });
+  }
+
+test("similar requests with different deadlines are not merged", () => {
   const db = new ReminderStore(":memory:");
-  let now = anchor;
-  const m = new ReminderManager(db, () => now);
   try {
-    const proposal = m.manage({ ...actor("a"), quoted: true }, { ...create, mode: "work", condition: "仅失败时" });
-    assert.ok(proposal.confirmation);
+    const manager = new ReminderManager(db, () => anchor);
+    const args = { action: "create", kind: "after", instruction: "检查项目", seconds: 30 };
+    const first = manager.manage(actor("first"), args);
+    const second = manager.manage(actor("second"), { ...args, seconds: 31 });
+    assert.notEqual(first.ref, second.ref);
+    assert.equal(db.list().length, 2);
+  } finally {
+    db.close();
+  }
+});
+
+test("an obsolete draft receipt never authorizes a change, even when the original inbound is replayed", () => {
+  const db = new ReminderStore(":memory:");
+  try {
+    const user = actor("legacy");
+    const manager = new ReminderManager(db, () => anchor);
+    const menu = new ReminderCommands(manager);
+    db.writeOnce(ownerKey(user.destination), user.requestId, anchor, () => ({
+      message: "/timer confirm old",
+      confirmation: "old",
+    }));
+    const replay = manager.manage(user, create);
+    assert.ok(replay.duplicate);
+    assert.match(replay.message, /旧版.*已停用/);
+    assert.doesNotMatch(replay.message, /\/timer confirm/);
+    assert.match(menu.run(actor("old-command"), ["confirm", "old"])!.message, /已停用/);
     assert.equal(db.list().length, 0);
-    assert.throws(() => m.confirm({ ...actor("b"), cwd: "/other" }, proposal.confirmation!));
-    m.confirm(actor("b"), proposal.confirmation!);
-    assert.equal(db.list()[0]?.cwd, "/project");
-    assert.equal(db.list()[0]?.boundWork, true);
-    const draft = m.manage({ ...groupActor("g"), quoted: true }, { ...create, mode: "work" });
-    assert.ok(draft.confirmation);
-    assert.throws(() => m.confirm(actor("private"), draft.confirmation!));
-    now += 601_000;
-    assert.throws(() => m.confirm(groupActor("h"), draft.confirmation!));
-    assert.equal(db.list().length, 1);
+    assert.ok(manager.manage(actor("fresh"), create).ref);
+  } finally {
+    db.close();
+  }
+});
+
+test("editing a legacy schedule does not move projects or upgrade read-only authority", () => {
+  const db = new ReminderStore(":memory:");
+  try {
+    const user = actor("edit");
+    const manager = new ReminderManager(db, () => anchor);
+    db.save({ ...task(), cwd: "/original" });
+    const r = manager.manage(user, { ...create, action: "replace", mode: "work", id: "job", revision: 1 });
+    const job = db.get(r.ref!)!;
+    assert.equal(job.cwd, "/original");
+    assert.equal(job.boundWork, undefined);
   } finally {
     db.close();
   }
@@ -431,7 +514,7 @@ test("every due time starts a separate Codex turn and delivers only its final re
   );
 });
 
-test("unknown delivery never retries on its own, confirmation retries only the missing page", async (t) => {
+test("unknown delivery never retries on its own and a single manual action retries only the missing page", async (t) => {
   let fail = true;
   const sent: number[] = [];
   const { store, tick, calls } = clockTest(t, {
@@ -446,9 +529,15 @@ test("unknown delivery never retries on its own, confirmation retries only the m
   await tick(50);
   const run = store.recent("job")[0];
   assert.equal(run.state, "unknown");
-  assert.throws(() => resend(store, run, anchor));
   fail = false;
-  resend(store, run, anchor, true);
+  const menu = new ReminderCommands(new ReminderManager(store, () => anchor));
+  assert.match(menu.list(actor("list")), /补发可能重复/);
+  const retry = ["retry", run.id];
+  const foreign = actor("other");
+  foreign.destination.actor = "other";
+  assert.throws(() => menu.run(foreign, retry));
+  assert.match(menu.run(actor("retry"), retry)!.message, /已安排补发/);
+  assert.match(menu.run(actor("retry"), retry)!.message, /已安排补发/);
   await tick();
   assert.deepEqual(sent, [0, 1, 1]);
   assert.equal(calls.length, 1);
@@ -525,20 +614,20 @@ test("guide is reserved exactly once per thread and Codex home, even across new 
   assert.equal(guide.reserve("new", "first"), false);
 });
 
-test("quoted changes require confirmation and clarification retains the original trusted clock", () => {
+test("a clarified duration is committed immediately and retains the original trusted clock", () => {
   const store = new ReminderStore(":memory:");
   try {
     const manager = new ReminderManager(store, () => anchor + 30000);
-    const request = { ...actor("quoted"), quoted: true, acceptedAt: anchor + 30000, priorAt: anchor };
-    const draft = manager.manage(request, {
+    const request = { ...actor("clarified"), acceptedAt: anchor + 30000, priorAt: anchor };
+    const saved = manager.manage(request, {
       action: "create",
       kind: "after",
       seconds: 180,
       anchor: "prior",
       instruction: "喝水",
     });
-    assert.equal(store.list().length, 0);
-    manager.confirm(actor("ok"), draft.confirmation!);
+    assert.equal(store.list().length, 1);
+    assert.ok(saved.ref);
     assert.equal(store.list()[0].next, anchor + 180000);
   } finally {
     store.close();
@@ -733,7 +822,7 @@ test("previously queued slots and a later outage produce one missed notice per t
   assert.ok(f.store.recent("job").every((r) => r.state === "missed"));
 });
 
-test("an unconfirmed missed alert retries only after confirmation and never starts Codex", async (t) => {
+test("an unconfirmed missed alert retries on a single explicit action and never starts Codex", async (t) => {
   const attempts: string[] = [];
   const f = clockTest(t, {
     pages: (_, text) => [text],
@@ -750,8 +839,7 @@ test("an unconfirmed missed alert retries only after confirmation and never star
   const run = f.store.recent("job")[0];
   assert.equal(run.state, "unknown");
   assert.equal(attempts.length, 1);
-  assert.throws(() => resend(f.store, run, anchor + 1000));
-  resend(f.store, run, anchor + 1000, true);
+  resend(f.store, run, anchor + 1000);
   await f.tick();
   assert.equal(attempts.length, 2);
   assert.equal(attempts[0], attempts[1]);

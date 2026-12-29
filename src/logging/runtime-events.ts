@@ -28,7 +28,6 @@ type Stage =
   | "reminder.capability"
   | "reminder.guide"
   | "reminder.tool"
-  | "reminder.pending"
   | "reminder.saved"
   | "reminder.rejected"
   | "reminder.due"
@@ -265,7 +264,7 @@ export class RuntimeEvents {
         timerRef: typeof timerRef === "string" && /^[0-9a-f]{10}$/.test(timerRef) ? timerRef : undefined,
         operation:
           typeof data.operation === "string" &&
-          /^(context|list|create|replace|move_once|snooze|skip|pause|resume|cancel|undo|confirm|discard|retry|acknowledge)$/.test(
+          /^(context|list|create|replace|move_once|snooze|skip|pause|resume|cancel|undo|retry|acknowledge)$/.test(
             data.operation,
           )
             ? data.operation

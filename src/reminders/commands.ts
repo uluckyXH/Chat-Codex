@@ -1,7 +1,7 @@
 import { displayTime, requireInput } from "./calendar.js";
 import { resend } from "./engine.js";
 import { type Actor, ReminderManager, nextLabel, states, summary } from "./manager.js";
-import { ownerKey, type Job, type Result, type Run } from "./store.js";
+import { legacyDraftMessage, ownerKey, type Job, type Result, type Run } from "./store.js";
 
 export function timerHint(actor: Actor) {
   const example =
@@ -14,7 +14,14 @@ const menuKey = (a: Actor) => "menu:" + ownerKey(a.destination);
 
 function history(run: Run) {
   const retry = (run.state === "failed" || run.state === "unknown") && run.page < run.pages.length;
-  return [displayTime(run.due, run.job.zone), states[run.state], run.note, retry ? "补发 /timer retry " + run.id : ""]
+  const warning = retry && run.state === "unknown" ? "补发可能重复，请先核对" : "";
+  return [
+    displayTime(run.due, run.job.zone),
+    states[run.state],
+    run.note,
+    warning,
+    retry ? "补发 /timer retry " + run.id : "",
+  ]
     .filter(Boolean)
     .join(" · ");
 }
@@ -28,7 +35,6 @@ export class ReminderCommands {
     const pages = Math.max(1, Math.ceil(jobs.length / 8));
     requireInput(Number.isSafeInteger(page) && page > 0 && page <= pages, "页码无效。发 /timer 查看。");
     const shown = jobs.slice((page - 1) * 8, page * 8);
-    const drafts = store.drafts(ownerKey(actor.destination), now());
     store.action(
       menuKey(actor),
       shown.map(({ id, revision }) => ({ id, revision })),
@@ -36,15 +42,6 @@ export class ReminderCommands {
     );
     return [
       "【Chat-Codex · 我的定时任务】" + (pages > 1 ? " " + page + "/" + pages : ""),
-      ...drafts.map(
-        (d) =>
-          "待确认  " +
-          d.change.job.instruction.slice(0, 80) +
-          "\n/timer confirm " +
-          d.id +
-          "  或  /timer discard " +
-          d.id,
-      ),
       ...shown.map((j, i) => {
         const last = store.recent(j.id, 1)[0];
         return [`${i + 1}. ${j.instruction.slice(0, 90)}`, nextLabel(j), last ? history(last) : ""]
@@ -69,17 +66,13 @@ export class ReminderCommands {
     const prior = store.receipt(owner, actor.requestId);
     if (prior) return prior;
     if (!action || action === "list") return { message: this.list(actor, Number(ref ?? 1)) };
-    if (action === "confirm" || action === "discard") {
-      const drafts = store.drafts(owner, now());
-      const id = ref ?? (drafts.length === 1 ? drafts[0].id : undefined);
-      requireInput(id && !extra, "发 /timer 查看待确认的任务和编号。");
-      return this.manager.confirm(actor, id, action === "discard");
-    }
+    if (action === "confirm" || action === "discard") return { message: legacyDraftMessage };
     if (action === "retry") {
+      requireInput(ref && args.length === 2, "发 /timer 查看可补发的结果和命令。");
       return store.writeOnce(owner, actor.requestId, now(), () => {
         const run = ref ? store.run(ref) : undefined;
         requireInput(run && ownerKey(run.job.destination) === owner, "没有可补发的结果。");
-        resend(store, run, now(), extra === "confirm" || extra === "确认");
+        resend(store, run, now());
         return { message: "已安排补发未确认的内容，不会重新执行任务。" };
       });
     }

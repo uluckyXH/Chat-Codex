@@ -314,20 +314,25 @@ test("Weixin splits long Codex results verbatim and retries only the saved conti
   assert.equal(ui.snapshot().filter((e) => e.kind === "timer").length, 1);
 });
 
-test("menu uses owner snapshots, rejects stale numbers, and still handles quoted work drafts", async (t) => {
+test("Weixin quoted work activates immediately and menu edits reject stale numbers", async (t) => {
   const f = await fixture(t);
   f.model.step = (_, o) => {
-    o.reminders!.invoke({ ...create, mode: "work" });
-    return "检查项目需要你先确认。";
+    const created = o.reminders!.invoke({ ...create, mode: "work", instruction: "检查项目" });
+    assert.ok(created.success);
+    return "我会按时检查。";
   };
   const reply = await f.send("三分钟后检查项目", "quoted", { messageId: "past", text: "项目" });
-  assert.equal(reply, "检查项目需要你先确认。");
-  assert.match(f.channel.sentMessages.at(-2)!.text, /尚未生效/);
-  assert.equal(f.overview().length, 0);
-  assert.match(await f.send("/timer confirm"), /已设置/);
-  assert.match(await f.send("/timer"), /1\. 喝水/);
+  assert.equal(reply, "我会按时检查。");
+  assert.match(f.channel.sentMessages.at(-2)!.text, /已设置/);
+  assert.equal(f.overview().length, 1);
+  assert.match(await f.send("/timer"), /1\. 检查项目/);
   assert.match(await f.send("/timer pause 1"), /已暂停/);
   assert.match(await f.send("/timer cancel 1"), /已变化/);
+  await f.send("/timer");
+  assert.match(await f.send("/timer resume 1"), /已恢复/);
+  await f.send("/timer");
+  assert.match(await f.send("/timer snooze 1 1"), /已延后/);
+  assert.ok(!f.channel.sentMessages.some((m) => /尚未生效|待确认|\/timer confirm/.test(m.text)));
   await f.send("/timer");
   const cancelled = await f.send("/timer cancel 1");
   assert.match(cancelled, /已取消/);
@@ -408,7 +413,8 @@ test("local operator can pause/resume with the same revision checks as chat", as
 });
 
 test("Feishu direct work gets an active receipt card and runs in the original chat", (t) => feishuProject(t, false));
-test("Feishu quoted work still requires the owner to confirm the card", (t) => feishuProject(t, true));
+test("Feishu quoted work gets the same active receipt with only an owner-bound view button", (t) =>
+  feishuProject(t, true));
 
 async function feishuProject(t: TestContext, quoted: boolean) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feishu-timer-"));
@@ -447,7 +453,7 @@ async function feishuProject(t: TestContext, quoted: boolean) {
     await bridge.stop();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const answer = quoted ? "确认后我会检查本次变更。" : "我会按时检查变更。";
+  const answer = "我会按时检查变更。";
   model.step = (role, o) => {
     if (role === "work") return "已检查本次变更";
     o.reminders!.invoke({ ...create, mode: "work", instruction: "检查变更" });
@@ -460,7 +466,7 @@ async function feishuProject(t: TestContext, quoted: boolean) {
     }),
   );
   await bridge.waitForIdle();
-  assert.equal(bridge.reminderOverview()?.length, quoted ? 0 : 1);
+  assert.equal(bridge.reminderOverview()?.[0].status, "active");
   const payload = factory.client.createPayloads[0].data;
   assert.equal(payload.msg_type, "interactive");
   const elements = JSON.parse(payload.content).body.elements;
@@ -469,22 +475,16 @@ async function feishuProject(t: TestContext, quoted: boolean) {
   assert.equal(replies.length, 1);
   assert.doesNotMatch(replies[0].data.content, /尚未生效/);
   const button = elements.find((e: { tag: string }) => e.tag === "button");
-  if (quoted) {
-    assert.match(elements[0].text.content, /尚未生效/);
-    assert.equal(button.text.content, "确认");
-    const action = {
-      open_chat_id: "oc_direct",
-      open_message_id: "om_create",
-      operator: { open_id: "ou_user" },
-      action: { value: button.behaviors[0].value },
-    };
-    await factory.dispatcher.emitCardAction({ ...action, operator: { open_id: "other" } });
-    assert.equal(bridge.reminderOverview()?.length, 0);
-    await factory.dispatcher.emitCardAction(action);
-  } else {
-    assert.equal(button.text.content, "查看我的提醒");
-    assert.doesNotMatch(payload.content, /尚未生效|\/timer confirm/);
-  }
+  assert.equal(button.text.content, "查看我的提醒");
+  assert.doesNotMatch(payload.content, /尚未生效|\/timer confirm|请确认/);
+  assert.equal(elements.filter((e: { tag: string }) => e.tag === "button").length, 1);
+  const wrongActor = await factory.dispatcher.emitCardAction({
+    open_chat_id: "oc_direct",
+    open_message_id: "om_create",
+    operator: { open_id: "other" },
+    action: { value: button.behaviors[0].value },
+  });
+  assert.match(JSON.stringify(wrongActor), /失效|不属于/);
   assert.equal(bridge.reminderOverview()?.length, 1);
   const active = JSON.parse(factory.client.createPayloads.at(-1)!.data.content);
   assert.equal(active.header.template, "green");
@@ -668,6 +668,47 @@ for (const mode of ["reminder", "work"]) {
     assert.equal(results[0].data.receive_id, f.chat);
   });
 }
+
+test("Feishu group reminder edits, pause, resume and undo return receipts without any confirmation cards", async (t) => {
+  const f = await feishuGroup(t);
+  f.model.step = (role, o) => {
+    if (role !== "main") return "项目检查完成";
+    const invoke = o.reminders!.invoke;
+    const [job] = JSON.parse(invoke({ action: "list" }).text);
+    const result = job
+      ? invoke({ action: "move_once", id: job.id, revision: job.revision, kind: "after", seconds: 180 })
+      : invoke({ ...create, mode: "work", instruction: "通知本群项目进展", seconds: 600 });
+    assert.ok(result.success);
+    return "安排好了。";
+  };
+  await f.emit("十分钟后通知本群项目进展");
+  await f.bridge.waitForIdle();
+  const [original] = f.bridge.reminderOverview()!;
+  await f.emit("改到三分钟后");
+  await f.bridge.waitForIdle();
+  assert.match(f.bridge.reminderOverview()![0].next, /09:03:00/);
+  for (const [operation, status] of [
+    ["pause", "paused"],
+    ["resume", "active"],
+    ["cancel", "cancelled"],
+    ["undo", "active"],
+  ]) {
+    await f.emit("/timer " + operation + " " + original.id);
+    const jobs = f.bridge.reminderOverview()!;
+    if (status === "cancelled") assert.equal(jobs.length, 0);
+    else assert.equal(jobs[0].status, status);
+  }
+  assert.equal(f.bridge.reminderOverview()![0].revision, 6);
+  assert.equal(f.cards().length, 6);
+  for (const card of f.cards()) {
+    assert.equal(card.data.receive_id, f.chat);
+    assert.doesNotMatch(card.data.content, /尚未生效|请确认|\/timer confirm|放弃/);
+    assert.match(card.data.content, /查看我在本群的任务/);
+  }
+  await f.due();
+  await eventually(() => f.cards().some((c) => c.data.content.includes("项目检查完成")));
+  assert.equal(f.model.calls.filter((c) => c.role === "work").length, 1);
+});
 
 test("Feishu without cards receives the receipt and a single timed post in the same group", async (t) => {
   const f = await feishuGroup(t, false);
@@ -1020,6 +1061,52 @@ test("switching the binding before firing always uses the current owned session"
   assert.equal(await f.send("刚才提醒我什么"), "看到了");
   assert.equal(f.model.calls.at(-1)!.sessionId, current);
 });
+
+for (const mode of ["reminder", "work"]) {
+  test(`recurring ${mode} edits from B take effect immediately and each occurrence follows /new then /resume`, async (t) => {
+    const f = await fixture(t);
+    let edits = 0;
+    f.model.step = (role, o) => {
+      if (role !== "main") return "本次执行完成";
+      const invoke = o.reminders!.invoke;
+      const [current] = JSON.parse(invoke({ action: "list" }).text);
+      const schedule = { kind: "interval", mode, instruction: "定期查看进度" };
+      const result = current
+        ? invoke({ ...schedule, action: "replace", seconds: 120, id: current.id, revision: current.revision })
+        : invoke({ ...schedule, action: "create", seconds: 60 });
+      assert.ok(result.success);
+      assert.equal(JSON.parse(result.text).version, ++edits);
+      return "安排好了。";
+    };
+    await f.send("每分钟查看进度");
+    const a = f.state.getBinding(f.routeKey)!.sessionId;
+    const first = f.overview()[0];
+    await f.send("/new");
+    const b = f.state.getBinding(f.routeKey)!.sessionId;
+    assert.notEqual(a, b);
+    await f.send("改成每两分钟一次", "change", { messageId: "old", text: "每分钟查看进度" });
+    assert.equal(f.overview()[0].id, first.id);
+    assert.equal(f.overview()[0].revision, 2);
+    assert.match(f.channel.sentMessages.at(-2)!.text, /已更新[\s\S]*09:02:00/);
+    assert.ok(!f.channel.sentMessages.some((m) => m.text.includes("/timer confirm")));
+    await f.restart(60000);
+    assert.equal(f.model.calls.length, 2);
+    await f.restart(60000);
+    assert.equal(f.model.calls.at(-1)?.sessionId, b);
+    await f.send("/resume " + a);
+    assert.equal(f.state.getBinding(f.routeKey)?.sessionId, a);
+    f.advance(120000);
+    await f.pulse();
+    await eventually(() => f.channel.sentMessages.filter((m) => m.options?.scheduled).length === 2);
+    assert.deepEqual(
+      f.model.calls.filter((c) => c.role === mode).map((c) => c.sessionId),
+      [b, a],
+    );
+    assert.ok(
+      f.channel.sentMessages.filter((m) => m.options?.scheduled).every((m) => m.target.routeKey === f.routeKey),
+    );
+  });
+}
 
 test("directly scheduled work still waits for Codex execution approval and answers in the bound session", async (t) => {
   const f = await fixture(t);
