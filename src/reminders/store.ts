@@ -76,6 +76,14 @@ export interface Run {
 }
 
 export type Result = { message: string; ref?: string; version?: number; duplicate?: boolean };
+type MutationKey = { request: string; inputToken: string; key: string; digest: string };
+type StoredReceipt = Result & { inputToken?: string; operations?: number; confirmation?: string; digest?: string };
+
+function publicReceipt(saved: StoredReceipt): Result {
+  // Keep old input IDs consumed without replaying an obsolete confirmation prompt.
+  const { inputToken, operations, confirmation, digest, ...result } = saved;
+  return confirmation ? { message: legacyDraftMessage } : result;
+}
 export const legacyDraftMessage = "旧版定时确认入口已停用。本次没有更改任务，发 /timer 查看现状，需要调整时直接说。";
 export const reference = () => randomBytes(6).toString("hex");
 type Row = { data: string };
@@ -159,12 +167,50 @@ export class ReminderStore {
       .run(job.id, ownerKey(job.destination), dueAt(job), job.updated, JSON.stringify(job));
   }
 
-  receipt(owner: string, request: string) {
-    const saved = decode<Result & { confirmation?: string }>(
+  private storedReceipt(owner: string, request: string) {
+    return decode<StoredReceipt>(
       this.db.prepare("SELECT data FROM receipts WHERE owner=? AND request=?").get(owner, request),
     );
-    // Keep old input IDs consumed without replaying an obsolete confirmation prompt.
-    return saved?.confirmation ? { message: legacyDraftMessage } : saved;
+  }
+
+  receipt(owner: string, request: string): Result | undefined {
+    const saved = this.storedReceipt(owner, request);
+    return saved && publicReceipt(saved);
+  }
+
+  /** A call retry needs that call's own result. A channel redelivery needs
+   * one replay receipt for the whole inbound, never another model turn. */
+  writeMutation(owner: string, operation: MutationKey, now: number, change: () => Result): Result {
+    return this.atomic(() => {
+      const { request, inputToken, key, digest } = operation;
+      const call = "call:" + key;
+      const prior = this.storedReceipt(owner, call);
+      if (prior) {
+        requireInput(prior.digest === digest, "同一调用的参数已变化，请重新发起工具调用。");
+        return { ...publicReceipt(prior), duplicate: true };
+      }
+      const inbound = this.storedReceipt(owner, request);
+      if (inbound && !inbound.inputToken) {
+        // Single-operation receipts from older builds are already final.
+        return { ...publicReceipt(inbound), duplicate: true };
+      }
+      requireInput(!inbound || inbound.inputToken === inputToken, "这条消息已经处理过，请发 /timer 查看结果。");
+      const result = change();
+      const operations = (inbound?.operations ?? 0) + 1;
+      const replay =
+        operations === 1
+          ? result
+          : {
+              message: `【Chat-Codex · 已处理】\n这条消息已处理 ${operations} 次定时操作，没有重复执行。发 /timer 查看当前任务。`,
+            };
+      this.db
+        .prepare("INSERT INTO receipts VALUES(?,?,?,?)")
+        .run(owner, call, JSON.stringify({ ...result, digest }), now);
+      this.db
+        .prepare("INSERT OR REPLACE INTO receipts VALUES(?,?,?,?)")
+        .run(owner, request, JSON.stringify({ ...replay, inputToken, operations }), now);
+      return result;
+    });
   }
 
   writeOnce(owner: string, request: string, now: number, change: () => Result): Result {

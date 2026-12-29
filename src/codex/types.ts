@@ -37,7 +37,8 @@ export interface ReminderTurn {
   guide?():string | undefined;
   accepted?():void;
   rejected?():void;
-  invoke(args: unknown): { success: boolean; text: string };
+  /** The call ID comes from app-server, never from the model's tool arguments. */
+  invoke(args: unknown, callId?: string): { success: boolean; text: string };
 }
 
 export const CODEX_GOAL_STATUSES = ["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"] as const;

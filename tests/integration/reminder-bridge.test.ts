@@ -882,6 +882,112 @@ test("a change after a lookup also retains the answer without the compound flag"
   assert.equal(f.overview()[0].status, "paused");
 });
 
+for (const native of [true, false]) {
+  test(`one ${native ? "native" : "CLI"} message creates two tasks and edits one twice, even with retries`, async (t) => {
+    const f = await fixture(t);
+    f.model.native = native;
+    f.model.step = (_, options) => {
+      const invoke = options.reminders!.invoke;
+      const first = JSON.parse(invoke(create, "A").text);
+      assert.equal(first.moreChangesAllowed, true);
+      const second = JSON.parse(invoke({ ...create, instruction: "取件" }, "B").text);
+      assert.notEqual(first.ref, second.ref);
+      const edit = { action: "replace", id: first.ref, revision: first.version, instruction: "喝茶" };
+      const result = JSON.parse(invoke(edit, "edit").text);
+      assert.equal(result.version, 2);
+      assert.equal(invoke(edit, "stale").success, false);
+      assert.ok(
+        invoke({ action: "move_once", id: first.ref, revision: result.version, kind: "after", seconds: 120 }, "move")
+          .success,
+      );
+      assert.equal(JSON.parse(invoke(create, "A").text).ref, first.ref);
+      assert.equal(JSON.parse(invoke(edit, "edit").text).version, 2);
+      return "两项都安排好了。";
+    };
+    const request = "提醒我喝水和取件，第一项换成喝茶，再提前一分钟";
+    assert.equal(await f.send(request, "batch"), "两项都安排好了。");
+    const notices = f.channel.sentMessages.map((m) => m.text).filter((s) => s.startsWith("【Chat-Codex ·"));
+    assert.deepEqual(
+      notices.map((s) => s.split("\n")[0]),
+      [
+        "【Chat-Codex · 已设置】",
+        "【Chat-Codex · 已设置】",
+        "【Chat-Codex · 已更新】",
+        "【Chat-Codex · 定时提示】",
+        "【Chat-Codex · 已改本次时间】",
+      ],
+    );
+    assert.equal(f.model.calls.length, 1);
+    const jobs = f.overview();
+    assert.deepEqual(
+      jobs.map((j) => [j.title, j.revision]),
+      [
+        ["喝茶", 3],
+        ["取件", 1],
+      ],
+    );
+    assert.match(jobs[0].next, /09:02:00/);
+    assert.match(jobs[1].next, /09:03:00/);
+    await f.restart();
+    assert.match(await f.send(request, "batch"), /4 次定时操作/);
+    assert.equal(f.model.calls.length, 1);
+    assert.deepEqual(f.overview(), jobs);
+  });
+}
+
+test("each Feishu group mutation gets its own stored receipt and member-bound button", async (t) => {
+  const f = await feishuGroup(t);
+  f.model.step = (_, o) => {
+    const invoke = o.reminders!.invoke;
+    const a = JSON.parse(invoke({ ...create, instruction: "本群检查甲" }, "create-1").text);
+    const b = JSON.parse(invoke({ ...create, instruction: "本群检查乙" }, "create-2").text);
+    assert.ok(invoke({ action: "pause", id: a.ref, revision: a.version }, "pause").success);
+    assert.ok(
+      invoke({ action: "replace", id: b.ref, revision: b.version, instruction: "本群检查丙" }, "rename").success,
+    );
+    return "都处理好了。";
+  };
+  await f.emit("在本群设甲和乙两项检查，暂停甲，把乙改为丙");
+  await f.bridge.waitForIdle();
+  const cards = f.cards();
+  assert.equal(cards.length, 4);
+  assert.deepEqual(
+    f.bridge.reminderOverview()!.map((j) => [j.title, j.status]),
+    [
+      ["本群检查丙", "active"],
+      ["本群检查甲", "paused"],
+    ],
+  );
+  for (const [i, c] of cards.entries()) {
+    assert.equal(c.data.receive_id, f.chat);
+    assert.match(c.data.content, /查看我在本群的任务/);
+    assert.ok(c.data.content.includes(["本群检查甲", "本群检查乙", "已暂停", "本群检查丙"][i]));
+  }
+});
+
+test("a clarification can anchor to the preceding accepted user input but never to a different session", async (t) => {
+  const f = await fixture(t);
+  const clocks: Array<{ receivedAt: string; priorReceivedAt?: string }> = [];
+  f.model.step = (_, o) => {
+    const invoke = o.reminders!.invoke;
+    clocks.push(JSON.parse(invoke({ action: "context" }).text));
+    if (clocks.length === 2) assert.ok(invoke({ ...create, anchor: "prior" }, "prior").success);
+    if (clocks.length === 3) assert.equal(invoke({ ...create, anchor: "prior" }, "wrong-session").success, false);
+    return "答复";
+  };
+  await f.send("三分钟后提醒我");
+  f.advance(30000);
+  await f.send("/status");
+  await f.send("喝水，从刚才那条开始算");
+  assert.equal(clocks[0].priorReceivedAt, undefined);
+  assert.equal(clocks[1].priorReceivedAt, clocks[0].receivedAt);
+  assert.match(f.overview()[0].next, /09:03:00/);
+  await f.send("/new");
+  await f.send("上次那条呢");
+  assert.equal(clocks[2].priorReceivedAt, undefined);
+  assert.equal(f.overview().length, 1);
+});
+
 test("a committed change sends one receipt while Codex is still working, even after a tool retry", async (t) => {
   const f = await fixture(t);
   let release!: () => void;
@@ -1490,7 +1596,9 @@ for (const native of [true, false]) {
       await eventually(() => f.channel.sentMessages.some((m) => m.text.includes("已投递")));
       assert.equal(accepted, turnId);
       assert.match(first({ action: "context" }).text, /09:00:00/);
-      assert.match(handle!.invoke({ action: "context" }).text, /09:00:06/);
+      const context = JSON.parse(handle!.invoke({ action: "context" }).text);
+      assert.match(context.receivedAt, /09:00:06/);
+      assert.match(context.priorReceivedAt, /09:00:00/);
       const change = { ...create, instruction: "取件", seconds: 900 };
       for (const action of [change, { action: "context" }, { action: "list" }, change])
         assert.equal(handle!.invoke(action).success, true);

@@ -129,26 +129,27 @@ const server = http.createServer(async (req, res) => {
       arguments: JSON.stringify(scenario === "group-cli" ? { cmd } : n === 1 ? { action } : { action, ...task }),
     };
   }
-  if (["group-native-update", "group-cli-update"].includes(scenario) && n <= 2) {
-    const update = {
-      id: groupJob.id,
-      revision: groupJob.revision,
-      kind: "after",
-      seconds: 120,
-      mode: "work",
-      instruction: "在本群汇报最新项目变更",
-    };
+  if (["group-native-update", "group-cli-update"].includes(scenario) && n <= 4) {
+    const { id, revision } = groupJob;
+    const { action, ...payload } = [
+      { action: "list" },
+      { action: "replace", id, revision, kind: "after", seconds: 120 },
+      { action: "replace", id, revision: revision + 1, instruction: "在本群汇报最新项目变更" },
+      { action: "create", kind: "after", seconds: 420, instruction: "提醒本群开会" },
+    ][n - 1];
     const cmd =
-      n === 1
+      action === "list"
         ? "chat-codex timer list"
-        : "chat-codex timer update --stdin <<'JSON'\n" + JSON.stringify(update) + "\nJSON";
+        : "chat-codex timer " +
+          (action === "replace" ? "update" : action) +
+          " --stdin <<'JSON'\n" +
+          JSON.stringify(payload) +
+          "\nJSON";
     item = {
       type: "function_call",
       call_id: scenario + "-" + n,
       name: scenario === "group-native-update" ? "manage_reminder" : "exec_command",
-      arguments: JSON.stringify(
-        scenario === "group-cli-update" ? { cmd } : n === 1 ? { action: "list" } : { action: "replace", ...update },
-      ),
+      arguments: JSON.stringify(scenario === "group-cli-update" ? { cmd } : { action, ...payload }),
     };
   }
   if (scenario === "legacy-work" && n === 1) {
@@ -478,20 +479,23 @@ async function scheduledGroup(name) {
     assert.equal(bridge.reminderOverview()[0].status, "active");
     groupJob = bridge.reminderOverview()[0];
     reset(name + "-update");
-    await channel.emitText("改成两分钟后，汇报最新变更", peer);
+    await channel.emitText("先改成两分钟后，再把内容改成汇报最新变更，另外七分钟后提醒本群开会", peer);
     await bridge.waitForIdle();
-    assert.equal(counter, 3);
+    assert.equal(counter, 5);
     assert.ok(bodies[1].includes(groupJob.id));
-    assert.equal(bridge.reminderOverview().length, 1);
-    assert.equal(bridge.reminderOverview()[0].id, groupJob.id);
-    assert.equal(bridge.reminderOverview()[0].revision, groupJob.revision + 1);
-    assert.ok(channel.sentMessages.some((m) => m.text.includes("已更新")));
+    const edited = bridge.reminderOverview().find(job => job.id === groupJob.id);
+    assert.equal(bridge.reminderOverview().length, 2);
+    assert.equal(edited.revision, groupJob.revision + 2);
+    assert.equal(edited.title, "在本群汇报最新项目变更");
+    assert.ok(bridge.reminderOverview().some(job => job.title === "提醒本群开会"));
+    assert.equal(channel.sentMessages.filter((m) => m.text.includes("已更新")).length, 2);
+    assert.equal(channel.sentMessages.filter((m) => m.text.includes("已设置")).length, 2);
     assert.ok(!channel.sentMessages.some((m) => /\/timer confirm|尚未生效/.test(m.text)));
     reset("group-fired");
     now += 120000;
     await channel.emitText("/timer", peer);
     const scheduled = () => channel.sentMessages.filter((m) => m.options?.scheduled);
-    await until(() => bridge.reminderOverview()[0].last.includes("已受理"), "scheduled group delivery");
+    await until(() => bridge.reminderOverview().find(job => job.id === groupJob.id).last.includes("已受理"), "scheduled group delivery");
     assert.equal(counter, 1);
     assert.equal(scheduled().length, 1);
     assert.equal(scheduled()[0].target.routeKey, key);
@@ -501,7 +505,7 @@ async function scheduledGroup(name) {
     assert.ok(bodies[0].includes("三分钟后在本群汇报项目变更"));
     const due = JSON.parse(bodies[0]).input.filter((message) => message.role === "user").at(-1);
     assert.ok(JSON.stringify(due).includes("在本群汇报最新项目变更"));
-    console.log(name, "ok · immediate group schedule creation, update and delivery to the same group");
+    console.log(name, "ok · two edits plus a second schedule in one message, delivery to the original group");
   } finally {
     await bridge.stop();
   }

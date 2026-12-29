@@ -633,6 +633,7 @@ export class BridgeRouteQueue {
         this.active.set(message.routeKey, { session: session.id, turn: event.turnId });
         accepted();
         if (reminders && event.sessionId === session.id) {
+          reminders.started();
           this.reminderTurns.set(message.routeKey, {
             sessionId: session.id,
             turnId: event.turnId,

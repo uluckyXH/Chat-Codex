@@ -191,6 +191,93 @@ test("the tool changes only the calling user's task and replays an inbound event
   }
 });
 
+test("one input can commit many jobs and revisions, and each call replays its own result", (t) => {
+  const db = new ReminderStore(":memory:");
+  t.after(() => db.close());
+  const saved: string[] = [];
+  const manager = new ReminderManager(
+    db,
+    () => anchor,
+    (_, action) => saved.push(action),
+  );
+  const user = { ...actor("one-message"), inputToken: "original-exchange" };
+  const first = manager.manage(user, create, "call-A");
+  const second = manager.manage(user, { ...create, instruction: "提醒开会" }, "call-B");
+  assert.notEqual(first.ref, second.ref);
+  assert.match(manager.manage(user, { action: "list" }).message, /提醒开会/);
+  const edit = { action: "replace", id: first.ref, revision: 1, instruction: "调整标题" };
+  const edited = manager.manage(user, edit, "call-C");
+  assert.equal(edited.version, 2);
+  assert.throws(() => manager.manage(user, edit, "stale"), /已更新/);
+  assert.throws(() => manager.manage(user, { ...edit, instruction: "different" }, "call-C"), /同一调用的参数已变化/);
+  assert.equal(manager.manage(user, { action: "pause", id: first.ref, revision: 2 }, "call-D").version, 3);
+  assert.equal(manager.manage(user, { action: "cancel", id: second.ref, revision: 1 }, "call-E").version, 2);
+  assert.deepEqual(manager.manage(user, edit, "call-C"), { ...edited, duplicate: true });
+  assert.deepEqual(manager.manage(user, create, "call-A"), { ...first, duplicate: true });
+  assert.throws(
+    () =>
+      manager.manage({ ...user, inputToken: "another-delivery" }, { ...create, instruction: "不能执行" }, "other-call"),
+    /已经处理/,
+  );
+  assert.deepEqual(saved, ["create", "create", "replace", "pause", "cancel"]);
+  assert.equal(db.get(first.ref!)!.status, "paused");
+  assert.equal(db.get(second.ref!)!.status, "cancelled");
+  const replay = db.receipt(ownerKey(user.destination), user.requestId)!;
+  assert.match(replay.message, /5 次定时操作/);
+  assert.doesNotMatch(JSON.stringify(replay), /original-exchange|call-A/);
+});
+
+test("adapters without a call ID deduplicate matching payloads, not sibling changes", (t) => {
+  const db = new ReminderStore(":memory:");
+  t.after(() => db.close());
+  const manager = new ReminderManager(db, () => anchor);
+  const user = actor("same");
+  const one = manager.manage(user, create);
+  const two = manager.manage(user, { ...create, instruction: "第二项" });
+  const repeat = manager.manage(user, {
+    days: [2],
+    time: "17:45",
+    kind: "weekly",
+    instruction: "填工时",
+    action: "create",
+  });
+  assert.ok(repeat.duplicate);
+  assert.equal(repeat.ref, one.ref);
+  assert.notEqual(two.ref, one.ref);
+  assert.equal(db.list().length, 2);
+});
+
+test("content-only changes keep the interval, next occurrence, exception and paused state", (t) => {
+  const db = new ReminderStore(":memory:");
+  t.after(() => db.close());
+  let now = anchor;
+  const manager = new ReminderManager(db, () => now);
+  const user = actor("one");
+  const { ref: id } = manager.manage(user, {
+    action: "create",
+    mode: "work",
+    instruction: "例行检查",
+    kind: "interval",
+    seconds: 300,
+  });
+  manager.manage(user, { action: "snooze", id, revision: 1, seconds: 90 });
+  manager.manage(user, { action: "pause", id, revision: 2 });
+  const before = db.get(id!)!;
+  now += 4000;
+  const change = { action: "replace", id, revision: 3, instruction: "内容变了", condition: "有变化才通知" };
+  assert.throws(() => manager.manage(user, { ...change, seconds: 30 }), /时间规则/);
+  assert.throws(() => manager.manage(user, { action: "replace", id, revision: 3 }), /修改的内容/);
+  const result = manager.manage(user, change);
+  assert.equal(result.version, 4);
+  assert.deepEqual(db.get(id!), {
+    ...before,
+    revision: 4,
+    instruction: change.instruction,
+    condition: change.condition,
+    updated: now,
+  });
+});
+
 test("direct work is active on the first request and repeated deliveries cannot create a second job", () => {
   const db = new ReminderStore(":memory:");
   const m = new ReminderManager(db, () => anchor);

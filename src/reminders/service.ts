@@ -20,7 +20,7 @@ import { type RunInChat } from "./execute.js";
 import { targetFor } from "./interactions.js";
 import { createdNotice } from "./presentation.js";
 import { type Actor, ReminderManager, requestKey, safeHint, nextLabel, states } from "./manager.js";
-import { ownerKey, reference, ReminderStore, type Destination, type Run } from "./store.js";
+import { ownerKey, reference, ReminderStore, type Destination, type Result, type Run } from "./store.js";
 
 export type LocalAction = "pause" | "resume" | "cancel" | "retry";
 export interface LocalReminder {
@@ -59,6 +59,7 @@ interface Options extends ReminderConfig {
 }
 
 export interface Exchange extends ReminderTurn {
+  started(): void;
   delivery?: Promise<void>;
   echoes: Set<string>;
   prepareSteer(batch: QueuedSteer[]): () => void;
@@ -73,6 +74,7 @@ export class ReminderService {
   private readonly zone: string;
   private readonly lifetime = new AbortController();
   private readonly actors = new WeakMap<ChannelMessage, Actor>();
+  private readonly lastInput = new Map<string, { session: string; owner: string; request: string; at: number }>();
   private readonly guide: TimerGuide;
   private readonly notified = new Map<string, string>();
   readonly logs: TimerDiagnostics;
@@ -271,7 +273,6 @@ export class ReminderService {
 
   private exchange(
     initial: Actor,
-    message: ChannelMessage,
     target: ChannelTarget,
     session: CodexSession,
     mode: string,
@@ -280,27 +281,43 @@ export class ReminderService {
     const owner = ownerKey(initial.destination);
     const sent = new Set<string>();
     let ambiguous = false;
+    // Keep only trusted timing metadata for the preceding accepted user input.
+    // Failed submissions and automatic timer inputs must not shift this clock.
+    const route = initial.destination.routeKey;
+    const remember = (source: Actor) => {
+      if (valid())
+        this.lastInput.set(route, { session: session.id, owner, request: source.requestId, at: source.acceptedAt });
+    };
 
-    // Each accepted input has its own clock, idempotency key and reply address.
+    // Share the receipt clock and reply address across calls from this input.
     // Bind the CLI invocation when its command starts, not when its socket connects.
-    const bind = (source: Actor, m: ChannelMessage, reply: ChannelTarget): ReminderTurn["invoke"] => {
-      const actor = { ...source, cwd: session.cwd };
-      const notify = (kind: "receipt" | "error", text: string) => {
-        const key = kind + ":" + actor.requestId;
+    const bind = (source: Actor, reply: ChannelTarget): ReminderTurn["invoke"] => {
+      const prior = this.lastInput.get(route);
+      const priorAt =
+        prior?.session === session.id &&
+        prior.owner === owner &&
+        prior.request !== source.requestId &&
+        prior.at <= source.acceptedAt
+          ? prior.at
+          : undefined;
+      const actor = { ...source, cwd: session.cwd, inputToken: reference(), priorAt };
+      const notify = (text: string, receipt?: Result) => {
+        const key = JSON.stringify([actor.requestId, receipt?.ref, receipt?.version, receipt ? null : text]);
         if (sent.has(key)) return;
         sent.add(key);
         exchange.echoes.add(text);
         const send = async () => {
           if (!valid() || !this.authorize(actor.destination)) return;
-          if (kind === "receipt") await this.deliverReceipt(m, reply, text);
-          else await this.options.delivery.sendFinal(reply, `【Chat-Codex · 定时提示】\n${text}`);
+          if (receipt) {
+            if (!(await this.offerReceipt(actor, receipt))) await this.options.delivery.sendFinal(reply, text);
+          } else await this.options.delivery.sendFinal(reply, `【Chat-Codex · 定时提示】\n${text}`);
         };
         // Don't delay the tool result or make a successful write depend on the network.
         exchange.delivery = (exchange.delivery ? exchange.delivery.then(send) : send()).catch(() => {
           this.options.logger.warn("定时任务提示未确认，请发 /timer 核对。");
         });
       };
-      return AsyncResource.bind((args: unknown) => {
+      return AsyncResource.bind((args: unknown, callId?: string) => {
         try {
           requireInput(
             valid() && actor.canManage && this.authorize(actor.destination),
@@ -309,24 +326,29 @@ export class ReminderService {
           requireInput(!ambiguous, "本轮有不同来源的补充消息，无法确认定时操作归属。请单独发送定时请求。");
           const action = (args as { action?: unknown } | null)?.action;
           this.logs.tool(session.id, mode, typeof action === "string" ? action : "");
-          const result = this.manager.manage(actor, args);
-          if (action !== "list" && action !== "context") {
-            notify("receipt", result.message);
+          const result = this.manager.manage(actor, args, callId);
+          if (result.ref && !result.duplicate) {
+            notify(result.message, result);
             this.engine.wake();
           }
-          return { success: true, text: result.ref ? JSON.stringify(result) : result.message };
+          // Restored Codex threads may still have an older tool description.
+          return {
+            success: true,
+            text: result.ref ? JSON.stringify({ ...result, moreChangesAllowed: true }) : result.message,
+          };
         } catch (e) {
           this.logs.rejected(session.id, e);
           const hint = safeHint(e);
-          notify("error", hint);
+          notify(hint);
           return { success: false, text: hint };
         }
       });
     };
 
     const exchange: Exchange = {
+      started: () => remember(initial),
       echoes: new Set(),
-      invoke: bind(initial, message, target),
+      invoke: bind(initial, target),
       beginScheduledInput: () => {
         // A scheduled input is not a fresh user request. Commands already
         // started keep their original binding. The next human steer binds anew.
@@ -346,12 +368,14 @@ export class ReminderService {
           ambiguous = true;
           return () => {};
         }
-        const invoke = bind(next, latest.message, {
+        const invoke = bind(next, {
           ...latest.target,
           context: { ...latest.target.context, sessionId: session.id },
         });
         return () => {
-          if (valid()) exchange.invoke = invoke;
+          if (!valid()) return;
+          remember(next);
+          exchange.invoke = invoke;
         };
       },
     };
@@ -373,7 +397,7 @@ export class ReminderService {
       !this.lifetime.signal.aborted &&
       !signal.aborted &&
       this.options.state.getBinding(m.routeKey)?.sessionId === session.id;
-    const exchange = this.exchange(actor, m, target, session, mode, valid);
+    const exchange = this.exchange(actor, target, session, mode, valid);
     if (mode === "cli" && !m.quotedMessage && !m.attachments?.length && !m.text?.trim().startsWith("/")) {
       const update = (fn: () => void) => {
         if (this.lifetime.signal.aborted) return;
@@ -409,16 +433,17 @@ export class ReminderService {
 
   async deliverReceipt(m: ChannelMessage, target: ChannelTarget, receipt: string) {
     const actor = this.actors.get(m);
-    if (!actor || !(await this.offerReceipt(actor, receipt))) await this.options.delivery.sendFinal(target, receipt);
+    const result = actor && this.store.receipt(ownerKey(actor.destination), actor.requestId);
+    if (actor && result?.message === receipt && (await this.offerReceipt(actor, result))) return;
+    await this.options.delivery.sendFinal(target, receipt);
   }
 
-  /** Only the stored operation receipt can carry action buttons. */
-  private async offerReceipt(actor: Actor, receipt: string) {
+  /** Use this operation's committed receipt even if later calls have already finished. */
+  private async offerReceipt(actor: Actor, result: Result) {
     const d = actor.destination;
     const channel = this.options.channels.get(d.channelId);
-    if (!channel?.sendControls || this.lifetime.signal.aborted) return false;
-    const result = this.store.receipt(ownerKey(d), actor.requestId);
-    if (!result?.ref || result.message !== receipt) return false;
+    if (!result.ref || !channel?.sendControls || this.lifetime.signal.aborted) return false;
+    const receipt = result.message;
     const target = targetFor(d);
     const beforeSend = () => requireInput(this.authorize(d), "聊天授权已变化。");
     try {

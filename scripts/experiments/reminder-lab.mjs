@@ -161,7 +161,7 @@ async function run() {
     const { due } = db.prepare("SELECT min(due) AS due FROM jobs WHERE active=1").get();
     if (due !== null) timer=setTimeout(wake,Math.max(1,Math.min(due-clock(),60_000)));
   }
-  let thread, turn, ended, changed, anchor, response;
+  let thread, turn, ended, anchor, response;
   const seen=new Map();
   const rpc=new AppServerRpcClient({
     codexBin:"codex", requestTimeoutMs:30000,
@@ -181,10 +181,8 @@ async function run() {
       let result;
       try {
         const a=p.arguments;
-        check(!changed || a.action==="list");
         const record=apply(db,a,anchor);
         if(a.action!=="list") {
-          changed=true;
           // A failed wake must not undo or misreport a committed operation.
           queueMicrotask(wake);
         }
@@ -203,7 +201,7 @@ async function run() {
       cwd:dir,ephemeral:true,isolatedDynamicTools:true,dynamicTools:[tool],environments:[],
       approvalPolicy:"never",sandbox:"read-only",
       baseInstructions:"你是中文日程助手。根据用户本轮真实意图及对话上下文工作。实验只支持本人提醒，不可调用其他服务。",
-      developerInstructions:"只有明确要求创建、修改、取消或查看提醒才用工具。时间不清楚时只问缺的条件，不能擅定。翻译、讨论与转述不应建任务。参考时间会随消息提供。可以查询后写入，每轮最多一次变更。以工具结果为准，不得虚构已保存。用一句话回答。",
+      developerInstructions:"只有明确要求创建、修改、取消或查看提醒才用工具。时间不清楚时只问缺的条件，不能擅定。翻译、讨论与转述不应建任务。参考时间会随消息提供。需要多项变更时逐次调用工具。以工具结果为准，不得虚构已保存。用一句话回答。",
     });
     check(start.isolatedDynamicTools===true && start.thread.ephemeral===true);
     thread=start.thread.id;
@@ -212,7 +210,7 @@ async function run() {
     lines=createInterface({input:process.stdin,crlfDelay:Infinity});
     for await (const line of lines) {
       if(!line.trim())continue;
-      anchor=clock();turn=undefined;ended=undefined;response=undefined;changed=false;seen.clear();
+      anchor=clock();turn=undefined;ended=undefined;response=undefined;seen.clear();
       const user="参考北京时间 "+local(anchor)+"，星期"+(new Date(anchor+OFFSET).getUTCDay()||7)+"。用户原话\n"+line;
       const result=await rpc.request("turn/start",{threadId:thread,input:[{type:"text",text:user,text_elements:[]}],effort:"low"});
       turn=result.turn.id;

@@ -170,9 +170,11 @@ The pairing survives restarts. Pair each Weixin contact, Feishu DM, and Feishu g
 
 Scheduled tasks require the default `codex app-server` adapter and a Node.js build with `node:sqlite`. Node 22.13 or later is recommended. Local protocol checks use Codex CLI 0.180.0.
 
-> On `main`, clear scheduling requests and edits take effect in one step. The published npm package `0.3.0` still asks for confirmation for some edits. See the [development setup](#development-quick-start) to run from source.
+> On `main`, a single message can create or edit several tasks, including repeated edits to the same one. The published npm package `0.3.0` allows one change per message and still asks for confirmation on some edits. See the [development setup](#development-quick-start) to run from source.
 
 In a paired Weixin or Feishu chat, say “Tell me when my tea has steeped for three minutes” or “Every Tuesday at 9 AM, remind me to submit my report.” You can follow up with “Move that to ten” or “Skip this week.” Chat-Codex immediately sends a separate receipt for changes, using text on Weixin and an action card when available on Feishu. The Codex answer follows separately. Errors are reported even in silent mode. Check the time and zone on the receipt. The host time zone is the default.
+
+Try “Move my report reminder to Wednesday at ten, change its text to include the figures, and remind me about a meeting at two.” Each change is saved independently. Earlier successes survive a later error. Editing only the text preserves the original schedule and pause state.
 
 Ordinary messages go directly to the bound Codex conversation. New sessions register `manage_reminder`. For an older session without the tool, the first eligible text receives one short English hint about `chat-codex timer`. Restarting or switching sessions does not repeat it. Use `/timer guide` to explicitly request another hint.
 

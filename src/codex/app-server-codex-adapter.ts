@@ -33,7 +33,7 @@ import type {
 import { TimerHost } from "../reminders/timer-host.js";
 import { savedTool } from "../reminders/legacy.js";
 import { resolveCodexHome } from "./session-context-fingerprint.js";
-import { reminderTool } from "../reminders/manager.js";
+import { reminderArgumentsKey, reminderTool } from "../reminders/manager.js";
 import { displayCodexSessionTitle, findCodexSessionById, type CodexRunPolicy } from "./codex-cli.js";
 import { ensureCodexStatePreviewIfEmpty } from "./codex-state-preview.js";
 import { resolveCodexCommand, type CodexCommandResolution } from "./codex-process.js";
@@ -105,7 +105,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
   private readonly reminderThreads = new Map<string, {generation:number; mode:ReminderCapability}>();
   private readonly reminderTurns = new Map<string, {
     session: string; handle: ReminderTurn; signal?: AbortSignal;
-    replies: Map<string, {success: boolean; text: string}>;
+    replies: Map<string, { digest: string; reply: ReturnType<ReminderTurn["invoke"]> }>;
   }>();
   private readonly codexCommand: CodexCommandResolution;
   private defaultRunPolicy: CodexRunPolicy;
@@ -938,7 +938,7 @@ export class AppServerCodexAdapter implements CodexAdapter {
               this.reminderCapability(entry.session) !== "cli"
             )
               return { success: false, text: "工具请求已失效。" };
-            return invoke(args);
+            return invoke(args, id);
           });
         }
       }
@@ -1260,11 +1260,15 @@ export class AppServerCodexAdapter implements CodexAdapter {
       const entry = turn && this.reminderTurns.get(turn);
       if (entry && call && params.threadId === entry.session && this.hasReminderTool(entry.session) &&
           !entry.signal?.aborted && this.turns.get(turn)?.sessionId === entry.session) {
-        let reply = entry.replies.get(call);
-        if (!reply) {
-          try { reply = entry.handle.invoke(params.arguments); }
+        const digest = reminderArgumentsKey(params.arguments);
+        const previous = entry.replies.get(call);
+        let reply: ReturnType<ReminderTurn["invoke"]>;
+        if (previous) {
+          reply = previous.digest === digest ? previous.reply : {success:false, text:"同一调用的参数已变化，请重新发起工具调用。"};
+        } else {
+          try { reply = entry.handle.invoke(params.arguments, call); }
           catch { reply = { success:false,text:"无法确认任务状态，请用 /timer 查看。" }; }
-          entry.replies.set(call, reply);
+          entry.replies.set(call, { digest, reply });
         }
         this.writeMessage({id:request.id, result:{success:reply.success,contentItems:[{type:"inputText",text:reply.text}]}});
         return;
