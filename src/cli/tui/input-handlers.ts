@@ -12,7 +12,7 @@ import {
 import { sessionPage as buildSessionPage } from "./session-pagination.js";
 import type { ContextRefreshTarget, Flash, PermissionTarget, Screen, SessionTarget } from "./types.js";
 import { screenChannelId, screenIs } from "./types.js";
-import { contextRefreshModeForIndex, numericPick } from "./navigation.js";
+import { contextRefreshModeForIndex, homeKeys, numericPick } from "./navigation.js";
 import type { TuiActionHandlers } from "./tui-actions.js";
 import type { BindingItem, TuiConfirm } from "./use-chat-codex-tui-controller.js";
 
@@ -123,55 +123,23 @@ export async function handleTuiInput(context: TuiInputContext, input: string, ke
 
 function handleHomeInput(context: TuiInputContext, input: string, enter: boolean): void {
   const { channels, selected, setScreen, quit, tuiActions } = context;
-  const noChannels = channels.length === 0;
-  const picked = numericPick(input, noChannels ? 5 : 8);
-  const actionIndex = picked ?? selected;
-  const actionRequested = enter || picked !== undefined;
-  if (input === "0") {
-    quit();
-    return;
+  const keys = homeKeys(channels.length === 0);
+  const picked = numericPick(input, keys.length - Number(channels.length === 0));
+  const command = enter ? keys[selected] : picked === undefined ? input : keys[picked];
+  switch (command) {
+    case "0": case "q": return quit();
+    case "w": return void context.openAddWeixinLogin();
+    case "f": return setScreen({ name: "addFeishu", step: "appId", values: feishuCredentialDefaults() });
+    case "c": return setScreen({ name: "channels" });
+    case "b": return setScreen({ name: "bindings" });
+    case "t": return setScreen({ name: "pairing" });
+    case "m": return setScreen({ name: "reminders" });
+    case "p": return setScreen({ name: "permission", target: { kind: "default" } });
+    case "x": return setScreen({ name: "contextRefresh", target: { kind: "default" } });
+    case "d": return setScreen({ name: "workdir" });
+    case "s": return setScreen({ name: "status" });
+    case "↵": return tuiActions.openNeedsAttention();
   }
-  if (noChannels && actionIndex === 5 && enter) {
-    quit();
-    return;
-  }
-  if (input === "w" || (noChannels && actionIndex === 0 && actionRequested)) {
-    void context.openAddWeixinLogin();
-    return;
-  }
-  if (input === "f" || (noChannels && actionIndex === 1 && actionRequested)) {
-    setScreen({ name: "addFeishu", step: "appId", values: feishuCredentialDefaults() });
-    return;
-  }
-  if (input === "t" || (!noChannels && actionIndex === 2 && actionRequested)) {
-    setScreen({ name: "pairing" });
-    return;
-  }
-  if (input === "p" || (noChannels ? actionIndex === 2 : actionIndex === 3) && actionRequested) {
-    setScreen({ name: "permission", target: { kind: "default" } });
-    return;
-  }
-  if (input === "x" || (noChannels ? actionIndex === 3 : actionIndex === 4) && actionRequested) {
-    setScreen({ name: "contextRefresh", target: { kind: "default" } });
-    return;
-  }
-  if (input === "d" || (noChannels ? actionIndex === 4 : actionIndex === 5) && actionRequested) {
-    setScreen({ name: "workdir" });
-    return;
-  }
-  if (input === "c" || (!noChannels && actionIndex === 0 && actionRequested)) {
-    setScreen({ name: "channels" });
-    return;
-  }
-  if (input === "b" || (!noChannels && actionIndex === 1 && actionRequested)) {
-    setScreen({ name: "bindings" });
-    return;
-  }
-  if (input === "s" || (!noChannels && actionIndex === 6 && actionRequested)) {
-    setScreen({ name: "status" });
-    return;
-  }
-  if (enter || (!noChannels && actionIndex === 7 && picked !== undefined)) tuiActions.openNeedsAttention();
 }
 
 async function handleChannelsInput(context: TuiInputContext, input: string, enter: boolean): Promise<void> {

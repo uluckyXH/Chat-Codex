@@ -72,7 +72,7 @@ function RuntimeDetails({ summary, help }: { summary: RuntimeLogSummary; help: b
         { title: "筛选与查找" },
         { label: "1–5 / Tab", value: "全部、对话、进度、异常、系统" },
         { label: "/", value: "搜索来源或正文，Enter 完成，Esc 清除" },
-        ...(summary.reminders ? [{label:"t",value:"查看定时任务和最近结果，暂停、恢复、取消或补发"}] : []),
+        ...(summary.reminders ? [{label:"t",value:"管理定时任务，查看详情和执行记录"}] : []),
         { label: "i", value: "查看渠道、工作目录、权限和 Codex CLI" },
         { title: "查看历史" },
         { label: "Space", value: "暂停或恢复显示，服务继续收发消息" },

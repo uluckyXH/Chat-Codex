@@ -107,11 +107,10 @@ export { parseProgressDeliveryMode } from "./formatters.js";
 export class Bridge {
   private readonly reminders?: ReminderService;
 
-  reminderOverview() { return this.reminders?.overview(); }
+  reminderOverview() { return this.reminders?.panel.list(); }
 
   reminderPanel(): import("../reminders/service.js").ReminderPanel | undefined {
-    const service = this.reminders;
-    if (service) return {list:()=>service.overview(),apply:(item,action)=>service.local(item,action)};
+    return this.reminders?.panel;
   }
   private readonly channels: ChannelRegistry;
   private readonly codex: CodexAdapter;

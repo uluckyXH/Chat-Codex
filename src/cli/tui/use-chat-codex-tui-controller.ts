@@ -5,7 +5,7 @@ import { SESSION_SELECT_PAGE_SIZE, sessionPage as buildSessionPage } from "./ses
 import type { Flash, Screen } from "./types.js";
 import { useSearch } from "./search.js";
 import { screenIs } from "./types.js";
-import { maxSelectableIndex, weixinAutoCheckIntervalMs } from "./navigation.js";
+import { homeKeys, maxSelectableIndex, weixinAutoCheckIntervalMs } from "./navigation.js";
 
 export interface TuiConfirm {
   message: string;
@@ -180,7 +180,7 @@ export function useChatCodexTuiController(actions: LauncherActions): ChatCodexTu
       }
       if (last?.empty !== empty) positions.current.delete("home");
       const saved = positions.current.get(screen.name);
-      const initial = screen.name === "home" && !empty ? 7 : screen.name === "weixinBinding"
+      const initial = screen.name === "home" && !empty ? homeKeys(false).length - 1 : screen.name === "weixinBinding"
         ? Math.min(snapshot?.selectable.length ?? 0, SESSION_SELECT_PAGE_SIZE) : 0;
       query = saved?.query ?? "";
       search.reset(query);

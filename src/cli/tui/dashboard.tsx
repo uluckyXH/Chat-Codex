@@ -4,30 +4,25 @@ import { formatCodexPlatform } from "../../codex/codex-process.js";
 import { chatCodexTitle } from "../../runtime/package-info.js";
 import { channelDisplayName, isChannelGroupReceiveEnabled } from "../actions/channel-actions.js";
 import type { LauncherDashboard } from "../actions/launcher-actions.js";
+import { homeKeys } from "./navigation.js";
 import { Frame, ListRow, Rule, THEME, padRight, truncate, visibleWindow } from "./ui-components.js";
 
-type Action = [label: string, key: string, description: string];
-
-function homeActions(dashboard: LauncherDashboard): Action[] {
-  const settings: Action[] = [
-    ["权限设置", "p", "设置新会话的审批方式和沙箱权限。"],
-    ["默认上下文刷新", "x", "设置发送前是否检查本机会话。没有单独规则的聊天沿用此设置。"],
-    ["工作目录", "d", dashboard.startup.cwd],
-  ];
-  if (!dashboard.channels.length) return [
-    ["添加微信账号", "w", "用微信扫码登录，再选择要绑定的 Codex 会话。"],
-    ["添加飞书机器人", "f", "准备好 App ID、App Secret 和账号标识，即可添加机器人。"],
-    ...settings,
-    ["退出", "q", "返回终端，已保存的设置会保留。"],
-  ];
-  return [
-    ["管理渠道", "c", "添加账号、修改备注或启停渠道。飞书群聊可在渠道详情中开启。"],
-    ["聊天绑定", "b", "为聊天新建会话、绑定历史会话，或单独设置权限和上下文刷新。"],
-    ["配对管理", "t", "查看待配对的聊天，管理已信任的联系人。"],
-    ...settings,
-    ["状态详情", "s", "查看 Codex CLI 路径、渠道连接状态和配置详情。"],
-    ["启动服务", "↵", dashboard.canStart.ok ? "按 Enter 核对启动配置，确认后进入运行日志。" : dashboard.canStart.message],
-  ];
+function homeActions(dashboard: LauncherDashboard) {
+  const info: Record<ReturnType<typeof homeKeys>[number], [string, string]> = {
+    w: ["添加微信账号", "用微信扫码登录，再选择要绑定的 Codex 会话。"],
+    f: ["添加飞书机器人", "准备好 App ID、App Secret 和账号标识，即可添加机器人。"],
+    c: ["管理渠道", "添加账号、修改备注或启停渠道。飞书群聊可在渠道详情中开启。"],
+    b: ["聊天绑定", "为聊天新建会话、绑定历史会话，或单独设置权限和上下文刷新。"],
+    t: ["配对管理", "查看待配对的聊天，管理已信任的联系人。"],
+    m: ["定时任务", "查看任务、执行记录和下次时间。未启动服务也能管理。"],
+    p: ["权限设置", "设置新会话的审批方式和沙箱权限。"],
+    x: ["默认上下文刷新", "设置发送前是否检查本机会话。没有单独规则的聊天沿用此设置。"],
+    d: ["工作目录", dashboard.startup.cwd],
+    s: ["状态详情", "查看 Codex CLI 路径、渠道连接状态和配置详情。"],
+    "↵": ["启动服务", dashboard.canStart.ok ? "按 Enter 核对启动配置，确认后进入运行日志。" : dashboard.canStart.message],
+    q: ["退出", "返回终端，已保存的设置会保留。"],
+  };
+  return homeKeys(!dashboard.channels.length).map(key => ({ key, label: info[key][0], hint: info[key][1] }));
 }
 
 export function HomeView({ dashboard, selected }: { dashboard: LauncherDashboard; selected: number }): React.JSX.Element {
@@ -50,7 +45,7 @@ export function HomeView({ dashboard, selected }: { dashboard: LauncherDashboard
   const color = empty ? THEME.inbound : canStart.ok ? THEME.success : THEME.warning;
   const groups: Record<number, string> = empty
     ? { 0: "接入渠道", 2: "偏好设置", 5: "服务" }
-    : { 0: "消息管理", 3: "偏好设置", 6: "服务" };
+    : { 0: "消息管理", 4: "偏好设置", 7: "服务" };
   const detail = (label: string, value: string, tint?: string, path = false) => (
     <Text wrap="truncate-end">
       <Text color={THEME.muted}>{padRight(label, 10)}</Text>
@@ -60,7 +55,7 @@ export function HomeView({ dashboard, selected }: { dashboard: LauncherDashboard
 
   return (
     <Frame title={chatCodexTitle()} subtitle={`● ${state}`} accent={color}>
-      {split ? <Box height={1} /> : (
+      {split ? <Box height={rows > 22 ? 1 : 0} /> : (
         <Box flexDirection="column">
           <Text color={status?.available ? THEME.muted : THEME.warning} wrap="truncate-end">{version}  ·  {formatCodexPlatform(status)}</Text>
           <Text wrap="truncate-end">{empty ? "添加一个微信账号或飞书机器人开始使用" : `渠道 ${enabled}/${channels.length}   已绑定 ${routes.bound}/${routes.known}   待配对 ${pairing.pending}`}</Text>
@@ -68,13 +63,13 @@ export function HomeView({ dashboard, selected }: { dashboard: LauncherDashboard
       )}
       <Box columnGap={4}>
         <Box flexDirection="column" width={menuWidth}>
-          {window.slice.map(([label, key], i) => {
+          {window.slice.map(({ label, key }, i) => {
             const index = i + window.startIndex;
-            const number = empty && index === 5 ? 0 : index + 1;
+            const number = key === "q" ? 0 : index + 1;
             return (
               <React.Fragment key={label}>
                 {split && groups[index] ? <Box marginTop={empty && index === 2 ? 2 : index ? 1 : 0}><Rule title={groups[index]} width={menuWidth} /></Box> : null}
-                <ListRow width={menuWidth} left={`${number}. ${label}`} right={key} active={selected === index} tone={index === 7 ? (canStart.ok ? "success" : "warning") : undefined} />
+                <ListRow width={menuWidth} left={`${number}. ${label}`} right={key} active={selected === index} tone={key === "↵" ? (canStart.ok ? "success" : "warning") : undefined} />
               </React.Fragment>
             );
           })}
@@ -120,7 +115,7 @@ export function HomeView({ dashboard, selected }: { dashboard: LauncherDashboard
       </Box>
       <Box marginTop={split && rows >= 22 ? 1 : 0} flexDirection="column">
         <Rule />
-        <Text wrap="truncate-end" color={selected === 7 ? color : undefined}>› {actions[selected]?.[2]}</Text>
+        <Text wrap="truncate-end" color={actions[selected]?.key === "↵" ? color : undefined}>› {actions[selected]?.hint}</Text>
         {split ? <Text wrap="truncate-end" color={status?.available ? THEME.muted : THEME.warning}>{version}  ·  {formatCodexPlatform(status)}</Text> : null}
       </Box>
     </Frame>

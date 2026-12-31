@@ -2,10 +2,15 @@ import type { ContextRefreshMode } from "../../context-refresh/types.js";
 import type { LauncherActions, LauncherDashboard } from "../actions/launcher-actions.js";
 import type { ContextRefreshTarget, Screen } from "./types.js";
 
+// Both numbered shortcuts and cursor navigation follow the displayed order.
+export const homeKeys = (empty: boolean) => empty
+  ? ["w", "f", "p", "x", "d", "m", "q"] as const
+  : ["c", "b", "t", "m", "p", "x", "d", "s", "↵"] as const;
+
 export function maxSelectableIndex(screen: Screen, channels: LauncherDashboard["channels"], bindingItemCount: number): number {
   if (screen.name === "channels") return channels.length > 0 ? channels.length + 6 : 1;
   if (screen.name === "bindings") return Math.max(0, bindingItemCount - 1);
-  if (screen.name === "home") return channels.length === 0 ? 5 : 7;
+  if (screen.name === "home") return homeKeys(channels.length === 0).length - 1;
   if (screen.name === "channelDetail") {
     const channel = channels.find((c) => c.record.id === screen.channelId);
     return channel && ["feishu", "lark"].includes(channel.record.type) ? 5 : 4;

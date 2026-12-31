@@ -226,7 +226,7 @@ function footerKeys(screen: Screen["name"], context?: "firstRun" | "emptyChannel
   const enter = "Enter 执行";
   const help = "? 帮助";
   switch (screen) {
-    case "home": return [move, enter, context === "firstRun" ? "0/q 退出" : "q 退出", help, "r 刷新", "w 微信", "f 飞书"];
+    case "home": return [move, enter, "m 定时任务", context === "firstRun" ? "0/q 退出" : "q 退出", help, "r 刷新", "w 微信", "f 飞书"];
     case "channels": return [move, enter, back, "w 微信", "f 飞书", context ? "" : "e 启停", help];
     case "channelRename": return ["Enter 保存", back, "留空 清除备注"];
     case "bindings": return [move, "Enter 详情", "/ 搜索", back, "n 新建", "m 手动绑定", "u 解绑", "p 权限", help];

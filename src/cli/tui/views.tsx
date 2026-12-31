@@ -613,6 +613,7 @@ export function HelpView(): React.JSX.Element {
       </Section>
       <Section title="渠道和会话">
         <KeyValue label="w / f" value="在首页或渠道页添加微信或飞书" />
+        <KeyValue label="m" value="首页管理定时任务，运行日志页按 t" />
         <KeyValue label="e / g" value="启停渠道，或在飞书详情中切换群聊接收" />
         <KeyValue label="/" value="搜索绑定、配对或历史会话，Enter 完成，Esc 清除" />
         <KeyValue label="← / →" value="切换会话页，数字选择本页会话" />

@@ -308,11 +308,7 @@ test("Ink TUI first run exit action is selectable", async () => {
   const view = render(<ChatCodexTui actions={mockActions(emptyDashboardFixture())} onDone={(next) => { result = next; }} />);
   await waitForInk();
 
-  view.stdin.write("\u001B[B");
-  view.stdin.write("\u001B[B");
-  view.stdin.write("\u001B[B");
-  view.stdin.write("\u001B[B");
-  view.stdin.write("\u001B[B");
+  view.stdin.write("\u001b[F");
   await waitForInk();
   view.stdin.write("\r");
   await waitForInk();
@@ -1239,7 +1235,7 @@ test("TUI adapts to resize and explains the effective refresh policy in scrollab
   for (const [width, height] of [[80, 24], [60, 18], [42, 14], [118, 30]]) {
     await resize(view, width, height);
     assertFits(view, width, height);
-    assert.match(cleanFrame(view), /❯ 8\. 启动服务/);
+    assert.match(cleanFrame(view), /❯ 9\. 启动服务/);
   }
   await press(view, "s");
   assert.match(cleanFrame(view), /没有单独规则的聊天会继承当前全局默认/);
@@ -1448,9 +1444,17 @@ test("runtime reminder view fits narrow terminals, applies one-key actions and r
         policy: { permissionMode: "approval" },
         routePolicy: "auto",
         reminders: {
+          history: () => ({ rows: [], more: false }),
           list: () => [
             {
               id: "a",
+              ref: "T-a",
+              routeKey: "weixin:main:direct:peer",
+              platform: "weixin",
+              chat: "个人",
+              kind: "direct",
+              rule: "每天 09:00",
+              zone: "Asia/Shanghai",
               revision: 2,
               title: "交周报🌦️".repeat(12),
               channel: "微信 · 个人",
@@ -1481,5 +1485,119 @@ test("runtime reminder view fits narrow terminals, applies one-key actions and r
   assert.deepEqual(actions, ["apause", "aretry", "acancel"]);
   await press(view, "\u001B");
   assert.match(cleanFrame(view), /实时/);
+  view.unmount();
+});
+
+function reminderMenuFixture() {
+  const rows: import("../../src/reminders/panel.js").LocalReminder[] = Array.from({ length: 12 }, (_, n) => ({
+    id: "job" + n, ref: "T-abcdef" + n, title: n === 0 ? "整理项目日报" : n === 1 ? "研发组周会" : "提醒 " + n,
+    platform: n === 1 ? "feishu" : "weixin", channel: n === 1 ? "fs" : "wx",
+    chat: n === 1 ? "研发组" : n === 0 || n === 3 ? "小黄" : "其他联系人",
+    routeKey: n === 1 ? "fs:bot:group:dev" : "wx:bot:direct:" + (n === 3 ? 0 : n),
+    kind: n === 1 ? "group" : "direct", status: n === 1 ? "paused" : "active",
+    revision: 1, rule: "每周二 09:00", zone: "Asia/Shanghai", next: "2027-01-12 09:00:00 Asia/Shanghai",
+    last: "平台已受理", skipDue: n === 1 ? undefined : 100, condition: "仅在变更时通知",
+  }));
+  const actions = mockActions(dashboardFixture());
+  const called: string[] = [];
+  actions.reminderPanel = () => ({
+    list: () => rows.slice(),
+    history: (id, page) => ({
+      rows: [{ due: "2027-01-05 09:00:00", dispatched: "2027-01-05 09:00:01", result: id + " 记录 " + page }],
+      more: page === 0,
+    }),
+    apply: (item, action) => {
+      called.push(item.id + ":" + action);
+      if (action === "cancel" || action === "undo") {
+        const pos = rows.findIndex(j => j.id === item.id);
+        rows[pos] = { ...item, status: action === "cancel" ? "cancelled" : "active",
+          undo: action === "cancel", skipDue: action === "cancel" ? undefined : 100 };
+        return action === "cancel" ? "已取消" : "已撤销取消";
+      }
+      return "已跳过一次";
+    },
+  });
+  const view = render(<ChatCodexTui actions={actions} onDone={() => { throw new Error("should stay in launcher"); }} />);
+  return { view, rows, called };
+}
+
+test("TUI home opens schedules by key or menu, preserving pairing, launch and focused search shortcuts", async () => {
+  const {view, called} = reminderMenuFixture();
+  await resize(view, 100, 26);
+  assert.match(cleanFrame(view), /4\. 定时任务/);
+  await press(view, "m");
+  assert.match(cleanFrame(view), /本机管理/);
+  await press(view, "\u001b[C");
+  assert.match(cleanFrame(view), /整理项目日报/);
+  assert.doesNotMatch(cleanFrame(view), /研发组周会/);
+  await press(view, "c");
+  assert.match(cleanFrame(view), /1 \/ 2/);
+  assert.doesNotMatch(cleanFrame(view), /其他联系人/);
+  await press(view, "0", "\t", "\t");
+  assert.match(cleanFrame(view), /研发组周会/);
+  assert.doesNotMatch(cleanFrame(view), /整理项目日报/);
+  await press(view, "0", "/", "x", "s", "f", "p", "q");
+  assert.match(cleanFrame(view), /没有匹配的任务/);
+  assert.deepEqual(called, []);
+  await press(view, "\u001b", "/", "研发组", "\r");
+  assert.match(cleanFrame(view), /研发组周会/);
+  await press(view, "\u001b", "\u001b", "t");
+  assert.match(cleanFrame(view), /配对管理/);
+  await press(view, "\u001b", "4", "s", "x");
+  assert.deepEqual(called, ["job0:skip", "job0:cancel"]);
+  assert.match(cleanFrame(view), /5 分钟内可按 u 撤销/);
+  await press(view, "u", "q", "9");
+  assert.deepEqual(called, ["job0:skip", "job0:cancel", "job0:undo"]);
+  assert.match(cleanFrame(view), /确认配置/);
+  view.unmount();
+});
+
+test("TUI schedule details preserve long text and allow paging through history without mutating tasks", async () => {
+  const {view, rows, called} = reminderMenuFixture();
+  rows[0].title = "检查状态👩🏽‍💻".repeat(36) + "末尾标记";
+  await resize(view, 100, 24);
+  await press(view, "m");
+  for (const [width, height] of [[118, 30], [92, 19], [80, 22], [60, 18], [42, 14], [38, 12]]) {
+    await resize(view, width, height);
+    assertFits(view, width, height);
+  }
+  await press(view, "\r");
+  assert.match(cleanFrame(view), /任务详情/);
+  assertFits(view, 38, 12);
+  await resize(view, 90, 30);
+  assert.match(cleanFrame(view), /末尾标记/);
+  assert.match(cleanFrame(view), /仅在变更时通知/);
+  await press(view, "h");
+  assert.match(cleanFrame(view), /实际投递/);
+  assert.match(cleanFrame(view), /job0 记录 0/);
+  await press(view, "\u001b[C");
+  assert.match(cleanFrame(view), /job0 记录 1/);
+  await press(view, "\u001b[D", "\u001b");
+  assert.match(cleanFrame(view), /任务详情/);
+  await press(view, "\u001b", "?");
+  assert.match(cleanFrame(view), /操作立即生效/);
+  await press(view, "x", "p", "s", "\u001b", "\u001b");
+  assert.deepEqual(called, []);
+  assert.match(cleanFrame(view), /管理渠道/);
+  view.unmount();
+});
+
+test("TUI schedule menu stays usable when no channels exist or the local store cannot open", async () => {
+  const actions = mockActions(emptyDashboardFixture());
+  let failed = true;
+  actions.reminderPanel = () => ({
+    list: () => { if (failed) throw new Error("sensitive path"); return []; },
+    history: () => ({rows: [], more: false}), apply: () => "unreachable",
+  });
+  const view = render(<ChatCodexTui actions={actions} onDone={() => {}} />);
+  await resize(view, 72, 22);
+  await press(view, "m");
+  assert.match(cleanFrame(view), /读取失败/);
+  assert.doesNotMatch(cleanFrame(view), /sensitive path/);
+  failed = false;
+  await press(view, "r");
+  assert.match(cleanFrame(view), /三分钟后提醒我喝水/);
+  await press(view, "\u001b");
+  assert.match(cleanFrame(view), /添加微信账号/);
   view.unmount();
 });

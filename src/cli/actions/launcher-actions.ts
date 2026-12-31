@@ -41,6 +41,7 @@ import {
   type UnbindSessionResult,
 } from "./binding-actions.js";
 import { ChannelActions, feishuChannelId, type ManagedChannelSummary, type RemoveChannelResult } from "./channel-actions.js";
+import { launcherReminderPanel } from "./reminder-actions.js";
 
 const WEIXIN_LOGIN_CHECK_TIMEOUT_MS = 5_000;
 
@@ -121,6 +122,10 @@ export class LauncherActions {
 
   getPlan(): ServeChannelPlan {
     return this.plan;
+  }
+
+  reminderPanel() {
+    return launcherReminderPanel(this.channelActions, this.startup.cwd);
   }
 
   async getDashboard(): Promise<LauncherDashboard> {

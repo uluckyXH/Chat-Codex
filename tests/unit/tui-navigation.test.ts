@@ -25,8 +25,8 @@ test("TUI navigation maxSelectableIndex keeps screen-specific action counts", ()
     channel("feishu", "feishu-1"),
   ];
 
-  assert.equal(maxSelectableIndex({ name: "home" }, [], 0), 5);
-  assert.equal(maxSelectableIndex({ name: "home" }, channels, 0), 7);
+  assert.equal(maxSelectableIndex({ name: "home" }, [], 0), 6);
+  assert.equal(maxSelectableIndex({ name: "home" }, channels, 0), 8);
   assert.equal(maxSelectableIndex({ name: "channels" }, [], 0), 1);
   assert.equal(maxSelectableIndex({ name: "channels" }, channels, 0), 8);
   assert.equal(maxSelectableIndex({ name: "bindings" }, channels, 0), 0);

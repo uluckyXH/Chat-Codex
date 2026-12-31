@@ -3,6 +3,7 @@ import { Box, useApp, useInput } from "ink";
 import { writeClipboardText as writeClipboardTextDefault } from "../../runtime/clipboard.js";
 import type { ChatCodexTuiProps } from "./types.js";
 import { SearchBar } from "./search.js";
+import { ReminderView } from "./reminder-view.js";
 import { HelpView } from "./views.js";
 import { ConfirmBar, Footer } from "./ui-components.js";
 import { renderTuiScreen } from "./screen-renderer.js";
@@ -127,11 +128,13 @@ export function ChatCodexTui({ actions, onDone, copyToClipboard = writeClipboard
   };
 
   const [help, setHelp] = React.useState(false);
+  const reminders = React.useMemo(() => screen.name === "reminders" ? actions.reminderPanel() : undefined, [actions, screen.name]);
   const onFailure = (error: unknown) => {
     setLoading(false);
     setFlash({ kind: "error", message: error instanceof Error ? error.message : String(error) });
   };
   useInput((input, key) => {
+    if (reminders) return;
     if (help) {
       if (key.escape || key.return || input === "?" || input === "q") setHelp(false);
       return;
@@ -179,6 +182,7 @@ export function ChatCodexTui({ actions, onDone, copyToClipboard = writeClipboard
     }, input, key).catch(onFailure);
   });
 
+  if (reminders) return <ReminderView panel={reminders} close={goHome} launcher />;
   if (confirm) return <ConfirmBar message={confirm.message} />;
   const body = help ? <HelpView /> : renderTuiScreen({
     actions,

@@ -75,6 +75,22 @@ export interface Run {
   acknowledged?: boolean;
 }
 
+export type RunSummary = Pick<Run, "id" | "due" | "state"> & {
+  zone: string;
+  note: string | null;
+  dispatchedAt: number | null;
+  revision: number;
+  remaining: number;
+  pauseNotice: number | null;
+};
+
+// The terminal only needs status and timing. Do not materialize saved replies,
+// credentials or the historical job snapshot when browsing runs.
+const runSummary = `id, due, state, revision, json_extract(data, '$.job.zone') AS zone,
+  json_extract(data, '$.note') AS note, json_extract(data, '$.dispatchedAt') AS dispatchedAt,
+  json_extract(data, '$.pauseNotice') AS pauseNotice,
+  json_array_length(data, '$.pages') - json_extract(data, '$.page') AS remaining`;
+
 export type Result = { message: string; ref?: string; version?: number; duplicate?: boolean };
 type MutationKey = { request: string; inputToken: string; key: string; digest: string };
 type StoredReceipt = Result & { inputToken?: string; operations?: number; confirmation?: string; digest?: string };
@@ -102,32 +118,39 @@ export class ReminderStore {
   private readonly jobById: StatementSync;
   private readonly runInState: StatementSync;
 
-  constructor(file: string) {
+  constructor(file: string, options: { readOnly?: boolean } = {}) {
     // Optional until enabled: older Node builds can still run the ordinary bridge.
     const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
-    if (file !== ":memory:") {
+    if (file !== ":memory:" && !options.readOnly) {
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
       fs.closeSync(fs.openSync(file, "a", 0o600));
       fs.chmodSync(file, 0o600);
     }
-    this.db = new DatabaseSync(file);
-    this.db.exec(`PRAGMA busy_timeout=2500;
-      PRAGMA synchronous=FULL;
-      PRAGMA secure_delete=ON;
-      CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, owner TEXT NOT NULL, due INTEGER, updated INTEGER NOT NULL, data TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS jobs_due ON jobs(due);
-      CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(owner, updated);
-      CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, job TEXT NOT NULL, revision INTEGER NOT NULL,
-        due INTEGER NOT NULL, state TEXT NOT NULL, lease INTEGER, data TEXT NOT NULL, UNIQUE(job,revision,due));
-      CREATE INDEX IF NOT EXISTS runs_state ON runs(state,lease);
-      CREATE TABLE IF NOT EXISTS receipts (owner TEXT, request TEXT, data TEXT, created INTEGER, PRIMARY KEY(owner,request));
-      CREATE TABLE IF NOT EXISTS actions (id TEXT PRIMARY KEY, expires INTEGER, data TEXT);`);
-    // Reuse the queries, never their results: another process may change a job or lease.
-    this.wakeDeadline = this.db.prepare(`SELECT min(due) AS due FROM (
-      SELECT min(due) AS due FROM jobs UNION ALL
-      SELECT min(lease) AS due FROM runs WHERE state IN ('queued','ready','running','sending'))`);
-    this.jobById = this.db.prepare("SELECT data FROM jobs WHERE id=?");
-    this.runInState = this.db.prepare("SELECT 1 FROM runs WHERE id=? AND state=?");
+    this.db = new DatabaseSync(file, { readOnly: options.readOnly ?? false });
+    try {
+      this.db.exec("PRAGMA busy_timeout=2500");
+      if (!options.readOnly) this.db.exec(`
+        PRAGMA synchronous=FULL;
+        PRAGMA secure_delete=ON;
+        CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, owner TEXT NOT NULL, due INTEGER, updated INTEGER NOT NULL, data TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS jobs_due ON jobs(due);
+        CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(owner, updated);
+        CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, job TEXT NOT NULL, revision INTEGER NOT NULL,
+          due INTEGER NOT NULL, state TEXT NOT NULL, lease INTEGER, data TEXT NOT NULL, UNIQUE(job,revision,due));
+        CREATE INDEX IF NOT EXISTS runs_state ON runs(state,lease);
+        CREATE INDEX IF NOT EXISTS runs_history ON runs(job,due DESC);
+        CREATE TABLE IF NOT EXISTS receipts (owner TEXT, request TEXT, data TEXT, created INTEGER, PRIMARY KEY(owner,request));
+        CREATE TABLE IF NOT EXISTS actions (id TEXT PRIMARY KEY, expires INTEGER, data TEXT);`);
+      // Reuse the queries, never their results: another process may change a job or lease.
+      this.wakeDeadline = this.db.prepare(`SELECT min(due) AS due FROM (
+        SELECT min(due) AS due FROM jobs UNION ALL
+        SELECT min(lease) AS due FROM runs WHERE state IN ('queued','ready','running','sending'))`);
+      this.jobById = this.db.prepare("SELECT data FROM jobs WHERE id=?");
+      this.runInState = this.db.prepare("SELECT 1 FROM runs WHERE id=? AND state=?");
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
 
   close() {
@@ -265,6 +288,27 @@ export class ReminderStore {
       .prepare("SELECT data FROM runs WHERE job=? ORDER BY due DESC,rowid DESC LIMIT ?")
       .all(job, count)
       .map((r) => decode<Run>(r)!);
+  }
+
+  history(job: string, count: number, offset = 0): RunSummary[] {
+    return this.db
+      .prepare(`SELECT ${runSummary} FROM runs WHERE job=? ORDER BY due DESC,rowid DESC LIMIT ? OFFSET ?`)
+      .all(job, count, offset) as unknown as RunSummary[];
+  }
+
+  overview(includeCancelled: boolean) {
+    const rows = this.db.prepare(`
+      SELECT j.data AS jobData, latest.* FROM jobs j
+      LEFT JOIN (SELECT rowid AS rid, ${runSummary} FROM runs) latest ON latest.rid = (
+        SELECT rowid FROM runs WHERE job = j.id ORDER BY due DESC, rowid DESC LIMIT 1
+      )
+      WHERE ? OR json_extract(j.data, '$.status') != 'cancelled'
+      ORDER BY j.due IS NULL, j.due, j.updated DESC, j.id
+    `).all(Number(includeCancelled)) as unknown as (RunSummary & { jobData: string })[];
+    return rows.map(({ jobData, ...row }) => ({
+      job: JSON.parse(jobData) as Job,
+      last: row.id ? row : undefined,
+    }));
   }
 
   /** Compare-and-set the state even for a delivery page, preventing a second process claiming it. */

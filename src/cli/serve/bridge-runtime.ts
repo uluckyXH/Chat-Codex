@@ -1,4 +1,4 @@
-import path from "node:path";
+import { reminderFile } from "../actions/reminder-actions.js";
 import { Bridge } from "../../bridge/bridge.js";
 import { LimitedTurnScheduler } from "../../bridge/turn-scheduler.js";
 import { ChannelRegistry } from "../../channels/registry.js";
@@ -41,7 +41,7 @@ export async function startServeBridge(
     codex,
     state,
     reminders:startup.adapterMode === "exec" ? undefined : {
-      file:path.join(channelActions.configStore.bridgeDir,"reminders.sqlite"),
+      file: reminderFile(channelActions.configStore.bridgeDir),
       enabled:d=>state.currentPairing(d.routeKey)?.trustedAt === d.pairing && channelActions.reminderEnabled(d),
     },
     logger,

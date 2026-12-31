@@ -6,7 +6,6 @@ import type { ChannelRegistry } from "../channels/registry.js";
 import type { CodexAdapter, CodexSession, ReminderTurn } from "../codex/types.js";
 import type { Logger } from "../logging/logger.js";
 import {
-  buildRouteKey,
   type ChannelMessage,
   type ChannelTarget,
   type ReminderCardHandler,
@@ -19,25 +18,11 @@ import { TimerGuide, legacyGuide } from "./legacy.js";
 import { type RunInChat } from "./execute.js";
 import { targetFor } from "./interactions.js";
 import { createdNotice } from "./presentation.js";
-import { type Actor, ReminderManager, requestKey, safeHint, nextLabel, states } from "./manager.js";
+import { type Actor, ReminderManager, requestKey, safeHint, nextLabel } from "./manager.js";
 import { ownerKey, reference, ReminderStore, type Destination, type Result, type Run } from "./store.js";
+import { localReminderPanel, matchesReminderOwner, type ReminderPanel } from "./panel.js";
 
-export type LocalAction = "pause" | "resume" | "cancel" | "retry";
-export interface LocalReminder {
-  id: string;
-  revision: number;
-  title: string;
-  channel: string;
-  status: string;
-  next: string;
-  last: string;
-  retry?: string;
-  project?: string;
-}
-export interface ReminderPanel {
-  list(): LocalReminder[];
-  apply(item: LocalReminder, action: LocalAction): string;
-}
+export type { LocalAction, LocalReminder, ReminderPanel } from "./panel.js";
 
 export interface ReminderConfig {
   file: string;
@@ -79,6 +64,7 @@ export class ReminderService {
   private readonly notified = new Map<string, string>();
   readonly logs: TimerDiagnostics;
   readonly engine: ReminderEngine;
+  readonly panel: ReminderPanel;
 
   constructor(private readonly options: Options) {
     this.now = options.now ?? Date.now;
@@ -108,6 +94,14 @@ export class ReminderService {
           run.unconfirmed ? "请先核对原会话，避免重复执行。" : "发 /timer 查看记录，需要时可重新安排。",
         ].join("\n"),
       report: (stage, run) => this.logs.report(stage, run),
+    });
+    this.panel = localReminderPanel({
+      manager: this.manager,
+      cwd: options.cwd,
+      chatName: d => options.state.getTrustedRoute(d.routeKey)?.displayName,
+      authorize: d => this.authorize(d),
+      wake: () => this.engine.wake(),
+      stopped: () => this.lifetime.signal.aborted,
     });
     options.codex.enableReminderTool!({
       enrolled: (id) => this.guide.state(id) === "native",
@@ -141,26 +135,9 @@ export class ReminderService {
   private authorize(d: Destination) {
     try {
       const { state, channels, admin, enabled } = this.options;
-      const route = state.getTrustedRoute(d.routeKey);
-      const channel = channels.get(d.channelId);
-      if (
-        this.lifetime.signal.aborted ||
-        !channel ||
-        route?.trustedAt !== d.pairing ||
-        route.channelId !== d.channelId ||
-        route.accountId !== d.accountId ||
-        route.conversationKind !== d.kind ||
-        route.conversationId !== d.conversationId ||
-        buildRouteKey(route) !== d.routeKey ||
-        channel.reminderIdentity?.(d.accountId) !== d.login
-      )
-        return false;
-      if (d.kind === "group") {
-        if (channel.groupPolicy !== "feishu" || !channel.getCapabilities().group || !admin(d.routeKey, d.actor))
-          return false;
-      } else if (channel.groupPolicy !== "feishu" && d.actor !== d.conversationId) return false;
-      else if (route.trustMethod === "pairing_code" && route.trustedBySenderId !== d.actor) return false;
-      return enabled?.(d) ?? true;
+      return !this.lifetime.signal.aborted &&
+        matchesReminderOwner(d, state.getTrustedRoute(d.routeKey), channels.get(d.channelId), admin) &&
+        (enabled?.(d) ?? true);
     } catch {
       return false;
     }
@@ -508,67 +485,5 @@ export class ReminderService {
     if (!actor?.canManage) return;
     const jobs = this.manager.list(actor).filter((j) => j.status === "active");
     return "定时任务  " + jobs.length + " 项生效" + (jobs[0] ? " · 下次 " + nextLabel(jobs[0]) : "") + " · /timer 查看";
-  }
-
-  local(item: LocalReminder, action: LocalAction) {
-    try {
-      const job = this.store.get(item.id);
-      requireInput(job && item.revision === job.revision && job.status !== "cancelled", "任务已变化，请重新选择。");
-      if (action === "resume" || action === "retry")
-        requireInput(this.authorize(job.destination), "账号、配对或管理权限已变化。");
-      if (action === "retry") {
-        this.store.atomic(() => {
-          const run = this.store.recent(job.id, 1)[0];
-          requireInput(run && run.id === item.retry, "结果已变化，请重新选择。");
-          resend(this.store, run, this.now());
-        });
-      } else {
-        this.manager.manage(
-          {
-            destination: job.destination,
-            zone: job.zone,
-            acceptedAt: this.now(),
-            requestId: "local:" + reference(),
-            cwd: job.cwd ?? this.options.cwd,
-            canManage: true,
-          },
-          { id: job.id, revision: job.revision, action },
-        );
-      }
-      this.engine.wake();
-      return { pause: "已暂停", resume: "已恢复", cancel: "已取消", retry: "已安排补发" }[action];
-    } catch (e) {
-      return safeHint(e);
-    }
-  }
-
-  overview(): LocalReminder[] {
-    if (this.lifetime.signal.aborted) return [];
-    return this.store
-      .list()
-      .filter((j) => j.status !== "cancelled")
-      .map((j) => {
-        const run = this.store.recent(j.id, 1)[0];
-        const retry =
-          run &&
-          (run.state === "failed" || run.state === "unknown") &&
-          run.page < run.pages.length &&
-          this.store.valid(run)
-            ? run.id
-            : undefined;
-        const route = this.options.state.getTrustedRoute(j.destination.routeKey);
-        const chat = route?.displayName || j.destination.conversationId;
-        return {
-          id: j.id,
-          revision: j.revision,
-          title: j.instruction,
-          channel: j.destination.channelId + " · " + chat,
-          retry,
-          project: j.cwd,
-          status: j.status,
-          next: nextLabel(j),
-          last: run ? [states[run.state], run.note].filter(Boolean).join(" · ") : "",
-        };
-      });
   }
 }

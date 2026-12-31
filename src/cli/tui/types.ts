@@ -16,6 +16,7 @@ export interface ChatCodexTuiProps {
 
 export type Screen =
   | { name: "home" }
+  | { name: "reminders" }
   | { name: "channels" }
   | { name: "channelDetail"; channelId: string }
   | { name: "channelRename"; channelId: string }

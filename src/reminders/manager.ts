@@ -13,6 +13,8 @@ export interface Actor {
   acceptedAt: number;
   canManage: boolean;
   priorAt?: number;
+  /** A local skip targets the occurrence visible when the user pressed the key. */
+  expectedDue?: number;
 }
 
 export function requestKey(messageId: string) {
@@ -222,6 +224,9 @@ function patchJob(job: Job, a: Record<string, unknown>, actor: Actor, now: numbe
   } else {
     requireInput(job.status === "active" && job.next !== null, "当前没有待触发的任务。");
     const original = job.next;
+    if (action === "skip" && actor.expectedDue !== undefined) {
+      requireInput(actor.expectedDue === Math.min(original, job.extra ?? Infinity), "下次执行时间已变化，请重新选择。");
+    }
     if (job.extra !== undefined && job.extra < original) {
       if (action === "skip") delete job.extra;
       else {
