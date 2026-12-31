@@ -2,6 +2,10 @@
 
 这个目录存放 Chat-Codex 的设计和执行依据。后续开发时先读本文档，再进入具体需求或技术设计。
 
+## 内存优化设计
+
+[优化顺序和功能验收](memory-optimization-design.zh-CN.md) · [主进程、子进程与附件峰值基线](../reports/tests/memory-baseline-0.3.1.zh-CN.md)。目前只完成设计和隔离测量，尚未修改运行逻辑。
+
 ## Chat-Codex v0.3.1
 
 [管理定时任务](tui-guide.zh-CN.md#管理定时任务) · [渠道与依赖](../reports/tests/channel-maintenance-after-0.3.0.zh-CN.md) · [发布前验证](../reports/tests/release-0.3.1.zh-CN.md)
