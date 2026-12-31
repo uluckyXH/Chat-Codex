@@ -29,6 +29,41 @@ test("FeishuAdapter reports login_required when credentials are missing", async 
   assert.equal(status.details?.appSecret, "未配置");
 });
 
+test("local Feishu status avoids the transport but an explicit probe still verifies the account", async () => {
+  const factory = new FakeFeishuTransportFactory();
+  let created = 0;
+  factory.createClient = () => { created++; return factory.client; };
+  const local = new FeishuAdapter({ ...credentials, transportFactory: factory, connectOnStart: false, probeOnStart: false });
+  await local.start();
+  assert.equal((await local.getStatus()).details?.phase, "configuration-checked");
+  assert.equal(created, 0);
+  assert.equal(factory.wsClient, undefined);
+
+  factory.client.probeResponse = { code: 123, msg: "test denied" };
+  const probe = new FeishuAdapter({ ...credentials, transportFactory: factory, connectOnStart: false });
+  await probe.start();
+  assert.equal(created, 1);
+  assert.equal((await probe.getStatus()).state, "failed");
+  assert.equal(factory.wsClient, undefined);
+});
+
+test("Feishu transport initialization failures are visible and retryable", async () => {
+  const factory = new FakeFeishuTransportFactory();
+  let attempts = 0;
+  factory.createClient = () => {
+    if (++attempts === 1) throw new Error("client unavailable");
+    return factory.client;
+  };
+  const adapter = new FeishuAdapter({ ...credentials, transportFactory: factory });
+  await assert.rejects(adapter.start(), /client unavailable/);
+  assert.equal((await adapter.getStatus()).state, "failed");
+  await adapter.start();
+  assert.equal(attempts, 2);
+  assert.equal((await adapter.getStatus()).state, "connected");
+  assert.equal(factory.wsClient?.starts, 1);
+  await adapter.stop();
+});
+
 test("FeishuAdapter starts websocket and declares private media capabilities", async () => {
   const factory = new FakeFeishuTransportFactory();
   const adapter = new FeishuAdapter({ ...credentials, transportFactory: factory });

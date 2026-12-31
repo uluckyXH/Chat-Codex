@@ -1,11 +1,4 @@
-import {
-  AppType,
-  Client,
-  Domain,
-  EventDispatcher,
-  LoggerLevel,
-  WSClient,
-} from "@larksuiteoapi/node-sdk";
+import { DefaultFeishuTransportFactory } from "./feishu-transport.js";
 import type {
   ChannelAdapter,
   ChannelApprovalActionHandler,
@@ -87,15 +80,6 @@ const FEISHU_DELIVERY_POLICY: ChannelDeliveryPolicy = {
   allowedProgressModes: ["realtime", "silent", "brief"],
   defaultProgressMode: "brief",
 };
-const SILENT_FEISHU_SDK_LOGGER = {
-  fatal: () => undefined,
-  error: () => undefined,
-  warn: () => undefined,
-  info: () => undefined,
-  debug: () => undefined,
-  trace: () => undefined,
-};
-
 export class FeishuAdapter implements ChannelAdapter {
   readonly groupPolicy = "feishu" as const;
 
@@ -185,7 +169,16 @@ export class FeishuAdapter implements ChannelAdapter {
       lastError: undefined,
       details: this.statusDetails("starting"),
     };
-    this.client = this.transportFactory.createClient(required);
+    // Dashboard status checks only validate local configuration. A real probe
+    // or connection must still load the transport before reporting success.
+    if (this.probeOnStart || this.connectOnStart) {
+      try {
+        this.client = this.transportFactory.createClient(required);
+      } catch (error) {
+        this.status = { ...this.status, state: "failed", lastError: "飞书客户端初始化失败", details: this.statusDetails("client-failed") };
+        throw error;
+      }
+    }
     if (this.probeOnStart) {
       const probe = await this.probeBotIdentity();
       if (!probe.ok) {
@@ -832,49 +825,6 @@ export class FeishuAdapter implements ChannelAdapter {
   }
 }
 
-class DefaultFeishuTransportFactory implements FeishuTransportFactory {
-  createClient(credentials: Required<Pick<FeishuCredentials, "appId" | "appSecret">> & FeishuCredentials): FeishuSdkClient {
-    return new Client({
-      appId: credentials.appId,
-      appSecret: credentials.appSecret,
-      appType: AppType.SelfBuild,
-      domain: resolveSdkDomain(credentials.domain),
-      logger: SILENT_FEISHU_SDK_LOGGER,
-      loggerLevel: LoggerLevel.error,
-    }) as unknown as FeishuSdkClient;
-  }
-
-  createDispatcher(credentials: FeishuCredentials): FeishuEventDispatcher {
-    return new EventDispatcher({
-      verificationToken: credentials.verificationToken ?? "",
-      encryptKey: credentials.encryptKey ?? "",
-      logger: SILENT_FEISHU_SDK_LOGGER,
-      loggerLevel: LoggerLevel.error,
-    }) as unknown as FeishuEventDispatcher;
-  }
-
-  createWsClient(
-    credentials: Required<Pick<FeishuCredentials, "appId" | "appSecret">> & FeishuCredentials,
-    callbacks: FeishuWsCallbacks,
-  ): FeishuWsClient {
-    return new WSClient({
-      appId: credentials.appId,
-      appSecret: credentials.appSecret,
-      domain: resolveSdkDomain(credentials.domain),
-      logger: SILENT_FEISHU_SDK_LOGGER,
-      loggerLevel: LoggerLevel.error,
-      autoReconnect: true,
-      source: "codex-wechat-middleware",
-      onReady: callbacks.onReady,
-      onError: callbacks.onError,
-      onReconnecting: callbacks.onReconnecting,
-      onReconnected: callbacks.onReconnected,
-      handshakeTimeoutMs: 30_000,
-      wsConfig: { pingTimeout: 10 },
-    }) as unknown as FeishuWsClient;
-  }
-}
-
 function uncertainSend(error: unknown): boolean {
   return (
     error instanceof Error &&
@@ -882,13 +832,6 @@ function uncertainSend(error: unknown): boolean {
       `${(error as NodeJS.ErrnoException).code ?? ""} ${error.message}`,
     )
   );
-}
-
-function resolveSdkDomain(domain: string | undefined): Domain | string {
-  const normalized = (domain ?? DEFAULT_FEISHU_DOMAIN).trim().toLowerCase();
-  if (normalized === "feishu") return Domain.Feishu;
-  if (normalized === "lark") return Domain.Lark;
-  return domain ?? DEFAULT_FEISHU_DOMAIN;
 }
 
 function stringDetail(details: Record<string, unknown> | undefined, key: string): string | undefined {

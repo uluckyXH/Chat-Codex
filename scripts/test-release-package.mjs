@@ -5,7 +5,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const npmCli = process.env.npm_execpath;
@@ -79,10 +79,32 @@ try {
   checks.push("installed timer CLI provides help and rejects unbound data access");
 
   const requireInstalled = createRequire(path.join(installed, "package.json"));
+  const installedModule = (name) => import(pathToFileURL(path.join(installed, "dist/src", name)).href);
+  const sdkPath = requireInstalled.resolve("@larksuiteoapi/node-sdk");
+  await installedModule("cli-main.js");
+  await installedModule("cli/tui/run-tui.js");
+  const { FeishuAdapter } = await installedModule("channels/feishu/feishu-adapter.js");
+  const { DefaultFeishuTransportFactory } = await installedModule("channels/feishu/feishu-transport.js");
+  const fixture = { appId: "fixture", appSecret: "fixture-only" };
+  const local = new FeishuAdapter({ ...fixture, connectOnStart: false, probeOnStart: false });
+  await local.start();
+  assert.equal((await local.getStatus()).details?.phase, "configuration-checked");
+  assert.equal(requireInstalled.cache[sdkPath], undefined, "Dashboard must not load the Feishu SDK");
+  const transport = new DefaultFeishuTransportFactory();
+  const first = transport.createClient(fixture);
+  assert.ok(requireInstalled.cache[sdkPath], "The real transport must load the bundled SDK");
+  const second = transport.createClient({ ...fixture, appId: "second", domain: "lark" });
+  assert.notEqual(first, second);
+  assert.equal(first.appId, "fixture");
+  assert.equal(first.domain, "https://open.feishu.cn");
+  assert.equal(second.appId, "second");
+  assert.equal(second.domain, "https://open.larksuite.com");
+  assert.equal(transport.createWsClient(fixture, {}).getConnectionStatus().state, "idle");
+  checks.push("dashboard defers the Feishu SDK and real Feishu and Lark clients remain independent");
   const sdk = requireInstalled("@larksuiteoapi/node-sdk");
   assert.equal(typeof sdk.Client, "function");
   assert.equal(typeof sdk.WSClient, "function");
-  const dispatcher = new sdk.EventDispatcher({ loggerLevel: sdk.LoggerLevel.error });
+  const dispatcher = transport.createDispatcher(fixture);
   const seen = [];
   dispatcher.register({
     "im.message.receive_v1": (event) => seen.push([
