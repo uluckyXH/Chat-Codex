@@ -47,7 +47,7 @@ if (values.worker) {
     const { saveInboundMedia } = await load("bridge/inbound-media-store");
     const data = Buffer.alloc(16 * mib, 42);
     const before = memory().arrayBuffers;
-    const saving = saveInboundMedia({ data, message: { id: "m", routeKey: "wx:bot:direct:user",
+    const saving = saveInboundMedia({ data, owned: true, message: { id: "m", routeKey: "wx:bot:direct:user",
       channelId: "wx", accountId: "bot" }, attachment: { type: "file", id: "a" }, rootDir: process.cwd() });
     result.buffersMiB = (memory().arrayBuffers - before) / mib;
     const saved = await saving;

@@ -67,6 +67,31 @@ test("inbound media helpers detect MIME and sanitize path parts", () => {
   assert.equal(sanitizePathPart("../a b/c:d"), "a_b_c_d");
 });
 
+test("inbound saves preserve owned byte ranges and isolate borrowed or shared inputs", async t => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-codex-ownership-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const message = mockMessage();
+  const pool = Buffer.from([42, 0xff, 0xd8, 0xff, 1, 2, 3, 43]);
+  const shared = Buffer.from(new SharedArrayBuffer(3));
+  shared.set([1, 2, 3]);
+  const cases = [
+    { data: pool.subarray(1, 7), owned: true, mutate: false },
+    { data: Buffer.from("original"), owned: false, mutate: true },
+    { data: shared, owned: true, mutate: true },
+    { data: new Uint8Array([1, 2, 3]).subarray(1), owned: false, mutate: true },
+    { data: Buffer.alloc(0), owned: true, mutate: false },
+  ];
+  await Promise.all(cases.map(async ({ data, owned, mutate }, i) => {
+    const expected = Buffer.from(data);
+    const saving = saveInboundMedia({ message, rootDir, data, owned, attachment: { id: String(i), type: "file" } });
+    if (mutate) data.fill(0);
+    const file = await saving;
+    assert.equal(file.sizeBytes, expected.length);
+    assert.deepEqual(fs.readFileSync(file.localPath), expected);
+    if (i === 0) assert.equal(file.mimeType, "image/jpeg");
+  }));
+});
+
 function mockMessage(): ChannelMessage {
   return {
     id: "mock-in-1",

@@ -7,6 +7,7 @@ import { Bridge } from "../../src/bridge/bridge.js";
 import { FileWeixinAccountStore } from "../../src/channels/weixin/weixin-account-store.js";
 import { WeixinAdapter, weixinMessageToChannelMessage } from "../../src/channels/weixin/weixin-adapter.js";
 import { WeixinApiClient, type FetchLike } from "../../src/channels/weixin/weixin-api.js";
+import { downloadWeixinCdnMedia, uploadLocalMediaToWeixin } from "../../src/channels/weixin/weixin-media.js";
 import { MockCodexAdapter } from "../../src/codex/mock-codex-adapter.js";
 import type { CodexEvent } from "../../src/codex/types.js";
 import { SilentLogger } from "../../src/logging/logger.js";
@@ -658,6 +659,37 @@ test("WeixinAdapter sendTyping does not wait for slow getconfig", async () => {
 
   releaseConfig?.();
   await waitFor(async () => calls.some((call) => call.url.includes("sendtyping")));
+});
+
+test("Weixin file transfers preserve the exact file across upload, fetch and download", async t => {
+  const root = tempStateDir();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cdnBaseUrl = "https://cdn.example";
+  for (const size of [0, 15, 16, 17, 16 * 1024 * 1024]) {
+    const filePath = path.join(root, "fixture.bin");
+    const data = Buffer.alloc(size, 37);
+    if (size) data[size - 1] = 19;
+    fs.writeFileSync(filePath, data);
+    let wire: Uint8Array<ArrayBuffer> | undefined;
+    const api = new WeixinApiClient({ mediaMaxBytes: size + 16, fetch: async (url, init) => {
+      if (String(url).endsWith("/getuploadurl")) return Response.json({ upload_full_url: cdnBaseUrl + "/upload" });
+      if (String(url).endsWith("/upload")) {
+        const request = new Request(url, init);
+        wire = new Uint8Array(await request.arrayBuffer());
+        return new Response(null, { headers: { "x-encrypted-param": "fixture" } });
+      }
+      assert.ok(wire);
+      return new Response(wire);
+    } });
+    const uploaded = await uploadLocalMediaToWeixin({
+      api, filePath, token: "fixture", mediaType: "FILE", toUserId: "fixture", cdnBaseUrl,
+    });
+    assert.equal(wire?.byteLength, uploaded.fileSizeCiphertext);
+    const downloaded = await downloadWeixinCdnMedia({
+      api, cdnBaseUrl, media: { encrypt_query_param: uploaded.downloadEncryptedQueryParam, aes_key: uploaded.aeskey },
+    });
+    assert.equal(downloaded.body.equals(data), true);
+  }
 });
 
 test("WeixinAdapter uploads and sends image media with caption", async () => {

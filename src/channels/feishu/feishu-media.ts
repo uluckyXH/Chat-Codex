@@ -188,6 +188,7 @@ async function downloadFeishuInboundAttachment(
         mimeType: attachment.mimeType ?? contentType,
       },
       data,
+      owned: true,
       rootDir,
     });
     return {

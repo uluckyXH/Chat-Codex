@@ -6,6 +6,23 @@ import { downloadWeixinCdnMedia } from "../../src/channels/weixin/weixin-media.j
 
 const media = "https://cdn.example/image.png";
 
+test("Weixin uploads reuse exactly the given byte range and keep concurrent requests independent", async () => {
+  const pool = Buffer.from([0, 11, 12, 13, 14, 15, 16, 17]);
+  const payloads = [pool.subarray(1, 4), pool.subarray(4, 7), pool.subarray(7, 7)];
+  const api = new WeixinApiClient({ fetch: async (url, init) => {
+    const i = Number(new URL(url).pathname.slice(1));
+    await new Promise(resolve => setImmediate(resolve));
+    const bytes = init?.body;
+    assert.ok(bytes instanceof Uint8Array);
+    assert.equal(bytes.buffer, pool.buffer);
+    assert.equal(bytes.byteOffset, payloads[i].byteOffset);
+    assert.deepEqual(Buffer.from(bytes), payloads[i]);
+    return new Response(null, { headers: { "x-encrypted-param": "ok" + i } });
+  } });
+  const results = await Promise.all(payloads.map((body, i) => api.uploadCdnBuffer({ url: "https://cdn.example/" + i, body })));
+  assert.deepEqual(results.map(r => r.downloadParam), ["ok0", "ok1", "ok2"]);
+});
+
 test("Weixin rejects non-public URLs before downloading, including CDN full URLs and fallbacks", async () => {
   let calls = 0;
   const api = new WeixinApiClient({ fetch: async () => { calls++; return new Response("unexpected"); } });

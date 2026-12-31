@@ -739,7 +739,7 @@ export class WeixinAdapter implements ChannelAdapter {
       for (const attachment of cached?.attachments ?? []) {
         try {
           // Give the active turn its own upload; quote-cache GC cannot remove it mid-task.
-          const saved = await saveInboundMedia({ message, attachment, data: await fs.readFile(attachment.localPath!), rootDir: this.inboundMediaRootDir });
+          const saved = await saveInboundMedia({ message, attachment, data: await fs.readFile(attachment.localPath!), owned: true, rootDir: this.inboundMediaRootDir });
           (message.attachments ??= []).push({ ...attachment, localPath: saved.localPath, mimeType: saved.mimeType ?? attachment.mimeType });
         } catch {
           missingQuoteMedia = true;
@@ -1031,6 +1031,7 @@ export class WeixinAdapter implements ChannelAdapter {
           mimeType: attachment.mimeType ?? downloaded.contentType,
         },
         data: downloaded.body,
+        owned: true,
         rootDir: this.inboundMediaRootDir,
       });
       return {

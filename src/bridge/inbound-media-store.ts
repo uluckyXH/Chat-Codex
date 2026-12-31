@@ -17,6 +17,8 @@ export interface SaveInboundMediaOptions {
   message: ChannelMessage;
   attachment: ChannelAttachment;
   data: Buffer | Uint8Array;
+  /** Reuse an exclusively owned buffer for the duration of the write. */
+  owned?: boolean;
   rootDir?: string;
   startCwd?: string;
   env?: NodeJS.ProcessEnv;
@@ -43,10 +45,10 @@ export async function saveInboundMedia(options: SaveInboundMediaOptions): Promis
     startCwd: options.startCwd,
     env: options.env,
   });
-  const data = Buffer.from(options.data);
+  const data = options.owned && Buffer.isBuffer(options.data) && options.data.buffer instanceof ArrayBuffer
+    ? options.data : Buffer.from(options.data);
   const mimeType = detectMimeType(data) ?? options.attachment.mimeType;
   const ext = extensionForInboundMedia({
-    data,
     mimeType,
     name: options.attachment.name,
     fallbackType: options.attachment.type,

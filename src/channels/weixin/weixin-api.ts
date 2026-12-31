@@ -195,14 +195,20 @@ export class WeixinApiClient {
 
   async uploadCdnBuffer(params: {
     url: string;
+    /** The caller owns the encrypted bytes and leaves them unchanged until upload completes. */
     body: Buffer;
     timeoutMs?: number;
     signal?: AbortSignal;
   }): Promise<{ downloadParam: string }> {
+    const { buffer, byteOffset, byteLength } = params.body;
+    // A pooled Buffer can be a slice. Pass only its bytes, never the whole pool.
+    const body = buffer instanceof ArrayBuffer
+      ? new Uint8Array(buffer, byteOffset, byteLength)
+      : new Uint8Array(params.body);
     return this.fetchWithTimeout(params.url, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
-      body: new Uint8Array(params.body),
+      body,
     }, params.timeoutMs, async (response) => {
       void response.body?.cancel().catch(() => {});
       if (!response.ok) throw new Error(`cdn upload ${response.status}`);
