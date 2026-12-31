@@ -2,6 +2,10 @@
 
 这个目录存放 Chat-Codex 的设计和执行依据。后续开发时先读本文档，再进入具体需求或技术设计。
 
+## Chat-Codex v0.3.1
+
+[管理定时任务](tui-guide.zh-CN.md#管理定时任务) · [渠道与依赖](../reports/tests/channel-maintenance-after-0.3.0.zh-CN.md) · [发布前验证](../reports/tests/release-0.3.1.zh-CN.md)
+
 ## Chat-Codex v0.3.0
 
 [发布说明](releases/v0.3.0.zh-CN.md) · [GitHub Release](https://github.com/uluckyXH/Chat-Codex/releases/tag/v0.3.0) · [npm 安装包](https://www.npmjs.com/package/chat-codex/v/0.3.0) · [发布验证](../reports/tests/release-0.3.0.zh-CN.md)

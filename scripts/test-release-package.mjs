@@ -229,6 +229,37 @@ try {
   `], temp);
   checks.push("installed reminder tool and SQLite scheduler claim a single occurrence");
 
+  run(process.execPath, ["--input-type=module", "-e", `
+    import assert from 'node:assert/strict';
+    import { pathToFileURL } from 'node:url';
+    const root = ${JSON.stringify(path.join(installed, "dist/src"))};
+    const load = (file) => import(pathToFileURL(root + '/' + file).href);
+    const { ChannelActions } = await load('cli/actions/channel-actions.js');
+    const { ChannelConfigStore } = await load('state/channel-config-store.js');
+    const { launcherReminderPanel, reminderFile } = await load('cli/actions/reminder-actions.js');
+    const { ReminderStore } = await load('reminders/store.js');
+    const { ReminderView } = await load('cli/tui/reminder-view.js');
+    assert.equal(typeof ReminderView, "function");
+    const configStore = new ChannelConfigStore({bridgeDir:process.cwd()});
+    const panel = launcherReminderPanel(new ChannelActions({configStore,env:{}}), process.cwd());
+    assert.deepEqual(panel.list(), []);
+    const store = new ReminderStore(reminderFile(configStore.bridgeDir));
+    try {
+      const next = Date.now() + 60000;
+      store.save({id:"offline",revision:1,updated:Date.now(),status:"active",next,zone:"UTC",
+        instruction:"offline task",rule:{kind:"once",at:next},destination:{platform:"weixin",kind:"direct",
+          channelId:"wx",accountId:"bot",actor:"user",conversationId:"user",routeKey:"wx:bot:direct:user",
+          pairing:"fixture",login:"fixture"}});
+      const [item] = panel.list();
+      assert.equal(item.title, "offline task");
+      assert.equal(panel.apply(item,"pause"),"已暂停");
+      assert.equal(store.get(item.id).status,"paused");
+      assert.equal(store.nextWake(), undefined);
+      assert.equal(panel.history(item.id,0).rows.length,0);
+    } finally { store.close(); }
+  `], temp);
+  checks.push("installed launcher can inspect and pause a local schedule without starting a channel or Codex");
+
   const result = { name: packed.name, version: packed.version, checks, dependencies, size: packed.size, unpackedSize: packed.unpackedSize, entryCount: packed.entryCount, runtimeModules: expectedModules.length, integrity, shasum: packed.shasum, ...(keep ? { tarball, installPrefix: prefix } : {}) };
   fs.writeFileSync(path.join(temp, "result.json"), `${JSON.stringify(result, null, 2)}\n`);
   console.log(JSON.stringify(result, null, 2));
