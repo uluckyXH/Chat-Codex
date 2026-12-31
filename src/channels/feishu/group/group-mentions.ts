@@ -16,6 +16,7 @@ export function normalizeFeishuGroupMentions(
       unionId,
       name: normalizeOptional(mention.name),
       isBot: Boolean(botOpenId && openId && openId === botOpenId),
+      isAgent: mention.is_agent === true,
       isMentionAll: isFeishuMentionAll(mention.key),
     };
   });

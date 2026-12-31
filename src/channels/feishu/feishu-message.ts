@@ -143,6 +143,8 @@ export function feishuEventToChannelMessage(
   if (options.botOpenId && senderId === options.botOpenId) {
     return { ok: false, reason: "self_echo" };
   }
+  // Agent senders can also have sender_type "user". A user mentioning one is still human.
+  if (event.sender.is_agent === true) return { ok: false, reason: "agent_sender" };
   if (isStaleFeishuMessage(message.create_time, options.now, options.staleMessageMs)) {
     return { ok: false, reason: "stale_message" };
   }

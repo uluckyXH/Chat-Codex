@@ -212,6 +212,7 @@ export interface FeishuMessageReceiveEvent {
       open_id?: string;
     };
     sender_type: string;
+    is_agent?: boolean;
     sender_name?: string;
     name?: string;
     user_name?: string;
@@ -237,7 +238,13 @@ export interface FeishuMessageReceiveEvent {
       };
       name: string;
       tenant_key?: string;
+      is_agent?: boolean;
     }>;
+    sync_to_chat_info?: {
+      type: number;
+      thread_id?: string;
+      related_message_id: string;
+    };
     user_agent?: string;
   };
 }

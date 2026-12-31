@@ -336,12 +336,15 @@ test("group approvals cannot use old-run IDs and uncertain responses reconcile w
 
 test("group management resolves real mentions by Open ID and rejects names, bot mentions and multiple targets", async (t) => {
   const f = await fixture(t);
-  const mentioned = async (text: string, mentions: Array<{ key: string; openId?: string; name: string; isBot: boolean; isMentionAll: boolean }>) => f.bridge.handleMessage({
+  const mentioned = async (text: string, mentions: Array<{ key: string; openId?: string; name: string; isBot: boolean; isMentionAll: boolean; isAgent?: boolean }>) => f.bridge.handleMessage({
     id: `mention-${Math.random()}`, routeKey: f.routeKey, channelId: f.channel.id, accountId: "work", sender: { id: "ou_super" }, conversation: { id: group.conversationId, kind: "group" }, timestamp: new Date().toISOString(), text,
     raw: { chatCodex: { feishu: { group: { mentions, mentionedBot: true } } } },
   });
   const bot = { key: "@_bot", openId: "ou_bot", name: "Bot", isBot: true, isMentionAll: false };
   const person = { key: "@_person", openId: "ou_named", name: "同名", isBot: false, isMentionAll: false };
+  await mentioned("/group admin add @同名", [bot, { ...person, isAgent: true }]);
+  assert.match(f.channel.sentMessages.at(-1)!.text, /智能体/);
+  assert.doesNotMatch(f.channel.sentMessages.at(-1)!.text, /待确认/);
   await mentioned("/group admin add @同名", [bot, person]);
   const token = f.channel.sentMessages.at(-1)!.text.match(/confirm ([a-f0-9]+)/)![1];
   await f.emit(`/group confirm ${token}`);

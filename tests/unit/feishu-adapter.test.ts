@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { FeishuAdapter } from "../../src/channels/feishu/feishu-adapter.js";
+import type { FeishuGroupMessageRaw } from "../../src/channels/feishu/group/group-types.js";
 import type { ChannelApprovalRequest } from "../../src/protocol/channel.js";
 import {
   FakeFeishuTransportFactory,
@@ -328,6 +329,89 @@ test("FeishuAdapter ignores private sender display names from event fields witho
 
   assert.equal(senderDisplayName, undefined);
   assert.equal(factory.client.userGetPayloads.length, 0);
+});
+
+test("Feishu ignores agent senders before download but preserves human messages mentioning agents", async () => {
+  const factory = new FakeFeishuTransportFactory();
+  const adapter = new FeishuAdapter({ ...credentials, transportFactory: factory, groupEnabled: true });
+  const received: string[] = [];
+  let groupEvent: FeishuGroupMessageRaw | undefined;
+  adapter.onMessage(async (message) => {
+    received.push(message.id);
+    if (message.conversation.kind === "group") groupEvent = message.raw as FeishuGroupMessageRaw;
+  });
+  await adapter.start();
+  for (const chat_type of ["p2p", "group"]) {
+    const message = {
+      chat_type, chat_id: "oc_" + chat_type, message_id: "om_" + chat_type,
+      mentions: [
+        { key: "@_bot", id: { open_id: "ou_bot" }, name: "Bot", is_agent: true },
+        { key: "@_ai", id: { open_id: "ou_ai" }, name: "AI", is_agent: true },
+      ],
+      content: JSON.stringify({ text: "@_bot 介绍一下 @_ai" }),
+    };
+    await factory.dispatcher.emitReceive(sampleFeishuTextEvent({
+      sender: { is_agent: true },
+      message: { ...message, message_type: "image", content: JSON.stringify({ image_key: "ignored" }) },
+    }));
+    assert.equal((await adapter.getStatus()).details?.lastSkipReason, "agent_sender");
+    await factory.dispatcher.emitReceive(sampleFeishuTextEvent({ sender: { is_agent: false }, message }));
+  }
+  assert.deepEqual(received, ["om_p2p", "om_group"]);
+  const group = groupEvent?.chatCodex?.feishu?.group;
+  assert.equal(group?.mentionedBot, true);
+  assert.equal(group?.mentions[1].isAgent, true);
+  assert.equal(factory.client.messageResourceGetPayloads.length, 0);
+  assert.equal((await adapter.getStatus()).state, "connected");
+});
+
+test("Feishu only suppresses matching linked copies, in either order, within the dedup window", async () => {
+  let now = Date.now();
+  const factory = new FakeFeishuTransportFactory();
+  const adapter = new FeishuAdapter({ ...credentials, transportFactory: factory, now: () => now, dedupTtlMs: 1000 });
+  const received: string[] = [];
+  adapter.onMessage(async (message) => { received.push(message.id); });
+  await adapter.start();
+  const send = (id: string, related?: string, overrides: { sender?: string; chat?: string; text?: string; parent?: string } = {}) =>
+    factory.dispatcher.emitReceive(sampleFeishuTextEvent({
+      sender: { sender_id: { open_id: overrides.sender ?? "ou_person" } },
+      message: {
+        message_id: id, chat_id: overrides.chat ?? "oc_a", parent_id: overrides.parent,
+        content: JSON.stringify({ text: overrides.text ?? "提醒我" }),
+        sync_to_chat_info: related ? { type: 1, thread_id: "thread", related_message_id: related } : undefined,
+      },
+    }));
+  await send("first");
+  await send("mirror", "first");
+  assert.equal((await adapter.getStatus()).details?.lastSkipReason, "duplicate_message");
+  await send("mirror");
+  await send("mirror2", "second");
+  await send("second");
+  await send("repeat");
+  await send("another-user", "first", { sender: "ou_other" });
+  await send("another-chat", "first", { chat: "oc_b" });
+  await send("edited", "first", { text: "调整一下" });
+  await send("reply", "first", { parent: "different" });
+  now += 1001;
+  await send("expired", "first");
+  assert.deepEqual(received, ["first", "mirror2", "repeat", "another-user", "another-chat", "edited", "reply", "expired"]);
+});
+
+test("Feishu group sync uses the first eligible message, including when the original lacks an @bot", async () => {
+  const factory = new FakeFeishuTransportFactory();
+  const adapter = new FeishuAdapter({ ...credentials, transportFactory: factory, groupEnabled: true });
+  const received: string[] = [];
+  adapter.onMessage(async (message) => { received.push(message.id); });
+  await adapter.start();
+  const message = { chat_type: "group", chat_id: "oc_group", content: JSON.stringify({ text: "@_bot 测试" }) };
+  const mentions = [{ key: "@_bot", id: { open_id: "ou_bot" }, name: "Bot" }];
+  await factory.dispatcher.emitReceive(sampleFeishuTextEvent({ message: { ...message, message_id: "hidden" } }));
+  for (const [id, original] of [["visible", "hidden"], ["copy", "visible"]]) {
+    await factory.dispatcher.emitReceive(sampleFeishuTextEvent({ message: {
+      ...message, message_id: id, mentions, sync_to_chat_info: { type: 1, related_message_id: original },
+    } }));
+  }
+  assert.deepEqual(received, ["visible"]);
 });
 
 test("FeishuAdapter receives mentioned group events when explicitly enabled", async () => {

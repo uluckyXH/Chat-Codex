@@ -105,6 +105,7 @@ export class BridgeGroupController {
     const people = mentions.filter((p) => !p.isBot && !p.isMentionAll);
     if (text.startsWith("@")) {
       if (people.length !== 1 || !people[0].openId) throw new Error("请只 @ 一位成员，或直接填写其 Open ID；不能按展示名授权。");
+      if (people[0].isAgent) throw new Error("不能把智能体当作群成员操作，请 @ 一位真实成员。");
       return people[0].openId;
     }
     if (!/^ou_[A-Za-z0-9_-]+$/.test(text)) throw new Error("请填写完整 Open ID（ou_…），或 @ 一位成员。");

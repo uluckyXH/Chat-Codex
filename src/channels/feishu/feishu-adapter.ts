@@ -132,7 +132,7 @@ export class FeishuAdapter implements ChannelAdapter {
   private wsClient?: FeishuWsClient;
   private botOpenId?: string;
   private botName?: string;
-  private readonly seenMessages = new Map<string, number>();
+  private readonly seenMessages = new Map<string, { expiresAt: number; signature: string; relatedId?: string }>();
   private readonly typingReactions = new Map<string, string>();
 
   constructor(options: FeishuAdapterOptions = {}) {
@@ -556,7 +556,7 @@ export class FeishuAdapter implements ChannelAdapter {
       };
       return;
     }
-    if (!this.recordMessageId(message.id)) {
+    if (!this.recordInboundMessage(message, event.message)) {
       this.status = {
         ...this.status,
         details: {
@@ -783,14 +783,27 @@ export class FeishuAdapter implements ChannelAdapter {
     };
   }
 
-  private recordMessageId(messageId: string): boolean {
+  private recordInboundMessage(message: ChannelMessage, source: FeishuMessageReceiveEvent["message"]): boolean {
     const now = this.now();
-    for (const [id, expiresAt] of this.seenMessages) {
-      if (expiresAt <= now) this.seenMessages.delete(id);
+    const relatedId = source.sync_to_chat_info?.related_message_id;
+    // Either side of a sync can arrive first. Never use a related ID alone as
+    // authority to suppress another sender's message, or as a reply target.
+    const signature = createHash("sha256").update(JSON.stringify([
+      message.routeKey, message.sender.id, source.message_type, source.content, source.parent_id,
+      source.mentions?.map(({ key, id }) => [key, id]),
+    ])).digest("base64url");
+    let synced = false;
+    for (const [id, seen] of this.seenMessages) {
+      if (seen.expiresAt <= now) {
+        this.seenMessages.delete(id);
+      } else if (id === message.id) {
+        return false;
+      } else if ((id === relatedId || seen.relatedId === message.id) && seen.signature === signature) {
+        synced = true;
+      }
     }
-    if (this.seenMessages.has(messageId)) return false;
-    this.seenMessages.set(messageId, now + this.dedupTtlMs);
-    return true;
+    this.seenMessages.set(message.id, { expiresAt: now + this.dedupTtlMs, signature, relatedId });
+    return !synced;
   }
 
   private recordApprovalCardSkip(reason: string): void {

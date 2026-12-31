@@ -85,7 +85,10 @@ try {
   const dispatcher = new sdk.EventDispatcher({ loggerLevel: sdk.LoggerLevel.error });
   const seen = [];
   dispatcher.register({
-    "im.message.receive_v1": (event) => seen.push(event.message.message_id),
+    "im.message.receive_v1": (event) => seen.push([
+      event.message.message_id, event.sender.is_agent, event.message.mentions[0].is_agent,
+      event.message.sync_to_chat_info.related_message_id,
+    ]),
     "card.action.trigger": (event) => {
       seen.push(event.action.value?.ref ?? event.action.name ?? event.action.form_name);
       return { toast: { type: "info", content: "ok" } };
@@ -94,12 +97,15 @@ try {
   const dispatch = (event_type, event) => dispatcher.invoke({
     schema: "2.0", header: { app_id: "fixture", event_type }, event,
   }, { needCheck: false });
-  await dispatch("im.message.receive_v1", { message: { message_id: "in" } });
+  await dispatch("im.message.receive_v1", {
+    sender: { sender_type: "user", is_agent: false },
+    message: { message_id: "in", mentions: [{ is_agent: true }], sync_to_chat_info: { type: 1, related_message_id: "original" } },
+  });
   for (const fields of [{ value: { ref: "value" } }, { name: "button" }, { form_name: "form" }]) {
     const ack = await dispatch("card.action.trigger", { action: { form_value: { q0: "o2" }, ...fields } });
     assert.equal(ack.toast.content, "ok");
   }
-  assert.deepEqual(seen, ["in", "value", "button", "form"]);
+  assert.deepEqual(seen, [["in", false, true, "original"], "value", "button", "form"]);
   checks.push("installed SDK dispatches synthetic messages and all three form callback shapes");
   // Exercise discovery, without calling start() or opening any socket. Use the installed SDK.
   for (const [domain, host] of [[sdk.Domain.Feishu, "open.feishu.cn"], [sdk.Domain.Lark, "open.larksuite.com"]]) {

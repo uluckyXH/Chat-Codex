@@ -7,6 +7,7 @@ export interface FeishuGroupMention {
   unionId?: string;
   name?: string;
   isBot: boolean;
+  isAgent?: boolean;
   isMentionAll: boolean;
 }
 
