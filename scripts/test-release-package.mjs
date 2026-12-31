@@ -140,10 +140,12 @@ try {
     dependencies[name] = resolveFrom(`${name}/package.json`).version;
     assert.equal(dependencies[name], shrinkwrap.packages[`node_modules/${name}`].version, `Unexpected installed ${name} version`);
   }
-  for (const [name, minor, patch] of [["axios", 22, 0], ["es-toolkit", 53, 1]]) {
+  assert.equal(fromInk("ws/package.json").version, dependencies.ws, "Ink must also resolve the patched ws version");
+  for (const [name, major, minor, patch] of [["axios", 1, 22, 0], ["es-toolkit", 1, 53, 1], ["ws", 8, 23, 4]]) {
     const version = dependencies[name];
-    assert.match(version, /^1\.\d+\.\d+$/, `Review ${name} advisory coverage before changing the release line`);
-    const [, m, p] = version.split(".").map(Number);
+    assert.match(version, /^\d+\.\d+\.\d+$/);
+    const [release, m, p] = version.split(".").map(Number);
+    assert.equal(release, major, `Review ${name} advisory coverage before changing the release line`);
     assert.ok(m > minor || (m === minor && p >= patch), `Unsafe ${name}@${version} in installed package`);
   }
   checks.push("dependencies resolved from the installed Feishu SDK and Ink match shrinkwrap and security floors");
