@@ -8,7 +8,6 @@ import { startServeBridge } from "./serve/bridge-runtime.js";
 import { runServeHomeLoop } from "./serve/home-loop.js";
 import { questionWithReadline } from "./serve/prompts.js";
 import { createInitialChannelPlan, prepareCodexServeStartup } from "./serve/startup.js";
-import { runChatCodexTui } from "./tui/run-tui.js";
 
 export async function runServe(options: ServeStartupOptions = {}): Promise<void> {
   const interactive = Boolean(stdin.isTTY && stdout.isTTY && !options.noInteractive);
@@ -28,6 +27,7 @@ export async function runServe(options: ServeStartupOptions = {}): Promise<void>
     channelActions.ensureLegacyWeixinAccountRegistered(setupStatus);
     plan = createInitialChannelPlan(setupStatus, options);
     if (useTui) {
+      const { runChatCodexTui } = await import("./tui/run-tui.js");
       const result = await runChatCodexTui(new LauncherActions(startup, plan, channelActions));
       if (!result.start) return;
     } else if (interactive) {

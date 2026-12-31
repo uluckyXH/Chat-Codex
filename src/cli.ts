@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-import { startDiagnostics } from "./logging/runtime-events.js";
-import { showLogs } from "./cli/logs.js";
+import { cliInfo } from "./cli/info.js";
 
 const args = process.argv.slice(2);
-const readOnly = ["timer", "logs", "-v", "--version", "version", "help", "--help", "-h", "weixin", "feishu", "test", "mock"].includes(args[0] ?? "");
-const finish = readOnly ? undefined : startDiagnostics();
+const info = cliInfo(args[0]);
+const readOnly = info !== undefined || ["timer", "logs", "weixin", "feishu", "test", "mock"].includes(args[0] ?? "");
+const finish = readOnly ? undefined : (await import("./logging/runtime-events.js")).startDiagnostics();
 try {
-  if (args[0] === "timer") await (await import("./reminders/timer-cli.js")).timerCli(args.slice(1));
-  else if (args[0] === "logs") showLogs(args.slice(1));
+  if (info !== undefined) console.log(info);
+  else if (args[0] === "timer") await (await import("./reminders/timer-cli.js")).timerCli(args.slice(1));
+  else if (args[0] === "logs") (await import("./cli/logs.js")).showLogs(args.slice(1));
   else await (await import("./cli-main.js")).main(args);
   finish?.();
 } catch (error) {

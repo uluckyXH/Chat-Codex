@@ -9,7 +9,6 @@ import {
 import type { Logger } from "../../logging/logger.js";
 import { inboundContextLines, receiptContextLines, type TranscriptReceipt } from "../../logging/message-context.js";
 import type { CodexCliStatus, CodexRunPolicy } from "../../codex/codex-cli.js";
-export { RuntimeLogView } from "./runtime-view.js";
 
 export type RuntimeLogKind = "timer" | "system" | "inbound" | "quote" | "outbound" | "progress" | "commentary" | "media" | "warn" | "error";
 

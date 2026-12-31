@@ -1,6 +1,7 @@
 import React from "react";
 import { render, type RenderOptions } from "ink";
-import { RuntimeLogView, type RuntimeLogStore, type RuntimeLogSummary } from "./runtime-log.js";
+import type { RuntimeLogStore, RuntimeLogSummary } from "./runtime-log.js";
+import { RuntimeLogView } from "./runtime-view.js";
 
 export async function runRuntimeLogTui(summary: RuntimeLogSummary, store: RuntimeLogStore, renderOptions: RenderOptions = {}): Promise<void> {
   const instance = render(

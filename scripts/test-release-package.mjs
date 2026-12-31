@@ -62,6 +62,11 @@ try {
   checks.push("isolated tarball installation has a valid dependency tree");
 
   const cli = path.join(installed, packageJson.bin[packageJson.name]);
+  const startupCheck = path.join(root, "scripts/fixtures/check-startup.mjs");
+  for (const args of [["--version"], ["--help"], ["timer", "--help"], ["weixin", "status"]]) {
+    run(process.execPath, [startupCheck, cli, ...args], temp);
+  }
+  checks.push("installed short commands and Weixin status run without Ink, React or the Feishu SDK");
   assert.equal(run(process.execPath, [cli, "--version"], temp).trim(), packageJson.version);
   assert.match(run(process.execPath, [cli, "version"], temp), new RegExp(`Chat-Codex ${packageJson.version.replaceAll(".", "\\.")}`));
   assert.match(run(process.execPath, [cli, "--help"], temp), /chat-codex/);

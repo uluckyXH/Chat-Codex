@@ -12,7 +12,6 @@ import { chatCodexTitle } from "../../runtime/package-info.js";
 import { FileStateStore } from "../../state/file-state-store.js";
 import type { ChannelActions } from "../actions/channel-actions.js";
 import type { PreparedServeStartup, ServeChannelPlan } from "../launcher-types.js";
-import { runRuntimeLogTui } from "../tui/run-runtime-log.js";
 import { RuntimeLogStore, RuntimeTuiLogger, RuntimeTuiTranscriptSink } from "../tui/runtime-log.js";
 import { formatFirstRoutePresetForUser, formatUnboundRoutePolicyForUser } from "../serve-wizard.js";
 import { printRuntimeSummary } from "./formatters.js";
@@ -67,6 +66,7 @@ export async function startServeBridge(
   await bridge.start();
   try {
     if (runtimeLogs) {
+      const { runRuntimeLogTui } = await import("../tui/run-runtime-log.js");
       runtimeLogs.add("system", "Bridge", "多渠道 Codex 中间件已启动，正在等待微信 / 飞书消息。");
       if (startup.codexStatus) runtimeLogs.add("system", "Codex", formatCodexStatusForCli(startup.codexStatus));
       runtimeLogs.add("system", "渠道", adapters.map((adapter) => adapter.id).join(", "));
