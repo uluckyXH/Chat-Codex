@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import React from "react";
-import { render } from "ink-testing-library";
+import { render } from "../helpers/tui.js";
 import { LauncherActions } from "../../src/cli/actions/launcher-actions.js";
 import { ChannelActions } from "../../src/cli/actions/channel-actions.js";
 import { ChannelConfigStore } from "../../src/state/channel-config-store.js";

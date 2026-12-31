@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Writable } from "node:stream";
 import React from "react";
-import { render } from "ink-testing-library";
+import { render, setWindowSize } from "../helpers/tui.js";
 import { displayWidth, dropLastCharacter, truncate, wrapCells } from "../../src/cli/tui/cells.js";
 import { tuiTheme } from "../../src/cli/tui/ui-components.js";
 import { ChatCodexTui } from "../../src/cli/tui/app.js";
@@ -847,34 +847,50 @@ test("Runtime TUI keeps full log messages and caps store at 300 entries", async 
   view.unmount();
 });
 
-test("Runtime TUI scrolls log content by rendered lines", async () => {
+test("Runtime TUI scrolls log content by rendered lines", async (t) => {
   const store = new RuntimeLogStore();
   for (let index = 0; index < 24; index += 1) {
     store.add("progress", "TEST", `log-${index}`);
   }
-  const view = render(<RuntimeLogView summary={{
-    title: `${expectedChatCodexTitle()} 运行中`,
-    channels: ["feishu-default"],
-    cwd: "/repo",
-    policy: { permissionMode: "approval", sandbox: "workspace-write" },
-    routePolicy: "首条消息自动创建新 session",
-    codexStatus: codexStatusFixture(),
-  }} store={store} />);
-  await waitForInk();
+  const view = renderRuntime(store);
+  t.after(() => view.unmount());
+  await resize(view, 100, 24);
 
   assert.match(cleanFrame(view), /log-23/);
   assert.doesNotMatch(cleanFrame(view), /log-0/);
+  assert.match(cleanFrame(view), /↑ 还有 9 行/);
 
   for (let index = 0; index < 80; index += 1) view.stdin.write("k");
   await waitForInk();
   assert.match(cleanFrame(view), /log-0/);
-  assert.match(cleanFrame(view), /↓ 还有/);
+  assert.match(cleanFrame(view), /↓ 还有 9 行/);
+  assert.doesNotMatch(cleanFrame(view), /log-23/);
 
   for (let index = 0; index < 80; index += 1) view.stdin.write("j");
   await waitForInk();
   assert.match(cleanFrame(view), /log-23/);
+  assert.doesNotMatch(cleanFrame(view), /log-0/);
+});
 
-  view.unmount();
+test("Runtime TUI shows all 24 single-line entries when the viewport fits them", async (t) => {
+  const store = new RuntimeLogStore();
+  for (let i = 0; i < 24; i++) store.add("progress", "TEST", `log-${i}`);
+  const view = renderRuntime(store);
+  t.after(() => view.unmount());
+  for (const rows of [33, 50, 32, 33]) {
+    await resize(view, 100, rows);
+    assertFits(view, 100, rows);
+    const frame = cleanFrame(view);
+    assert.match(frame, /log-23/);
+    if (rows === 32) {
+      assert.doesNotMatch(frame, /log-0/);
+      assert.match(frame, /↑ 还有 1 行/);
+    } else {
+      assert.equal(frame.match(/log-\d+/g)?.length, 24);
+      assert.match(frame, /log-0/);
+      assert.doesNotMatch(frame, /还有 \d+ 行/);
+    }
+  }
 });
 
 test("Runtime TUI exits on Ctrl+C signal so Bridge can stop", async () => {
@@ -1199,11 +1215,7 @@ async function waitForInk(): Promise<void> {
 type View = ReturnType<typeof render>;
 
 async function resize(view: View, columns: number, rows: number): Promise<void> {
-  Object.defineProperties(view.stdout, {
-    columns: { value: columns, configurable: true },
-    rows: { value: rows, configurable: true },
-  });
-  view.stdout.emit("resize");
+  setWindowSize(view, columns, rows);
   await waitForInk();
 }
 
