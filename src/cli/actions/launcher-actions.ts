@@ -556,7 +556,7 @@ export class LauncherActions {
         ok: false,
         reason: "unavailable_channels",
         channels: unavailable,
-        message: `${first.record.type === "weixin" ? "微信" : "飞书"} / ${first.status.account ?? first.record.defaultAccountId ?? first.record.id} 还不能启动：${formatChannelStateForUser(first.status.state)}。`,
+        message: `${first.record.type === "weixin" ? "微信" : "飞书"} / ${first.status.account ?? first.record.defaultAccountId ?? first.record.id} 还不能启动：${formatChannelStateForUser(first.status)}。`,
       };
     }
     return { ok: true, channels: enabled, message: "可以启动服务。" };
@@ -567,7 +567,7 @@ export class LauncherActions {
       "即将启动",
       "",
       "渠道",
-      ...channels.map((channel) => `- ${channel.record.type === "weixin" ? "微信" : "飞书"} / ${channel.status.account ?? channel.record.defaultAccountId ?? channel.record.id}: ${formatChannelStateForUser(channel.status.state)}`),
+      ...channels.map((channel) => `- ${channel.record.type === "weixin" ? "微信" : "飞书"} / ${channel.status.account ?? channel.record.defaultAccountId ?? channel.record.id}: ${formatChannelStateForUser(channel.status)}`),
       "",
       "聊天绑定",
       `- 新聊天策略: ${this.plan.unboundRoutePolicy === "auto_new" ? "首条消息自动创建新 session" : "首条消息先提示选择 session"}`,

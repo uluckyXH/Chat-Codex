@@ -23,7 +23,7 @@ export async function confirmStart(
     console.log("");
     console.log("以下渠道还不能启动，请先处理配置或停用：");
     for (const channel of unavailable) {
-      console.log(`- ${channel.record.type === "weixin" ? "微信" : "飞书"} / ${channel.status.account ?? channel.record.defaultAccountId ?? channel.record.id}: ${formatChannelStateForUser(channel.status.state)}${channel.status.lastError ? `，${channel.status.lastError}` : ""}`);
+      console.log(`- ${channel.record.type === "weixin" ? "微信" : "飞书"} / ${channel.status.account ?? channel.record.defaultAccountId ?? channel.record.id}: ${formatChannelStateForUser(channel.status)}${channel.status.lastError ? `，${channel.status.lastError}` : ""}`);
     }
     return false;
   }

@@ -45,6 +45,10 @@ test("local Feishu status avoids the transport but an explicit probe still verif
   assert.equal(created, 1);
   assert.equal((await probe.getStatus()).state, "failed");
   assert.equal(factory.wsClient, undefined);
+  factory.client.probeResponse = { code: 0, data: { pingBotInfo: { botID: "ou_bot" } } };
+  await probe.start();
+  assert.equal((await probe.getStatus()).details?.phase, "probe-ok");
+  assert.equal(factory.wsClient, undefined);
 });
 
 test("Feishu transport initialization failures are visible and retryable", async () => {

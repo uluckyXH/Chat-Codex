@@ -64,7 +64,7 @@ async function manageConfiguredChannel(
       `备注: ${channel.record.displayName ?? "未设置"}`,
       `账号标识: ${channel.status.account ?? channel.record.defaultAccountId ?? "default"}`,
       `实例: ${channel.record.id}`,
-      `状态: ${formatChannelStateForUser(channel.status.state)}`,
+      `状态: ${formatChannelStateForUser(channel.status)}`,
       `启用: ${channel.record.enabled ? "是" : "否"}`,
       `添加时间: ${formatFullDateTime(channel.record.createdAt)}`,
       `更新时间: ${formatFullDateTime(channel.record.updatedAt)}`,

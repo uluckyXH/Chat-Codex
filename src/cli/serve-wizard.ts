@@ -165,7 +165,7 @@ export function formatChannelManagementMenu(channel: ServeChannelSummary): strin
     "当前位置：首页 > 管理渠道",
     "",
     "渠道",
-    `- 微信: ${formatChannelStateForUser(channel.status.state)}${channel.status.account ? `（${channel.status.account}）` : ""}`,
+    `- 微信: ${formatChannelStateForUser(channel.status)}${channel.status.account ? `（${channel.status.account}）` : ""}`,
     "",
     "操作",
     "1. 登录/重新登录微信",
@@ -266,7 +266,7 @@ export function formatStartConfirmation(input: {
     "",
     "渠道",
     ...(channels.length > 0
-      ? channels.map((channel) => `- ${formatChannelTypeForUser(channel.type)} / ${channel.status.account ?? channel.id}: ${formatChannelStateForUser(channel.status.state)}${channel.enabled ? "" : "，已停用"}`)
+      ? channels.map((channel) => `- ${formatChannelTypeForUser(channel.type)} / ${channel.status.account ?? channel.id}: ${formatChannelStateForUser(channel.status)}${channel.enabled ? "" : "，已停用"}`)
       : ["- 暂无启用渠道"]),
     "",
     "聊天绑定",
@@ -315,7 +315,7 @@ export function formatChannelStatusDetails(status: ChannelStatus, capabilities?:
   const lines = [
     "渠道状态详情",
     `- 渠道 ID: ${status.channelId}`,
-    `- 运行状态: ${formatChannelStateForUser(status.state)}`,
+    `- 运行状态: ${formatChannelStateForUser(status)}`,
     `- 登录账号: ${status.account ?? "未登录"}`,
   ];
   if (status.lastInboundAt) lines.push(`- 最近收到消息: ${status.lastInboundAt}`);
@@ -393,8 +393,12 @@ export function formatFirstRoutePresetForUser(
   return "不预设，按新聊天策略处理";
 }
 
-export function formatChannelStateForUser(state: ChannelState): string {
-  switch (state) {
+export function formatChannelStateForUser(status: ChannelStatus | ChannelState): string {
+  if (typeof status !== "string" && status.state === "connected") {
+    if (status.details?.phase === "configuration-checked") return "已配置";
+    if (status.details?.phase === "probe-ok") return "已验证";
+  }
+  switch (typeof status === "string" ? status : status.state) {
     case "stopped":
       return "已停止";
     case "starting":
@@ -421,7 +425,7 @@ function formatCapability(value: boolean): string {
 function formatChannelSummary(channel: ServeChannelSummary, _index: number): string[] {
   const enabled = channel.enabled ? "已启用" : "已停用";
   const lines = [
-    `- ${formatChannelType(channel.type)}（${channel.id}）- ${enabled}，${formatChannelStateForUser(channel.status.state)}`,
+    `- ${formatChannelType(channel.type)}（${channel.id}）- ${enabled}，${formatChannelStateForUser(channel.status)}`,
     `   登录账号: ${channel.status.account ?? "未登录"}`,
   ];
   if (channel.status.lastError) lines.push(`   最近错误: ${channel.status.lastError}`);
@@ -503,7 +507,7 @@ function formatFeishuPhase(phase: string): string {
     case "probe-failed":
       return "机器人配置检查失败";
     case "configuration-checked":
-      return "配置检查通过";
+      return "仅核对本地配置，启动时验证连接";
     case "websocket-started":
       return "长连接已启动";
     case "websocket-connected":

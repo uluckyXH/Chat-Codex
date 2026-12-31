@@ -17,6 +17,7 @@ import { ChannelConfigStore } from "../../state/channel-config-store.js";
 import { FileStateStore, type RemoveChannelStateResult } from "../../state/file-state-store.js";
 import type { ChannelInstanceRecord, TrustedRouteRecord } from "../../state/persistent-state-types.js";
 import { formatLocalDateTime, formatLocalShortDateTime } from "../../time/display-time.js";
+import { formatChannelStateForUser } from "../serve-wizard.js";
 
 export interface ChannelActionsOptions {
   cwd?: string;
@@ -263,7 +264,7 @@ export function formatManagedChannelList(channels: ManagedChannelSummary[]): str
   } else {
     lines.push("已配置渠道");
     channels.forEach((channel, index) => {
-      lines.push(`${index + 1}. ${formatManagedChannelLabel(channel)}    ${channel.record.enabled ? "已启用" : "已停用"}    ${formatChannelState(channel.status.state)}    添加 ${formatShortDateTime(channel.record.createdAt)}`);
+      lines.push(`${index + 1}. ${formatManagedChannelLabel(channel)}    ${channel.record.enabled ? "已启用" : "已停用"}    ${formatChannelState(channel.status)}    添加 ${formatShortDateTime(channel.record.createdAt)}`);
       lines.push(`   实例: ${channel.record.id}`);
       if (channel.status.lastError) lines.push(`   最近错误: ${channel.status.lastError}`);
     });
@@ -347,8 +348,9 @@ function formatChannelType(type: string): string {
   return type;
 }
 
-function formatChannelState(state: string): string {
-  if (state === "connected") return "已连接";
+function formatChannelState(status: ChannelStatus): string {
+  const { state } = status;
+  if (state === "connected") return formatChannelStateForUser(status);
   if (state === "login_required") return "需要配置";
   if (state === "failed") return "异常";
   if (state === "stopped") return "已停止";

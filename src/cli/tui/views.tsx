@@ -74,7 +74,7 @@ export function ChannelsView({ channels, selected, channelCursor = 0 }: { channe
               key={channel.record.id}
               active={selected === index}
               left={`${index + 1}. ${formatManagedChannelLabel(channel)}`}
-              right={`${channel.record.enabled ? "已启用" : "已停用"}   ${channelStatus(channel.status.state)}   添加 ${formatShortDateTime(channel.record.createdAt)}`}
+              right={`${channel.record.enabled ? "已启用" : "已停用"}   ${channelStatus(channel.status)}   添加 ${formatShortDateTime(channel.record.createdAt)}`}
               tone={channel.status.state === "connected" ? "success" : channel.status.state === "failed" ? "danger" : channel.status.state === "login_required" ? "warning" : undefined}
             />
           );
@@ -116,7 +116,7 @@ export function ChannelDetailView({ channel, selected }: { channel?: LauncherDas
         <KeyValue label="备注" value={channel.record.displayName ?? "未设置"} />
         <KeyValue label="账号标识" value={channel.status.account ?? channel.record.defaultAccountId ?? "default"} />
         <KeyValue label="实例" value={channel.record.id} />
-        <KeyValue label="状态" value={`${channel.record.enabled ? "已启用" : "已停用"}   ${channelStatus(channel.status.state)}`} />
+        <KeyValue label="状态" value={`${channel.record.enabled ? "已启用" : "已停用"}   ${channelStatus(channel.status)}`} />
         {group ? <KeyValue label="接收范围" value={isChannelGroupReceiveEnabled(channel.record) ? "私聊 + 群聊 @机器人" : "仅私聊"} /> : null}
         {rows >= 21 ? <KeyValue label="添加时间" value={formatFullDateTime(channel.record.createdAt)} /> : null}
         {rows >= 21 ? <KeyValue label="更新时间" value={formatFullDateTime(channel.record.updatedAt)} /> : null}

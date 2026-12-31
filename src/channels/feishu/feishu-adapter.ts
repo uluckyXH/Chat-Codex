@@ -195,7 +195,7 @@ export class FeishuAdapter implements ChannelAdapter {
       this.status = {
         ...this.status,
         state: "connected",
-        details: this.statusDetails("configuration-checked"),
+        details: this.statusDetails(this.probeOnStart ? "probe-ok" : "configuration-checked"),
       };
       return;
     }

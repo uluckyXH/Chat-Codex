@@ -1,5 +1,7 @@
 import React from "react";
 import { Box, Text, useWindowSize } from "ink";
+import { formatChannelStateForUser } from "../serve-wizard.js";
+import type { ChannelStatus } from "../../protocol/channel.js";
 import type { CodexRunPolicy } from "../../codex/codex-cli.js";
 import type { SelectableSessionChoice, SessionDisplay } from "../actions/binding-actions.js";
 import { formatSessionActiveTime } from "../actions/binding-actions.js";
@@ -193,8 +195,9 @@ export function formatPermission(policy: CodexRunPolicy): string {
   return `审批模式（${policy.sandbox ?? "workspace-write"} 沙箱）`;
 }
 
-export function channelStatus(state: string): string {
-  if (state === "connected") return "✓ 已连接";
+export function channelStatus(status: ChannelStatus): string {
+  const { state } = status;
+  if (state === "connected") return "✓ " + formatChannelStateForUser(status);
   if (state === "login_required") return "⚠ 需要配置";
   if (state === "failed") return "✗ 异常";
   if (state === "stopped") return "— 已停止";

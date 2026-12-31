@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   formatChannelCapabilities,
+  formatChannelStateForUser,
   formatChannelManagementMenu,
   formatChannelStatusDetails,
   formatCodexSettingsMenu,
@@ -201,6 +202,16 @@ test("serve wizard formats first route preset as pending instead of bound", () =
     formatFirstRoutePresetForUser(undefined),
     "不预设，按新聊天策略处理",
   );
+});
+
+test("Feishu distinguishes local configuration, an explicit probe, and a live connection", () => {
+  const status = { channelId: "feishu", state: "connected" as const };
+  const local = { ...status, details: { phase: "configuration-checked" } };
+  assert.equal(formatChannelStateForUser(local), "已配置");
+  assert.doesNotMatch(formatChannelStatusDetails(local), /已连接|已验证/);
+  assert.equal(formatChannelStateForUser({ ...status, details: { phase: "probe-ok" } }), "已验证");
+  assert.equal(formatChannelStateForUser({ ...status, details: { phase: "websocket-connected" } }), "已连接");
+  assert.equal(formatChannelStateForUser({ ...local, state: "failed" }), "启动失败");
 });
 
 test("serve wizard formats capabilities and status details without raw JSON keys", () => {
