@@ -1421,6 +1421,22 @@ test("runtime log skips live snapshots while paused and restores the latest snap
   assert.match(cleanFrame(view), /new tail/);
 });
 
+test("related log updates across microtasks share a frame and preserve every entry", async t => {
+  const store = new RuntimeLogStore();
+  const view = renderRuntime(store);
+  t.after(() => view.unmount());
+  await resize(view, 100, 24);
+  const before = view.frames.length;
+  store.add("inbound", "demo", "incoming-1");
+  await Promise.resolve();
+  store.add("system", "demo", "running-1");
+  await Promise.resolve();
+  store.add("outbound", "demo", "answer-1");
+  await waitForInk();
+  assert.equal(view.frames.length - before, 1);
+  assert.match(cleanFrame(view), /incoming-1[\s\S]*running-1[\s\S]*answer-1/);
+});
+
 test("Runtime TUI filters, searches and shows service details without losing the current view", async () => {
   const store = new RuntimeLogStore();
   store.add("inbound", "微信", "收到测试");

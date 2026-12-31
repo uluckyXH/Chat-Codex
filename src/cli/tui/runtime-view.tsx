@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Box, Text, useInput, useWindowSize } from "ink";
 import { formatCodexCommandSource, formatCodexPlatform } from "../../codex/codex-process.js";
 import { formatLocalClock } from "../../time/display-time.js";
@@ -144,8 +144,15 @@ export function RuntimeLogView({ summary, store, interactive = true }: {
 }): React.JSX.Element {
   const { columns, rows } = useWindowSize();
   const width = Math.max(18, columns - 4);
-  const subscribe = useCallback((update: () => void) => store.subscribe(update), [store]);
-  const tail = useSyncExternalStore(subscribe, () => store.snapshotId);
+  // Let React batch related log notifications. Forcing a synchronous render
+  // per notification duplicates frames during a single request/response.
+  const [tail, setTail] = useState(store.snapshotId);
+  useEffect(() => {
+    const update = () => setTail(store.snapshotId);
+    const unsubscribe = store.subscribe(update);
+    update();
+    return unsubscribe;
+  }, [store]);
   const [paused, setPaused] = useState<PausedView>();
   const [group, setGroup] = useState(0);
   const [panel, setPanel] = useState<"help" | "info" | "reminders">();
