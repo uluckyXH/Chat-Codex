@@ -57,6 +57,11 @@ export class RuntimeLogStore {
     return this.nextId - 1;
   }
 
+  /** Stable between writes. A clear changes the snapshot even though IDs never rewind. */
+  get snapshotId(): number {
+    return this.entries.at(-1)?.id ?? 0;
+  }
+
   snapshot(): RuntimeLogEntry[] {
     return [...this.entries];
   }

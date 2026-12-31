@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { Box, Text, useInput, useWindowSize } from "ink";
 import { formatCodexCommandSource, formatCodexPlatform } from "../../codex/codex-process.js";
 import { formatLocalClock } from "../../time/display-time.js";
@@ -30,22 +30,57 @@ interface LogLine {
   text: string;
 }
 
-function layoutEntry(entry: RuntimeLogEntry, width: number): LogLine[] {
+interface LogLayout {
+  first: LogLine;
+  sources: string[];
+  messages: string[];
+}
+
+function layoutEntry(entry: RuntimeLogEntry, width: number): LogLayout {
   const source = plainText(entry.source);
   const message = plainText(entry.message.trim()) || "空消息";
   // The fixed prefix is HH:MM:SS, two spaces, a four-cell label and two spaces.
   const sourceWidth = Math.min(28, Math.floor(width * 0.28));
   if (!source.includes("\n") && !message.includes("\n") &&
       displayWidth(source) <= sourceWidth && displayWidth(message) <= width - 18 - sourceWidth) {
-    return [{ key: `${entry.id}`, entry, source: padRight(source, sourceWidth) + "  ", text: message }];
+    return {
+      first: { key: String(entry.id), entry, source: padRight(source, sourceWidth) + "  ", text: message },
+      sources: [], messages: [],
+    };
   }
   const [first, ...rest] = wrapCells(source, Math.max(2, width - 16));
   const indent = width >= 58 ? "          " : "  ";
-  return [
-    { key: `${entry.id}`, entry, source: first, text: "" },
-    ...rest.map((line, i) => ({ key: `${entry.id}:s${i}`, source: " ".repeat(16) + line, text: "" })),
-    ...wrapCells(message, width - indent.length).map((line, i) => ({ key: `${entry.id}:m${i}`, text: indent + line })),
-  ];
+  return {
+    first: { key: String(entry.id), entry, source: first, text: "" },
+    sources: rest, messages: wrapCells(message, width - indent.length),
+  };
+}
+
+function lineCount(layout: LogLayout): number {
+  return 1 + layout.sources.length + layout.messages.length;
+}
+
+// Cache wrapped text, but only build keyed, indented rows for the viewport.
+function visibleLines(layouts: LogLayout[], start: number, end: number, width: number): LogLine[] {
+  const lines: LogLine[] = [];
+  const indent = width >= 58 ? "          " : "  ";
+  let base = 0;
+  for (const layout of layouts) {
+    if (base >= end) break;
+    const count = lineCount(layout);
+    const { first, sources, messages } = layout;
+    for (let i = Math.max(0, start - base); i < count && base + i < end; i++) {
+      if (i === 0) lines.push(first);
+      else if (i <= sources.length) {
+        lines.push({ key: first.key + ":s" + i, source: " ".repeat(16) + sources[i - 1], text: "" });
+      } else {
+        const n = i - sources.length - 1;
+        lines.push({ key: first.key + ":m" + n, text: indent + messages[n] });
+      }
+    }
+    base += count;
+  }
+  return lines;
 }
 
 function LogRow({ line }: { line: LogLine }): React.JSX.Element {
@@ -109,28 +144,22 @@ export function RuntimeLogView({ summary, store, interactive = true }: {
 }): React.JSX.Element {
   const { columns, rows } = useWindowSize();
   const width = Math.max(18, columns - 4);
-  const [logs, setLogs] = useState(() => store.snapshot());
+  const subscribe = useCallback((update: () => void) => store.subscribe(update), [store]);
+  const tail = useSyncExternalStore(subscribe, () => store.snapshotId);
   const [paused, setPaused] = useState<PausedView>();
   const [group, setGroup] = useState(0);
   const [panel, setPanel] = useState<"help" | "info" | "reminders">();
   const search = useSearch();
-  useEffect(() => {
-    const update = () => setLogs(store.snapshot());
-    const unsubscribe = store.subscribe(update);
-    update();
-    return unsubscribe;
-  }, [store]);
-
-  // Keep at most one extra snapshot while reading history. Even if the live
-  // 300-entry buffer rolls over, the displayed rows stay fixed until resume.
-  const entries = paused?.entries ?? logs;
-  const pending = paused ? (logs.at(-1)?.id ?? 0) - paused.lastId : 0;
+  // A burst of writes only needs one snapshot per render. While paused, keep
+  // the original entries and update the counter without copying the live log.
+  const entries = useMemo(() => paused?.entries ?? store.snapshot(), [store, paused?.entries, paused ? undefined : tail]);
+  const pending = paused ? Math.max(0, tail - paused.lastId) : 0;
   const matches = useMemo(() => entries.filter((entry) => {
     const style = styles[entry.kind];
     return (!group || group === style.group) && search.matches(style.label, entry.source, entry.message);
   }), [entries, group, search.matches]);
-  const cache = useMemo(() => new WeakMap<RuntimeLogEntry, LogLine[]>(), [width]);
-  const lines = useMemo(() => matches.flatMap((entry) => {
+  const cache = useMemo(() => new WeakMap<RuntimeLogEntry, LogLayout>(), [width]);
+  const layouts = useMemo(() => matches.map((entry) => {
     const cached = cache.get(entry);
     if (cached) return cached;
     const result = layoutEntry(entry, width);
@@ -139,13 +168,14 @@ export function RuntimeLogView({ summary, store, interactive = true }: {
   }), [matches, cache, width]);
   const filtering = search.editing || !!search.query;
   const visible = Math.max(1, rows - 9 - Number(filtering));
-  const maxOffset = Math.max(0, lines.length - visible);
+  const total = layouts.reduce((count, layout) => count + lineCount(layout), 0);
+  const maxOffset = Math.max(0, total - visible);
   const offset = Math.min(paused?.offset ?? 0, maxOffset);
-  const end = lines.length - offset;
+  const end = total - offset;
   const start = Math.max(0, end - visible);
   const issueCount = entries.filter((entry) => styles[entry.kind].group === 3).length;
 
-  const freeze = (offset: number): PausedView => ({ entries: logs, lastId: logs.at(-1)?.id ?? store.latestId, offset });
+  const freeze = (offset: number): PausedView => ({ entries, lastId: entries.at(-1)?.id ?? store.latestId, offset });
   useInput((input, key) => {
     if (panel === "reminders") return;
     if (panel) {
@@ -176,6 +206,7 @@ export function RuntimeLogView({ summary, store, interactive = true }: {
 
   if (panel === "reminders" && summary.reminders) return <ReminderView panel={summary.reminders} close={()=>setPanel(undefined)} />;
   if (panel) return <RuntimeDetails summary={summary} help={panel === "help"} />;
+  const lines = visibleLines(layouts, start, end, width);
   const version = summary.codexStatus?.version ?? "Codex CLI";
   const channels = summary.channels.join(" · ") || "无渠道";
   const status = paused ? `暂停显示${pending ? `   +${pending} 条新日志` : ""}` : "● 实时";
@@ -204,7 +235,7 @@ export function RuntimeLogView({ summary, store, interactive = true }: {
           })}
         </Box>
         <Box height={visible} flexDirection="column">
-          {lines.length ? lines.slice(start, end).map((line) => <LogRow key={line.key} line={line} />) : <Text color={THEME.muted} wrap="truncate-end">{empty}</Text>}
+          {lines.length ? lines.map((line) => <LogRow key={line.key} line={line} />) : <Text color={THEME.muted} wrap="truncate-end">{empty}</Text>}
         </Box>
         <Text color={THEME.muted} wrap="truncate-end">
           {matches.length} 条日志{start ? `   ↑ 还有 ${start} 行` : ""}{offset ? `   ↓ 还有 ${offset} 行` : ""}

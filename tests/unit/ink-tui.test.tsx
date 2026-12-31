@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Writable } from "node:stream";
 import React from "react";
+import stringWidth from "string-width";
 import { render, setWindowSize } from "../helpers/tui.js";
 import { displayWidth, dropLastCharacter, truncate, wrapCells } from "../../src/cli/tui/cells.js";
 import { tuiTheme } from "../../src/cli/tui/ui-components.js";
@@ -1240,6 +1241,33 @@ test("TUI cell layout preserves combining characters, Chinese and joined emoji",
   assert.deepEqual(wrapCells("\u001b[31m开发👩🏽‍💻e\u0301\n\n尾", 4), ["开发", "👩🏽‍💻e\u0301", "", "尾"]);
 });
 
+test("log cell widths and line breaks match grapheme layout for simple and mixed scripts", () => {
+  const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  for (const text of ["", "英文ABC 123，测试。", "ＡＢＣ　！", "a".repeat(255), "中文".repeat(115),
+    "A\u0301一1️⃣👨‍👩‍👧‍👦", "ｶﾞかなかな𠀀", "中文\n\n结束\n", "a\u200db"]) {
+    assert.equal(displayWidth(text), stringWidth(text));
+    for (const width of [1, 2, 5, 16, 32, 95]) {
+      const expected: string[] = [];
+      for (const line of text.split("\n")) {
+        let current = "";
+        let used = 0;
+        for (const { segment } of segments.segment(line)) {
+          const size = stringWidth(segment);
+          if (used && used + size > width) {
+            expected.push(current);
+            current = "";
+            used = 0;
+          }
+          current += segment;
+          used += size;
+        }
+        expected.push(current);
+      }
+      assert.deepEqual(wrapCells(text, width), expected);
+    }
+  }
+});
+
 test("TUI adapts to resize and explains the effective refresh policy in scrollable status", async () => {
   const dashboard = dashboardFixture();
   dashboard.startup.cwd = "/repo/" + "很长的目录👩🏽‍💻".repeat(10);
@@ -1367,6 +1395,30 @@ test("Runtime TUI keeps a stable history during rollover and resumes at the live
   await press(view, " ");
   assert.match(cleanFrame(view), /断线重连/);
   view.unmount();
+});
+
+test("runtime log skips live snapshots while paused and restores the latest snapshot after clear", async t => {
+  const store = new RuntimeLogStore();
+  store.add("progress", "wx", "before");
+  const view = renderRuntime(store);
+  t.after(() => view.unmount());
+  await resize(view, 100, 24);
+  await press(view, " ");
+  const read = t.mock.method(store, "snapshot");
+  for (let i = 0; i < 320; i++) store.add("progress", "wx", "row-" + i);
+  await waitForInk();
+  assert.equal(read.mock.callCount(), 0);
+  assert.match(cleanFrame(view), /before/);
+  assert.match(cleanFrame(view), /\+320 条新日志/);
+  await press(view, "\u001b[F");
+  assert.match(cleanFrame(view), /row-319/);
+  store.clear();
+  await waitForInk();
+  assert.doesNotMatch(cleanFrame(view), /row-319/);
+  assert.match(cleanFrame(view), /0 条日志/);
+  store.add("inbound", "wx", "new tail");
+  await waitForInk();
+  assert.match(cleanFrame(view), /new tail/);
 });
 
 test("Runtime TUI filters, searches and shows service details without losing the current view", async () => {
