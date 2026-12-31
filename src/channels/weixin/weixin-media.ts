@@ -90,21 +90,31 @@ export async function materializeChannelMedia(params: {
   tempDir?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
-}): Promise<string> {
-  if (params.media.path) return params.media.path;
+}): Promise<{ filePath: string; cleanup?: () => Promise<void> }> {
+  if (params.media.path) return { filePath: params.media.path };
   if (!params.media.url) throw new Error("media path or url is required");
 
   const url = params.media.url;
-  if (!/^https?:\/\//i.test(url)) {
-    throw new Error(`unsupported media url: ${url}`);
-  }
   const downloaded = await params.api.fetchBinary({ url, timeoutMs: params.timeoutMs, signal: params.signal });
   const tempDir = params.tempDir ?? path.join(os.tmpdir(), "codex-weixin-media");
-  await fs.mkdir(tempDir, { recursive: true });
+  await fs.mkdir(tempDir, { recursive: true, mode: 0o700 });
   const ext = extensionFromContentTypeOrUrl(downloaded.contentType, url);
-  const filePath = path.join(tempDir, `weixin-media-${Date.now()}-${crypto.randomBytes(4).toString("hex")}${ext}`);
-  await fs.writeFile(filePath, downloaded.body);
-  return filePath;
+  const filePath = path.join(tempDir, `weixin-media-${crypto.randomUUID()}${ext}`);
+  params.signal?.throwIfAborted();
+  const file = await fs.open(filePath, "wx", 0o600);
+  const cleanup = () => fs.rm(filePath, { force: true }).catch(() => {});
+  try {
+    try {
+      await file.writeFile(downloaded.body, { signal: params.signal });
+    } finally {
+      await file.close();
+    }
+    params.signal?.throwIfAborted();
+    return { filePath, cleanup };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
 }
 
 export async function uploadLocalMediaToWeixin(params: {

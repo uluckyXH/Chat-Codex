@@ -326,6 +326,8 @@ You can reply with a unique option label or type your answer to a single open-en
 
 Follow a screenshot with a caption or a task using `/plan`, `/code` or `/sendfile`. If the prompt associates the screenshot with a question, send the caption to answer, `跳过` to skip without sending the image, or `/cancel` to discard the image and keep the question. Check `/status` for the staged count. Weixin acknowledges the first file immediately and groups reminders for two seconds.
 
+Weixin downloads attachments and remote media only from public addresses. The default limit is 100 MiB per download. Set `CHAT_CODEX_WEIXIN_MEDIA_MAX_MIB=200` before starting the bridge to raise it. Local files sent with `/sendfile` are unaffected.
+
 For blocking questions, follow the same prompts in DMs. Reply with `2 1 3`, `2,1,3` or `２、１、３` to answer three choices. You can still send `/a2` to choose the second option or `/a0` to skip. Use `/q` to review outstanding questions and keep previous answers. When a question includes a selector, copy the full command from its prompt.
 
 During `/resume` selection, `1`, `/use 1` and `/resume 1` all select the first item on the displayed page. When browsing `/sessions`, use `/use 1` to switch. Switching clears old staged attachments. If the target changes after a permission warning, check the new scope before confirming.

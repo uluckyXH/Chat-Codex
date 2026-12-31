@@ -435,7 +435,17 @@ export class WeixinAdapter implements ChannelAdapter {
     if (!account) {
       throw new Error("WeixinAdapter 未登录：请先运行 weixin login");
     }
-    const filePath = await materializeChannelMedia({ media, api: this.api, timeoutMs: this.mediaRequestTimeoutMs, signal: this.abortController.signal });
+    const file = await materializeChannelMedia({ media, api: this.api, timeoutMs: this.mediaRequestTimeoutMs, signal: this.abortController.signal });
+    try {
+      return await this.sendMediaFile(target, media, file.filePath, account, options);
+    } finally {
+      await file.cleanup?.();
+    }
+  }
+
+  private async sendMediaFile(
+    target: ChannelTarget, media: ChannelMedia, filePath: string, account: StoredWeixinAccount, options?: SendOptions,
+  ): Promise<SendResult> {
     const uploadMediaType = media.type === "file" ? "FILE" : mediaTypeForPath(filePath);
     if (uploadMediaType === "VIDEO") throw new Error(`WeixinAdapter 当前不支持视频媒体发送: ${filePath}`);
     const toUserId = target.recipient.id || target.conversation.id;

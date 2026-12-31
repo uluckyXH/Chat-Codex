@@ -93,6 +93,67 @@ test("Weixin preserves wire IDs and restores received and sent text references a
   assert.deepEqual(f.received[3].quoteDiagnostics, { source: "unavailable", cache: "miss", selection: "none", media: "none" });
 });
 
+test("Weixin clears downloaded outbound media after sending or failing, while preserving quote data and local originals", async (t) => {
+  const f = makeFixture(t);
+  t.mock.method(os, "tmpdir", () => f.root);
+  const tempDir = path.join(f.root, "codex-weixin-media");
+  const local = path.join(f.root, "local.txt");
+  fs.writeFileSync(local, "keep");
+  let failUpload = false;
+  let sawPrivateDownload = false;
+  const adapter = f.create({ apiOptions: { fetch: async (url, init) => {
+    if (String(url).includes("getuploadurl")) {
+      const files = fs.readdirSync(tempDir);
+      if (files.length === 1) {
+        const filePath = path.join(tempDir, files[0]);
+        assert.equal(fs.readFileSync(filePath, "utf8"), "file contents");
+        if (process.platform !== "win32") assert.equal(fs.statSync(filePath).mode & 0o777, 0o600);
+        sawPrivateDownload = true;
+      }
+      if (failUpload) return Response.json({ ret: -1 });
+    }
+    return f.fetch(url, init);
+  } } });
+  await adapter.start();
+  const remote = { type: "file" as const, url: "https://cdn.example/file", name: "remote.txt" };
+  const sent = await adapter.sendMedia(f.target, remote);
+  assert.ok(sawPrivateDownload);
+  assert.deepEqual(fs.readdirSync(tempDir), []);
+  failUpload = true;
+  await assert.rejects(adapter.sendMedia(f.target, remote), /getuploadurl/);
+  assert.deepEqual(fs.readdirSync(tempDir), []);
+  await assert.rejects(adapter.sendMedia(f.target, { type: "file", path: local }), /getuploadurl/);
+  assert.equal(fs.readFileSync(local, "utf8"), "keep");
+  await adapter.stop();
+  f.packets.push(JSON.stringify({ msgs: [{ message_id: "20", from_user_id: "user", item_list: [
+    { type: 1, text_item: { text: "查看文件" }, ref_msg: { svr_id: sent.serverMessageId } },
+  ] }] }));
+  await f.create().start();
+  await waitFor(() => f.received.length === 1);
+  assert.equal(fs.readFileSync(f.received[0].attachments![0].localPath!, "utf8"), "file contents");
+});
+
+test("Weixin rejects a blocked media redirect without losing the accompanying text or another attachment", async (t) => {
+  const f = makeFixture(t);
+  const file = (name: string) => ({ type: 4, file_item: {
+    file_name: name, media: { full_url: "https://cdn.example/" + name, encrypt_type: 0 },
+  } });
+  f.packets.push(JSON.stringify({ msgs: [{ message_id: "21", from_user_id: "user", item_list: [
+    { type: 1, text_item: { text: "一起看看" } }, file("blocked"), file("file"),
+  ] }] }));
+  const adapter = f.create({ apiOptions: { fetch: async (url, init) =>
+    String(url).endsWith("/blocked") ? Response.redirect("http://localhost/private") : f.fetch(url, init) } });
+  await adapter.start();
+  await waitFor(() => f.received.length === 1);
+  assert.equal(f.received[0].text, "一起看看");
+  const [blocked, good] = f.received[0].attachments!;
+  assert.equal(blocked.downloadState, "failed");
+  assert.match(blocked.error ?? "", /公网/);
+  assert.equal(good.downloadState, "available");
+  assert.equal(fs.readFileSync(good.localPath!, "utf8"), "file contents");
+  assert.ok(!f.urls.some(url => url.includes("localhost")));
+});
+
 test("Weixin restores inline, incoming and outgoing quoted files into independent active uploads", async (t) => {
   const f = makeFixture(t);
   const fileItem = { type: 4, msg_id: "file-item", file_item: { file_name: "report.txt", media: { full_url: "https://cdn.example/file", encrypt_type: 0 } } };

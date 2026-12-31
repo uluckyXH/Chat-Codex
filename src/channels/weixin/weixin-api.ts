@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { parseWeixinApiJson } from "./weixin-json.js";
 import { WeixinNetworkError } from "./weixin-network-error.js";
+import { downloadWeixinMedia } from "./weixin-media-download.js";
 import { WEIXIN_PROTOCOL_VERSION } from "./weixin-types.js";
 import { chatCodexVersion } from "../../runtime/package-info.js";
 import type {
@@ -21,7 +22,9 @@ export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Res
 
 export interface WeixinApiClientOptions {
   mediaIdleTimeoutMs?: number;
+  mediaMaxBytes?: number;
   baseUrl?: string;
+  /** Trusted transport override for tests. Replaces the actual network connection and DNS lookup. */
   fetch?: FetchLike;
   channelVersion?: string;
   botAgent?: string;
@@ -30,6 +33,8 @@ export interface WeixinApiClientOptions {
 
 export class WeixinApiClient {
   private readonly mediaIdleTimeoutMs: number;
+  private readonly mediaMaxBytes: number;
+  private readonly mediaTransport?: FetchLike;
   private readonly baseUrl: string;
   private readonly fetchImpl: FetchLike;
   private readonly channelVersion: string;
@@ -38,6 +43,10 @@ export class WeixinApiClient {
 
   constructor(options: WeixinApiClientOptions = {}) {
     this.mediaIdleTimeoutMs = options.mediaIdleTimeoutMs ?? 30_000;
+    const limit = Number(process.env.CHAT_CODEX_WEIXIN_MEDIA_MAX_MIB) * 1024 * 1024;
+    this.mediaMaxBytes = options.mediaMaxBytes ?? (Number.isSafeInteger(limit) && limit > 0 ? limit : 100 * 1024 * 1024);
+    if (!Number.isSafeInteger(this.mediaMaxBytes) || this.mediaMaxBytes <= 0) throw new RangeError("Invalid Weixin mediaMaxBytes");
+    this.mediaTransport = options.fetch === globalThis.fetch ? undefined : options.fetch;
     this.baseUrl = options.baseUrl ?? "https://ilinkai.weixin.qq.com";
     this.fetchImpl = options.fetch ?? fetch;
     this.channelVersion = options.channelVersion ?? WEIXIN_PROTOCOL_VERSION;
@@ -195,10 +204,10 @@ export class WeixinApiClient {
       headers: { "Content-Type": "application/octet-stream" },
       body: new Uint8Array(params.body),
     }, params.timeoutMs, async (response) => {
-      if (!response.ok) throw new Error(`cdn upload ${response.status}: ${await response.text()}`);
+      void response.body?.cancel().catch(() => {});
+      if (!response.ok) throw new Error(`cdn upload ${response.status}`);
       const downloadParam = response.headers.get("x-encrypted-param");
       if (!downloadParam) throw new Error("cdn upload response missing x-encrypted-param header");
-      await response.body?.cancel();
       return { downloadParam };
     }, params.signal);
   }
@@ -208,13 +217,12 @@ export class WeixinApiClient {
     timeoutMs?: number;
     signal?: AbortSignal;
   }): Promise<{ body: Buffer; contentType?: string }> {
-    return this.fetchWithTimeout(params.url, { method: "GET" }, params.timeoutMs, async (response) => {
-      if (!response.ok) throw new Error(`fetch binary ${response.status}: ${await response.text()}`);
-      return {
-        body: await readMediaBody(response, this.mediaIdleTimeoutMs),
-        contentType: response.headers.get("content-type") ?? undefined,
-      };
-    }, params.signal);
+    return downloadWeixinMedia({
+      ...params,
+      idleMs: this.mediaIdleTimeoutMs,
+      maxBytes: this.mediaMaxBytes,
+      transport: this.mediaTransport,
+    });
   }
 
   async notifyStart(params: { token: string; baseUrl?: string; timeoutMs?: number }): Promise<void> {
@@ -325,30 +333,6 @@ export class WeixinApiClient {
       "iLink-App-Id": this.appId,
       "iLink-App-ClientVersion": String(buildClientVersion(this.channelVersion)),
     };
-  }
-}
-
-async function readMediaBody(response: Response, idleMs: number): Promise<Buffer> {
-  if (!response.body || idleMs <= 0) return Buffer.from(await response.arrayBuffer());
-  const reader = response.body.getReader();
-  const parts: Buffer[] = [];
-  let stalled = false;
-  const timer = setTimeout(() => {
-    stalled = true;
-    void reader.cancel().catch(() => undefined);
-  }, idleMs);
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (stalled) throw new Error("微信媒体下载长时间没有收到数据。");
-      if (done) return Buffer.concat(parts);
-      if (!value.byteLength) continue;
-      parts.push(Buffer.from(value));
-      timer.refresh();
-    }
-  } finally {
-    clearTimeout(timer);
-    reader.releaseLock();
   }
 }
 

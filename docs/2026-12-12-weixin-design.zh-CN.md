@@ -69,6 +69,16 @@
 
 ## 哪些版本值得跟进
 
+### v0.3.0 之后的主分支
+
+对照[腾讯插件 3.1.0-beta 更新说明](https://github.com/Tencent/openclaw-weixin/releases/tag/v3.1.0-beta)，继续上报稳定版 `2.4.10`。当前协议无需调整收发格式、扫码登录、进度设置或定时任务接口。独立进程发送前已经可以按配对关系读取本机加密保存的最新上下文。
+
+- 微信收件、引用附件和远程媒体共用下载保护。每一跳都检查 HTTP(S) 地址和实际连接时的 DNS 结果，拒绝带用户名或密码的 URL、内网和特殊用途地址，最多跟随 5 次重定向。下载请求不携带聊天凭据。解析到内网或保留地址的自建代理可能需要为媒体域名提供真实公网解析。
+- Chat-Codex 默认每次下载上限为 100 MiB，同时检查响应头和实际字节数。启动前可通过 `CHAT_CODEX_WEIXIN_MEDIA_MAX_MIB` 设置，非法值回退到默认值。加密下载按解密前的传输字节计算。本地文件上传与引用缓存各自沿用原有规则。
+- 默认首包与数据停滞超时为 30 秒，整次媒体请求为 60 秒。停止服务时取消下载。远程文件独占写入私有临时文件，上传和引用缓存完成后清理，异常路径同样清理。单个附件失败仍保留同条消息的文字和其他可用附件。
+
+### 原适配基线
+
 2026-12-12 复查 [腾讯微信插件的 npm 标签](https://registry.npmjs.org/-/package/@tencent-weixin%2fopenclaw-weixin/dist-tags)，latest 仍为 `2.4.10`，项目 `WEIXIN_PROTOCOL_VERSION` 与它一致。已核对并解包 `3.0.0-beta-1`。两包的 `src/api/types.ts` 内容相同，[上游消息类型](https://github.com/Tencent/openclaw-weixin/blob/main/src/api/types.ts)中也未发现可代替飞书交互卡片的按钮或表单消息类型。微信继续用文本提示框，保持稳定版的 `channel_version`，不引入宿主插件依赖。
 
 [腾讯更新记录](https://github.com/Tencent/openclaw-weixin/blob/main/CHANGELOG.zh_CN.md)列出了进度失败、收件恢复和附件相关改进。另对照[上游请求实现](https://github.com/Tencent/openclaw-weixin/blob/main/src/api/api.ts)核对了超时与取消。下表区分上游变化和 Chat-Codex 自身要修的问题。更换版本号无法消除水果题重复，展示修复可以独立开始。
