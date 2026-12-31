@@ -4,7 +4,7 @@
 
 ## 内存优化设计
 
-[优化顺序和功能验收](memory-optimization-design.zh-CN.md) · [主进程、子进程与附件峰值基线](../reports/tests/memory-baseline-0.3.1.zh-CN.md)。目前只完成设计和隔离测量，尚未修改运行逻辑。
+[优化设计与范围](memory-optimization-design.zh-CN.md) · [改造前基线](../reports/tests/memory-baseline-0.3.1.zh-CN.md) · [前后对照、功能回归与复测命令](../reports/tests/memory-optimization-results.zh-CN.md)。主分支已实现按需加载、附件复用、终端日志与已结束请求的内存优化。
 
 ## Chat-Codex v0.3.1
 

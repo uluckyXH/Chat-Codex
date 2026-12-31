@@ -1,6 +1,8 @@
 # Chat-Codex 内存优化设计
 
-**状态为设计待实施。** 基线为 [`6117245`](https://github.com/uluckyXH/Chat-Codex/commit/6117245) 的 0.3.1 源码。测量口径、样本和复测步骤见[内存基线报告](../reports/tests/memory-baseline-0.3.1.zh-CN.md)。本方案不改变当前版本的运行行为。
+**主分支已完成首轮实现与隔离验证。** [实现与实测结果](../reports/tests/memory-optimization-results.zh-CN.md)列出了各场景对照和复测命令。以下保留原设计，基线为 [`6117245`](https://github.com/uluckyXH/Chat-Codex/commit/6117245) 的 0.3.1 源码。原始测量口径见[内存基线报告](../reports/tests/memory-baseline-0.3.1.zh-CN.md)。
+
+本轮保留现有传输协议、首条消息预热、审批有效期、轮次防重、会话绑定和定时调度。大文件全链路流式传输、活动请求按时间回收和进一步裁剪会话缓存均未启用。
 
 ## 先解决哪两个问题
 
