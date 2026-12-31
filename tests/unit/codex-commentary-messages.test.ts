@@ -160,3 +160,21 @@ test("plan fragments form one update and cancelled drafts stay local", () => {
   assert.deepEqual(f.queue.events.flatMap((event) => event.type === "assistant.progress" ? [event.text] : []),
     ["计划更新: 检查依赖。再验证安装。"]);
 });
+
+test("early events are delivered once on the same connection and discarded across shutdown or failure", () => {
+  for (const reset of ["none", "shutdown", "failure"] as const) {
+    const controller = new AppServerTurnController({ sessions: new Map(), threadToSession: new Map() });
+    const queue = new RecordingQueue();
+    const event = { type: "turn.started" as const, turnId: "same-id", sessionId: "fixture", startedAt: new Date().toISOString() };
+    controller.pushTurnEvent("same-id", event);
+    if (reset === "shutdown") controller.closeAll();
+    if (reset === "failure") controller.failAll(new Error("fixture"));
+    controller.registerTurn("fixture", "same-id", queue);
+    assert.deepEqual(queue.events, reset === "none" ? [event] : []);
+    controller.closeTurn("same-id", "idle");
+    controller.pushTurnEvent("same-id", event);
+    assert.deepEqual(queue.events, reset === "none" ? [event] : []);
+    assert.equal(controller.isClosed("same-id"), true);
+    controller.closeAll();
+  }
+});

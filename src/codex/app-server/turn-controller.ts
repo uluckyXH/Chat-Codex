@@ -131,6 +131,8 @@ export class AppServerTurnController {
       turn.queue.close();
     }
     this.turnQueues.clear();
+    // A fresh connection must not inherit an event waiting for an old turn.
+    this.earlyTurnEvents.clear();
     this.closedTurnIds.clear();
   }
 

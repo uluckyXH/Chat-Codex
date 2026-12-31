@@ -198,3 +198,68 @@ test("ApprovalManager renders terminal input approvals with the same terminal-an
   assert.throws(() => manager.decide(pending.approvalKey, pending.routeKey, "approve-session"), /不支持/);
   assert.equal(manager.get(pending.approvalKey)?.status, "pending");
 });
+
+test("completed approval records release payloads but keep decisions, identity and replay protection", () => {
+  for (const end of ["decide", "reply", "adapter", "cancel", "expire"] as const) {
+    const manager = new ApprovalManager(end === "expire" ? { ttlMs: -1 } : {});
+    const request = {
+      kind: "command" as const, sessionId: "s", turnId: "t", itemId: "i", adapterApprovalId: "rpc-1",
+      command: "large command".repeat(1000), raw: { test: "fixture-only" }, reason: "details",
+      accessDetails: ["preview"], terminalInput: "input",
+    };
+    const pending = manager.create("route", "user", request);
+    const key = pending.approvalKey;
+    let closes = 0;
+    pending.presentation = { sequential: false, receipts: new Set(["receipt"]), phase: "ready", closeCard() { closes++; } };
+    if (end === "reply") {
+      manager.beginResolution(key, "route", "deny", "user");
+      manager.finishResolution(key, "resolved");
+    } else if (end === "decide") manager.decide(key, "route", "deny");
+    else if (end === "adapter") manager.resolveAdapterApproval("route", "rpc-1", "done elsewhere");
+    else if (end === "cancel") manager.cancelTurn("route", "s", "t");
+    const saved = manager.get(key)!;
+    assert.equal(saved.status, end === "expire" ? "expired" : "resolved");
+    assert.equal(saved.decision, pending.decision);
+    assert.equal(saved.decisionReason, pending.decisionReason);
+    assert.equal(saved.requestedBy, "user");
+    assert.equal(saved.adapterApprovalId, "rpc-1");
+    assert.equal(closes, 1);
+    for (const field of ["command", "raw", "reason", "accessDetails", "terminalInput", "presentation"]) {
+      assert.ok(!Object.hasOwn(saved, field), end + ": " + field);
+    }
+    assert.equal(manager.create("route", "user", request).approvalKey, key);
+    assert.throws(() => manager.decide(key, "route", "approve"), /已处理/);
+    assert.equal(manager.open().length, 0);
+    assert.notEqual(manager.create("other", "user", request).approvalKey, key);
+    manager.clear();
+    assert.equal(closes, 1);
+  }
+});
+
+test("pending, resolving, unsent and uncertain approvals retain data and queue order until a final outcome", () => {
+  const manager = new ApprovalManager();
+  const req = { kind: "terminal_input" as const, sessionId: "s", turnId: "t", itemId: "i",
+    terminalInput: "answer", adapterApprovalId: "rpc" };
+  const first = manager.create("chat", "actor", req);
+  const second = manager.create("chat", "actor", { ...req, adapterApprovalId: "rpc2" });
+  const key = first.approvalKey;
+  const check = (state: string) => {
+    assert.equal(manager.get(key)?.terminalInput, "answer");
+    assert.equal(manager.get(key)?.status, state);
+    assert.deepEqual(manager.open().map(r => r.approvalKey), [key, second.approvalKey]);
+  };
+  check("pending");
+  manager.beginResolution(key, "chat", "approve", "actor");
+  check("resolving");
+  manager.finishResolution(key, "pending");
+  check("pending");
+  manager.beginResolution(key, "chat", "approve", "actor");
+  manager.finishResolution(key, "uncertain");
+  check("uncertain");
+  assert.throws(() => manager.decide(key, "chat", "approve"), /已处理/);
+  manager.resolveAdapterApproval("chat", "rpc");
+  manager.finishResolution(key, "pending");
+  assert.equal(manager.get(key)?.status, "resolved");
+  assert.equal(manager.get(key)?.terminalInput, undefined);
+  assert.deepEqual(manager.open(), [second]);
+});

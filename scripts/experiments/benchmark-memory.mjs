@@ -2,6 +2,7 @@
 // Every sample has its own process, synthetic messages and empty home. No credentials or network.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -12,7 +13,7 @@ import { parseArgs } from "node:util";
 
 const script = fileURLToPath(import.meta.url);
 const mib = 1024 * 1024;
-const cases = ["headless", "home", "upload", "save", "log-burst", "log-paused"];
+const cases = ["headless", "home", "upload", "save", "log-burst", "log-paused", "log-chat", "retention"];
 const { values } = parseArgs({ options: {
   baseline: { type: "string" }, rounds: { type: "string", default: "5" },
   cases: { type: "string", default: cases.join(",") }, worker: { type: "string" }, root: { type: "string" },
@@ -53,6 +54,43 @@ if (values.worker) {
     const saved = await saving;
     assert.equal(fs.statSync(saved.localPath).size, data.byteLength);
     fs.unlinkSync(saved.localPath);
+  } else if (scenario === "retention") {
+    const { AppServerTurnController } = await load("codex/app-server/turn-controller");
+    const { AsyncEventQueue } = await load("codex/app-server/turn-store");
+    const { ApprovalManager } = await load("approvals/approval-manager");
+    const turns = new AppServerTurnController({ sessions: new Map(), threadToSession: new Map() });
+    const approvals = new ApprovalManager();
+    const retained = async () => {
+      await wait(50);
+      global.gc();
+      global.gc();
+      return memory().heapUsed;
+    };
+    const before = await retained();
+    for (let day = 1; day <= 3; day++) {
+      // Volume replay at one turn per minute. No production timers or external tools.
+      for (let i = 0; i < 1440; i++) {
+        const id = randomUUID();
+        turns.registerTurn("fixture", id, new AsyncEventQueue());
+        if (i % 10 === 0) {
+          const request = { kind: "command", sessionId: "fixture", turnId: id, itemId: "test-" + i,
+            adapterApprovalId: day + "-" + i, command: Buffer.alloc(4096, 65 + i % 26).toString() };
+          const { approvalKey } = approvals.create("route", "user", request);
+          approvals.beginResolution(approvalKey, "route", "deny", "user");
+          approvals.finishResolution(approvalKey, "resolved");
+          assert.equal(approvals.get(approvalKey).status, "resolved");
+          assert.equal(approvals.create("route", "user", request).approvalKey, approvalKey);
+        }
+        turns.closeTurn(id, "idle");
+        turns.pushTurnEvent(id, { type: "turn.completed", sessionId: "fixture", turnId: id });
+        assert.equal(turns.isClosed(id), true);
+      }
+      assert.equal(approvals.open().length, 0);
+      assert.equal(turns.hasActiveTurns(), false);
+      result["day" + day + "HeapGrowthMiB"] = (await retained() - before) / mib;
+    }
+    turns.closeAll();
+    approvals.clear();
   } else {
     const { RuntimeLogStore } = await load("cli/tui/runtime-log");
     const { RuntimeLogView } = await load("cli/tui/runtime-view");
@@ -72,13 +110,26 @@ if (values.worker) {
     view.frames.length = 0;
     const start = performance.now();
     const peak = process.resourceUsage().maxRSS;
-    for (let i = 0; i < 300; i++) store.add("progress", "demo", "log-" + i + "测".repeat(1024));
-    const marker = scenario === "log-paused" ? "+300 条新日志" : "300 条日志";
+    const chat = scenario === "log-chat";
+    if (chat) {
+      for (let i = 0; i < 31; i++) {
+        store.add("inbound", "demo", "user " + i);
+        await Promise.resolve();
+        store.add("system", "demo", "running " + i);
+        await Promise.resolve();
+        store.add("outbound", "demo", "answer " + i);
+        await wait(30);
+      }
+    } else {
+      for (let i = 0; i < 300; i++) store.add("progress", "demo", "log-" + i + "测".repeat(1024));
+    }
+    const marker = chat ? "93 条日志" : scenario === "log-paused" ? "+300 条新日志" : "300 条日志";
     while (!view.lastFrame()?.includes(marker) && performance.now() - start < 10000) await wait(10);
     assert.ok(view.lastFrame()?.includes(marker));
-    result.renderMs = performance.now() - start;
+    if (chat) result.frames = view.frames.length;
+    else result.renderMs = performance.now() - start;
     result.peakGrowthMiB = (process.resourceUsage().maxRSS - peak) / 1024;
-    assert.equal(store.snapshot().length, 300);
+    assert.equal(store.snapshot().length, chat ? 93 : 300);
     view.unmount();
   }
   result.rssMiB = memory().rss / mib;
@@ -98,7 +149,8 @@ if (values.worker) {
       const samples = new Map();
       for (let round = 0; round < rounds; round++) {
         for (const [label, root] of round % 2 ? [...builds].reverse() : builds) {
-          const line = execFileSync(process.execPath, [script, "--worker", scenario, "--root", root], {
+          const flags = scenario === "retention" ? ["--expose-gc"] : [];
+          const line = execFileSync(process.execPath, [...flags, script, "--worker", scenario, "--root", root], {
             cwd: tmp, encoding: "utf8", timeout: 30000,
             env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: tmp, USERPROFILE: tmp,
               CODEX_HOME: tmp, CHAT_CODEX_STATE_DIR: path.join(tmp, "state"), CHAT_CODEX_LOG_DIR: path.join(tmp, "logs") },

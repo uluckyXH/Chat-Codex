@@ -47,10 +47,12 @@ export class ApprovalManager {
   /** A response in flight or with unknown outcome must hold its place in the queue. */
   open(routeKey?: string): PendingApproval[] {
     this.expireOld();
-    return [...this.approvals.values()].filter((approval) => {
-      if (approval.status === "resolved" || approval.status === "expired") return false;
-      return routeKey ? approval.routeKey === routeKey : true;
-    });
+    const open: PendingApproval[] = [];
+    for (const approval of this.approvals.values()) {
+      if (approval.status === "resolved" || approval.status === "expired") continue;
+      if (!routeKey || approval.routeKey === routeKey) open.push(approval);
+    }
+    return open;
   }
 
   get(approvalKey: string): PendingApproval | undefined {
@@ -62,7 +64,7 @@ export class ApprovalManager {
     return this.list(routeKey).at(-1);
   }
 
-  decide(approvalKey: string, routeKey: string, decision: ApprovalDecision): PendingApproval {
+  private selectDecision(approvalKey: string, routeKey: string, decision: ApprovalDecision): PendingApproval {
     this.expireOld();
     const pending = this.approvals.get(approvalKey);
     if (!pending) {
@@ -77,14 +79,20 @@ export class ApprovalManager {
     if (!availableApprovalDecisions(pending).includes(decision)) {
       throw new Error("该审批不支持此处理方式。");
     }
-    pending.status = "resolved";
     pending.decision = decision;
-    this.approvals.set(approvalKey, pending);
+    return pending;
+  }
+
+  decide(approvalKey: string, routeKey: string, decision: ApprovalDecision): PendingApproval {
+    const pending = this.selectDecision(approvalKey, routeKey, decision);
+    pending.status = "resolved";
+    this.closeCard(pending, decision);
+    this.retainResult(pending);
     return pending;
   }
 
   beginResolution(key: string, routeKey: string, decision: ApprovalDecision, actor: string): PendingApproval {
-    const pending = this.decide(key, routeKey, decision);
+    const pending = this.selectDecision(key, routeKey, decision);
     pending.status = "resolving";
     pending.resolvedBy = actor;
     return pending;
@@ -92,15 +100,29 @@ export class ApprovalManager {
 
   finishResolution(key: string, outcome: "resolved" | "uncertain" | "pending"): void {
     const pending = this.approvals.get(key);
-    if (!pending || pending.status === "resolved") return;
+    if (!pending || pending.status === "resolved" || pending.status === "expired") return;
     pending.status = outcome;
     if (outcome === "resolved") {
       pending.resolvedAt = new Date().toISOString();
       this.closeCard(pending, pending.decision ?? "ended");
       if (pending.decision === "cancel") this.cancelTurn(pending.routeKey, pending.sessionId, pending.turnId, "本轮已取消");
+      this.retainResult(pending);
     }
     if (outcome === "uncertain") this.closeCard(pending, "unknown");
     if (outcome === "pending") { pending.decision = undefined; pending.resolvedBy = undefined; }
+  }
+
+  // Keep the identity used by create() and late callbacks, without keeping the
+  // command, raw RPC, terminal input or channel target alive for the entire run.
+  // Replace only the index entry: a sender finishing an await may still hold it.
+  private retainResult(item: PendingApproval): void {
+    if (item.status !== "resolved" && item.status !== "expired") return;
+    const { approvalKey, routeKey, requestedBy, requestedAt, kind, adapterApprovalId, sessionId, turnId,
+      itemId, status, decision, decisionReason, resolvedAt, resolvedBy, expiresAt } = item;
+    this.approvals.set(approvalKey, {
+      approvalKey, routeKey, requestedBy, requestedAt, kind, adapterApprovalId, sessionId, turnId,
+      itemId, status, decision, decisionReason, resolvedAt, resolvedBy, expiresAt,
+    });
   }
 
   private closeCard(pending: PendingApproval, result: ApprovalDecision | "unknown" | "ended") {
@@ -137,7 +159,7 @@ export class ApprovalManager {
       pending.decision = "cancel";
       this.closeCard(pending, "ended");
       pending.decisionReason = reason?.trim() || undefined;
-      this.approvals.set(pending.approvalKey, pending);
+      this.retainResult(pending);
       cancelled.push(pending);
     }
     return cancelled;
@@ -154,7 +176,7 @@ export class ApprovalManager {
       pending.status = "resolved";
       if (pending.decision === "cancel") this.cancelTurn(routeKey, pending.sessionId, pending.turnId, "本轮已取消");
       pending.decisionReason = reason?.trim() || undefined;
-      this.approvals.set(pending.approvalKey, pending);
+      this.retainResult(pending);
       return pending;
     }
     return undefined;
@@ -226,7 +248,7 @@ export class ApprovalManager {
         if (approval.presentation) delete approval.presentation.queuedTarget;
         approval.status = "expired";
         this.closeCard(approval, "ended");
-        this.approvals.set(approval.approvalKey, approval);
+        this.retainResult(approval);
       }
     }
   }
